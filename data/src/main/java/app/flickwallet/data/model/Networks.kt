@@ -9,6 +9,7 @@ import app.flickwallet.data.net.RateWindow
 
 import app.flickwallet.data.chain.tron.TronHost
 import app.flickwallet.sync.Routes
+import app.flickwallet.data.history.HistoryHostConfig
 enum class AssetId(val symbol: String, val decimals: Int, val chain: ChainKind) {
     BTC("BTC", 8, ChainKind.BTC),
     ETH("ETH", 18, ChainKind.ETH),
@@ -73,9 +74,8 @@ data class EthNetwork(
     val btcUsdFeed: String? = null,
     val showUsd: Boolean,
     val defaultEndpoints: List<EndpointConfig>,
-    val blockscoutUrl: String,
+    val historyHosts: List<HistoryHostConfig>,
     val historyFloorBlock: Long = 0,
-    val historyCaps: HostCaps = HostCaps(pauseMs = EthProfile.PAGE_PAUSE_MS),
 ) {
     val displayName: String get() = if (network == Network.MAINNET) "Ethereum mainnet" else "Sepolia testnet"
 
@@ -108,7 +108,7 @@ data class EthNetwork(
             btcUsdFeed = "0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c",
             showUsd = true,
             defaultEndpoints = endpoints(EthProfile.mainnet),
-            blockscoutUrl = "https://eth.blockscout.com",
+            historyHosts = listOf(HistoryHostConfig.routescan("https://api.routescan.io/v2/network/mainnet/evm/1")),
             historyFloorBlock = EthProfile.MAINNET_FLOOR,
         )
 
@@ -120,7 +120,7 @@ data class EthNetwork(
             ethUsdFeed = "0x694AA1769357215DE4FAC081bf1f309aDC325306",
             showUsd = true,
             defaultEndpoints = endpoints(EthProfile.sepolia),
-            blockscoutUrl = "https://eth-sepolia.blockscout.com",
+                        historyHosts = listOf(HistoryHostConfig.routescan("https://api.routescan.io/v2/network/testnet/evm/11155111")),
             historyFloorBlock = EthProfile.SEPOLIA_FLOOR,
         )
 

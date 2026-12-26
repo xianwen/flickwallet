@@ -52,10 +52,10 @@ internal object SourceCatalog {
         }
         val pages = listOf("transactions", "internal-transactions", "counters", "blocks") +
             tokens.map { "token-transfers:$it" }
-        for (method in pages) {
-            add(Query(net.chainId, "index", net.blockscoutUrl, method, contracts, null, null,
+        for (host in net.historyHosts) for (method in pages) {
+            add(Query(net.chainId, "index", host.url, method, contracts, null, null,
                 HttpCall.DEFAULT_MAX_BYTES, if (method == "counters" || method == "blocks") "sample"
-                else "next_page_params null, completeness unknown", "transport cap", EthProfile.PAGE_PAUSE_MS))
+                else "next page absent, completeness unknown", "transport cap", host.caps.pauseMs))
         }
     }
 }

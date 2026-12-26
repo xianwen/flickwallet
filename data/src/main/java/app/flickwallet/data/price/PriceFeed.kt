@@ -62,7 +62,7 @@ class PriceFeed(
     val status: kotlinx.coroutines.flow.StateFlow<List<PriceSourceStatus>> = _status
 
     private val slowRules = java.util.concurrent.ConcurrentHashMap<String, SlowRule>()
-    private val gates = routes.flatMap { (pair, l) -> l.map { (it.name to pair) to FailureGate(grace) } }.toMap()
+    private val gates = routes.flatMap { (pair, l) -> l.map { (it.name to pair) to FailureGate(grace, now) } }.toMap()
 
     private val sourcePairs: Map<String, Set<PricePair>> = sources.associate { s -> s.name to routes.filterValues { s in it }.keys.filterTo(LinkedHashSet()) { it in countedPairs } }
 

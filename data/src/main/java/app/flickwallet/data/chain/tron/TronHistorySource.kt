@@ -14,6 +14,7 @@ import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.sync.DispatchWindow
 
 import app.flickwallet.data.sync.ReadOrder
+import app.flickwallet.data.net.refusal
 class TronHistorySource(private val sync: TronSync, private val clock: Clock) : PagedHistory {
     override val pauseMs get() = sync.providers.net.historyCaps.pauseMs
 
@@ -61,7 +62,7 @@ class TronHistorySource(private val sync: TronSync, private val clock: Clock) : 
                     is NetFailure.Timeout -> HistoryFailure.Timeout
                     is NetFailure.Unreachable -> HistoryFailure.Offline
                     is NetFailure.Server -> HistoryFailure.Server(e.status)
-                    is NetFailure.Refused -> HistoryFailure.Server(e.status)
+                    is NetFailure.Refused -> if (refusal(e.status)) HistoryFailure.Blocked else HistoryFailure.Server(e.status)
                     else -> HistoryFailure.Unexpected
                 },
             )

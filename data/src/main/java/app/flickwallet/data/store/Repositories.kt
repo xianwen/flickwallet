@@ -33,6 +33,7 @@ import app.flickwallet.data.model.EthNetwork
 import app.flickwallet.data.send.SendService
 import app.flickwallet.data.send.TxMoves
 import app.flickwallet.data.sync.LogScanner
+import app.flickwallet.data.history.LogBackfill
 class NonceHeldException : IllegalStateException("another send from this wallet is waiting at that nonce")
 
 class WalletRepository(
@@ -1033,7 +1034,7 @@ class WalletRepository(
         val meta = HashMap<String, String>()
         db.rawQuery("SELECT key, value FROM wallet_meta WHERE $w AND key LIKE 'hist!_%' ESCAPE '!'", null).use { c -> while (c.moveToNext()) meta[c.getString(0)] = c.getString(1) }
         val finished = HashSet<String>()
-        db.rawQuery("SELECT stream FROM history_progress WHERE $w AND source = 'blockscout' AND done = 1", null).use { c -> while (c.moveToNext()) finished += c.getString(0) }
+        db.rawQuery("SELECT stream FROM history_progress WHERE $w AND source <> '${LogBackfill.SOURCE}' AND done = 1", null).use { c -> while (c.moveToNext()) finished += c.getString(0) }
         return HistoryStreams.state(
             net, complete = meta["hist_complete"] == "1", meta = meta, finished = finished, retryAtMs = meta["hist_retry_at"]?.toLongOrNull(),
         )

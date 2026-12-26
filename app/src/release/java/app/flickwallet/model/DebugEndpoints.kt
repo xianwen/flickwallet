@@ -10,6 +10,7 @@ import app.flickwallet.data.model.SolanaNetwork
 import app.flickwallet.data.model.TronNetwork
 import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.PriceSource
+import app.flickwallet.data.history.HistoryHostConfig
 object DebugEndpoints {
     fun solanaNetwork(default: SolanaNetwork): SolanaNetwork = default
 
@@ -28,7 +29,7 @@ object DebugEndpoints {
 
     fun showUsd(): Boolean = false
 
-    fun historyUrl(default: String): String = default
+    fun historyHosts(default: List<HistoryHostConfig>): List<HistoryHostConfig> = default
 
     @Suppress("UNUSED_PARAMETER")
     fun btcIndexer(default: BtcIndexer): BtcIndexer = default

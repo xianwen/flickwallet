@@ -13,6 +13,7 @@ import app.flickwallet.data.net.ProviderExchange
 import app.flickwallet.sync.provider.Attempt
 import app.flickwallet.sync.provider.ProviderNode
 import app.flickwallet.data.net.NetFailure
+import app.flickwallet.data.net.refusal
 import app.flickwallet.data.net.ProviderHealth
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.rpc.sleepAware
@@ -101,6 +102,7 @@ class TronHost(
                     val start = clock.monoMs()
                     val v = parse(exchange.text(), what)
                     health.onSuccess((clock.monoMs() - start).coerceAtLeast(0), slowSample = request.method != "GET")
+                    limiter.answered()
                     v
                 } catch (e: NetFailure) {
                     noteFailure(e)
@@ -114,9 +116,13 @@ class TronHost(
         when (e) {
             is NetFailure.RateLimited -> {
                 limiter.holdFor(e.retryAfterMs ?: DEFAULT_429_MS)
-                health.onFailure("HTTP 429", breaker = false)
+                health.onFailure(e, breaker = false)
             }
-            else -> health.onFailure(e.message ?: e.javaClass.simpleName)
+            is NetFailure.Refused -> {
+                if (refusal(e.status)) limiter.refused()
+                health.onFailure(e)
+            }
+            else -> health.onFailure(e)
         }
     }
 

@@ -4,6 +4,7 @@ import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.net.HttpCall
 import app.flickwallet.data.net.NetFailure
 import app.flickwallet.data.net.RetryAfter
+import app.flickwallet.data.net.refusal
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.rpc.Http
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -22,7 +23,7 @@ class HistoryException(
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
-class BlockscoutClient(
+class HistoryClient(
     private val baseUrl: String,
     private val client: OkHttpClient = Http.client,
     val timeoutMs: Long = 45_000,
@@ -45,9 +46,12 @@ class BlockscoutClient(
                     }.build()
                     val request = Request.Builder().url(url).header("Accept", "application/json").build()
                     PageRequest(request, timeoutMs)
-                }, exchange::read).also { gate.health.onSuccess(0, slowSample = false) }
+                }, exchange::read).also {
+                    gate.health.onSuccess(0, slowSample = false)
+                    gate.limiter.answered()
+                }
             } catch (e: NetFailure) {
-                gate.health.onFailure(if (e is NetFailure.RateLimited) "HTTP 429" else e.message ?: "no answer", breaker = e !is NetFailure.RateLimited)
+                gate.health.onFailure(e, breaker = e !is NetFailure.RateLimited)
                 throw failure(e)
             }
         }
@@ -67,7 +71,7 @@ class BlockscoutClient(
     private val exchange = PageExchange(HttpCall(client, clock::nowMs))
     private val provider = PageProvider(
         gate::hostWaitLeftMs, gate::pace,
-        { HistoryException("HTTP 429 (waiting)", HistoryFailure.RateLimited, it, local = true) },
+        { HistoryException("held (waiting)", gate.hostWaitWhy, it, local = true) },
         gate::holdUntil, clock::nowMs, DEFAULT_WAIT_MS,
     )
 
@@ -77,7 +81,8 @@ class BlockscoutClient(
             HistoryException("HTTP 429", HistoryFailure.RateLimited, wait, cause = e)
         }
         is NetFailure.Server -> HistoryException("HTTP ${e.status}", if (e.status in 500..599) HistoryFailure.Server(e.status) else HistoryFailure.Unexpected, cause = e)
-        is NetFailure.Refused -> HistoryException("HTTP ${e.status}", HistoryFailure.Unexpected, cause = e)
+        is NetFailure.Refused -> if (refusal(e.status)) HistoryException("HTTP ${e.status}", HistoryFailure.Blocked, gate.limiter.refused(), cause = e)
+            else HistoryException("HTTP ${e.status}", HistoryFailure.Unexpected, cause = e)
         is NetFailure.Timeout -> HistoryException(e.message ?: "timeout", HistoryFailure.Timeout, cause = e)
         is NetFailure.Unreachable -> HistoryException(e.message ?: "network error", HistoryFailure.Offline, cause = e)
         is NetFailure.TooLarge, is NetFailure.Malformed -> HistoryException(e.message ?: "bad answer", HistoryFailure.Unexpected, cause = e)

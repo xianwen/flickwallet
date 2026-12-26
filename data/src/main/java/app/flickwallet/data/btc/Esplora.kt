@@ -129,7 +129,7 @@ class FailoverIndexer(
 
     private fun noteFailure(i: Int, e: Throwable, health: Boolean = true) {
         val rate = e is BtcIndexerException && !e.unreachable && e.retryAfterMs != null
-        if (health) healths[i].onFailure(e.message ?: e.javaClass.simpleName, breaker = !rate)
+        if (health) healths[i].onFailure(e, breaker = !rate)
         val hold = when {
             rate -> (e as BtcIndexerException).retryAfterMs!!.coerceIn(RATE_HOLD_MIN_MS, RATE_HOLD_MAX_MS)
             e is BtcIndexerException && e.serverError -> {

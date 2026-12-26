@@ -2,7 +2,7 @@ package app.flickwallet.data.net
 
 import app.flickwallet.data.rpc.Clock
 
-class ResumeGrace(private val mono: () -> Long = { Clock.System.monoMs() }, private val lengthMs: Long = GRACE_MS) {
+class ResumeGrace(val mono: () -> Long = { Clock.System.monoMs() }, private val lengthMs: Long = GRACE_MS) {
     @Volatile private var untilMs = Long.MIN_VALUE
 
     @Volatile var epoch = 0L
@@ -29,8 +29,9 @@ class ResumeGrace(private val mono: () -> Long = { Clock.System.monoMs() }, priv
     }
 }
 
-class FailureGate(private val grace: ResumeGrace = ResumeGrace.shared) {
+class FailureGate(private val grace: ResumeGrace = ResumeGrace.shared, private val mono: () -> Long = grace.mono) {
     private var streak = 0
+    private var firstAtMs = 0L
     private var inFlight = 0
     private var epoch = grace.epoch
     private var latched: Long? = null
@@ -60,6 +61,7 @@ class FailureGate(private val grace: ResumeGrace = ResumeGrace.shared) {
             epoch = grace.epoch
             streak = 0
         }
+        if (streak == 0) firstAtMs = mono()
         streak++
         if (inFlight == 0) settle()
         return true
@@ -80,11 +82,14 @@ class FailureGate(private val grace: ResumeGrace = ResumeGrace.shared) {
 
     private fun settle(): Boolean {
         if (down || streak < THRESHOLD || inFlight > 0 || epoch != grace.epoch) return false
+        if (mono() - firstAtMs < SPAN_MS) return false
         latched = epoch
         return true
     }
 
     companion object {
         const val THRESHOLD = 3
+
+        const val SPAN_MS = 5_000L
     }
 }

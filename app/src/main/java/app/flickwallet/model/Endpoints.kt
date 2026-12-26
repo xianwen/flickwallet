@@ -110,10 +110,8 @@ class Endpoints(private val model: AppModel, val pool: OwnRpcPool) {
         val key = stored?.split("\n")?.getOrNull(1)?.ifEmpty { null }
         val blob = encode(url.trim(), key, on = true)
         secrets.save(blob)
-        stored = blob
+        read(blob)
         own = config(url.trim(), p)
-        ownHost = own!!.host
-        ownOn = true
         forgotten = null
         apply()
     }

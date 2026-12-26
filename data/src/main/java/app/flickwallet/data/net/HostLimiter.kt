@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import app.flickwallet.data.rpc.Clock
+import app.flickwallet.data.rpc.Backoff
 
 class HostLimiter(
     val host: String,
@@ -15,6 +16,8 @@ class HostLimiter(
     private val elapsedHolds: Boolean = false,
 ) {
     enum class Priority { FOREGROUND, BACKGROUND }
+
+    enum class Hold { RATE_LIMIT, REFUSED }
 
     private val ratePerSecond = caps.ratePerSecond
     private val burst = caps.burst
@@ -28,6 +31,8 @@ class HostLimiter(
 
     @Volatile private var holdUntilMs = 0L
     @Volatile private var holdDeadline: Long? = null
+    @Volatile private var holdCause = Hold.RATE_LIMIT
+    private val refusals = Backoff(STEPS_MS)
     private var tokens = burst.toDouble()
 
     private var tokensAt: Long? = null
@@ -36,29 +41,43 @@ class HostLimiter(
 
     val holdUntil: Long get() = holdUntilMs
 
-    fun hold(untilMs: Long) {
+    val holdWhy: Hold? get() = if (holdLeftMs() > 0) holdCause else null
+
+    fun hold(untilMs: Long, why: Hold = Hold.RATE_LIMIT) {
         synchronized(this) {
             if (!elapsedHolds) {
-                if (untilMs > holdUntilMs) holdUntilMs = untilMs
+                if (untilMs > holdUntilMs) {
+                    holdUntilMs = untilMs
+                    holdCause = why
+                }
                 return
             }
-            installHold((untilMs - clock.nowMs()).coerceAtLeast(0), untilMs)
+            installHold((untilMs - clock.nowMs()).coerceAtLeast(0), untilMs, why)
         }
     }
 
-    internal fun holdFor(ms: Long) {
+    internal fun holdFor(ms: Long, why: Hold = Hold.RATE_LIMIT) {
         val until = clock.nowMs() + ms
-        if (elapsedHolds) synchronized(this) { installHold(ms.coerceAtLeast(0), until) } else hold(until)
+        if (elapsedHolds) synchronized(this) { installHold(ms.coerceAtLeast(0), until, why) } else hold(until, why)
     }
 
-    private fun installHold(duration: Long, untilMs: Long) {
+    private fun installHold(duration: Long, untilMs: Long, why: Hold) {
         val now = clock.elapsedMs()
         val deadline = now + minOf(duration, Long.MAX_VALUE - now)
         if (deadline > (holdDeadline ?: Long.MIN_VALUE)) {
             holdDeadline = deadline
             holdUntilMs = untilMs
+            holdCause = why
         }
     }
+
+    fun refused(): Long {
+        val ms = synchronized(refusals) { refusals.next() }
+        holdFor(ms, Hold.REFUSED)
+        return ms
+    }
+
+    fun answered() = synchronized(refusals) { refusals.reset() }
 
     fun waitLeftMs(): Long = maxOf(holdLeftMs(), synchronized(this) { windowWaitMs() })
 
@@ -159,6 +178,10 @@ class HostLimiter(
     }
 
     suspend fun <T> pass(priority: Priority, block: suspend () -> T): T = pass({ priority == Priority.FOREGROUND }, block = block)
+
+    companion object {
+        val STEPS_MS = longArrayOf(2_000, 5_000, 15_000, 60_000, 300_000)
+    }
 }
 
 class RequestSlots(val permits: Int) {

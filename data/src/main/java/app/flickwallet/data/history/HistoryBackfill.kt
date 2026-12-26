@@ -174,7 +174,7 @@ class HistoryBackfill(
             val r = blockscout.catchUp(stream, deep)
             if (r is FirstResult.Failed && r.retryAfterMs != null) {
                 ok = false
-                repo.putMeta(HistorySync.META_RETRY_AT, (clock.nowMs() + r.retryAfterMs).toString())
+                if (r.failure == HistoryFailure.RateLimited) repo.putMeta(HistorySync.META_RETRY_AT, (clock.nowMs() + r.retryAfterMs).toString())
                 if (!r.sent) sent--
                 if (r.sent && ++rateLimitedInARow >= RATE_LIMITED_PASSES) {
                     rateLimitedInARow = 0

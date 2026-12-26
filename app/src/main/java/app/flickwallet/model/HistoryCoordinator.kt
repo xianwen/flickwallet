@@ -17,7 +17,8 @@ import app.flickwallet.data.sync.SyncEngine
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.chain.ChainRegistry
 import app.flickwallet.data.chain.HistoryFactory
-import app.flickwallet.data.history.BlockscoutClient
+import app.flickwallet.data.history.HistoryClient
+import app.flickwallet.data.history.HistoryHosts
 import app.flickwallet.data.history.FirstResult
 import app.flickwallet.data.history.HistoryBackfill
 import app.flickwallet.data.history.HistorySource
@@ -28,6 +29,7 @@ import app.flickwallet.data.history.PagedHistoryPass
 import app.flickwallet.data.rpc.RpcException
 import app.flickwallet.data.store.Store
 import app.flickwallet.data.sync.HistoryPass
+import app.flickwallet.data.health.HostState
 internal class HistoryCoordinator(
     private val scope: CoroutineScope,
     private val net: EthNetwork,
@@ -64,14 +66,17 @@ internal class HistoryCoordinator(
     private val historyLock = kotlinx.coroutines.sync.Mutex()
     private val backfills = java.util.concurrent.ConcurrentHashMap<Long, HistoryBackfill>()
 
-    internal val gate = HostGate(clock, net.historyCaps)
-    private val historyClient by lazy { BlockscoutClient(DebugEndpoints.historyUrl(net.blockscoutUrl), clock = clock, gate = gate) }
+    internal val hosts: HistoryHosts by lazy { HistoryHosts.of(DebugEndpoints.historyHosts(net.historyHosts), clock) }
+
+    internal val gate: HostGate get() = hosts.current().gate
+
+    fun hostStates(): List<HostState> = hosts.hostStates()
     @Volatile internal var historyAllComplete = false
         private set
 
     @Volatile private var stepRan = false
 
-    val historyHost: String by lazy { java.net.URI(DebugEndpoints.historyUrl(net.blockscoutUrl)).host ?: net.blockscoutUrl }
+    val historyHost: String get() = hosts.current().host
     private val nextNoticeEpisode = java.util.concurrent.atomic.AtomicLong()
     private val historyRequest = java.util.concurrent.atomic.AtomicReference<Pair<Long, Job>?>(null)
     private val historyWaiters = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.CompletableDeferred<Unit>>()
@@ -87,7 +92,7 @@ internal class HistoryCoordinator(
     private val paged = PagedHistoryPass(clock)
 
     internal val ethOlder = object : PagedHistory {
-        override val pauseMs get() = net.historyCaps.pauseMs
+        override val pauseMs get() = net.historyHosts.first().caps.pauseMs
         override val gate get() = this@HistoryCoordinator.gate
         override suspend fun account(walletId: Long) = accounts.addressOf(walletId)
         override suspend fun streams(walletId: Long) =
@@ -106,7 +111,7 @@ internal class HistoryCoordinator(
         val now = clock.nowMs()
         for (id in ids) {
             val states = chains.mapNotNull { (kind, _) ->
-                paged.status(kind, id)?.let { st -> kind to WalletHistory.firstOf(st.pending, st.failures, false, st.hostWaitUntilMs, st.retrying, now) }
+                paged.status(kind, id)?.let { st -> kind to WalletHistory.firstOf(st.pending, st.failures, false, st.hostWaitUntilMs, st.retrying, now, st.hostWaitWhy) }
             }.toMap()
             if (id in accounts.removedIds) continue
             _historyOf.update { m -> if (m[id]?.paged.orEmpty() == states) m else m + (id to WalletHistory.withPaged(m[id], states)) }
@@ -125,7 +130,7 @@ internal class HistoryCoordinator(
 
     internal val ethHistory = HistoryFactory { r, address ->
         HistoryBackfill(
-            HistorySync(historyClient, r, net, address, clock),
+            HistorySync(hosts, r, net, address, clock),
             sync.archive(r, address),
             r,
             clock,
@@ -155,8 +160,8 @@ internal class HistoryCoordinator(
             val pending = hb.pendingStreams()
             val failures = pending.mapNotNull { s -> gate.failure(firstKey(id, s))?.let { s to it } }.toMap()
             WalletHistory(
-                first = WalletHistory.firstOf(pending, failures, id in inFlightIds, gate.hostWaitUntilMs, gate.retrying, now),
-                refresh = WalletHistory.refreshOf(pass.pending(id), streams, errors, gate.hostWaitUntilMs, hb.catchRetryAtMs(), gate.retrying, now),
+                first = WalletHistory.firstOf(pending, failures, id in inFlightIds, gate.hostWaitUntilMs, gate.retrying, now, gate.hostWaitWhy),
+                refresh = WalletHistory.refreshOf(pass.pending(id), streams, errors, gate.hostWaitUntilMs, hb.catchRetryAtMs(), gate.retrying, now, gate.hostWaitWhy),
                 caughtAtMs = hb.caughtAtMs(),
             )
         }.getOrNull() ?: return@withLock
@@ -341,7 +346,7 @@ internal class HistoryCoordinator(
     private suspend fun loadHostWait() {
         if (hostRetryLoaded) return
         hostRetryLoaded = true
-        historyQueue().forEach { (id, a) -> accounts.repoFor(id, a).meta(HistorySync.META_RETRY_AT)?.toLongOrNull()?.let { gate.holdUntil(minOf(it, clock.nowMs() + BlockscoutClient.MAX_WAIT_MS)) } }
+        historyQueue().forEach { (id, a) -> accounts.repoFor(id, a).meta(HistorySync.META_RETRY_AT)?.toLongOrNull()?.let { gate.holdUntil(minOf(it, clock.nowMs() + HistoryClient.MAX_WAIT_MS)) } }
     }
 
     private suspend fun firstPass(deadlineMs: Long, which: (Long) -> Boolean) {

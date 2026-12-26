@@ -11,6 +11,7 @@ import app.flickwallet.data.store.Store
 import app.flickwallet.data.store.WalletRepository
 
 import app.flickwallet.core.Network
+import app.flickwallet.data.rpc.Clock
 enum class SourceKind { COINBASE, KRAKEN, CHAINLINK }
 
 data class PricedAsset(
@@ -47,6 +48,7 @@ class PriceService(
     routesOverride: (Map<PricePair, List<PriceSource>>) -> Map<PricePair, List<PriceSource>> = { it },
     coinbase: PriceSource = CoinbaseSource(),
     kraken: PriceSource = KrakenSource(),
+    now: () -> Long = Clock.System::nowMs,
 ) {
     private val table = WalletRepository(store)
 
@@ -68,7 +70,7 @@ class PriceService(
         },
     )
 
-    private val feed = PriceFeed(routes, save = { pair, row -> table.savePrice(pair.key, row) }, countedPairs = routes.keys - StablePrice.pairs)
+    private val feed = PriceFeed(routes, save = { pair, row -> table.savePrice(pair.key, row) }, now = now, countedPairs = routes.keys - StablePrice.pairs)
 
     fun observe(pair: PricePair): Flow<PriceRow?> = table.observePrice(pair.key)
 

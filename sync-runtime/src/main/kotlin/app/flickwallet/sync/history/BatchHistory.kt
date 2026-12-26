@@ -183,8 +183,13 @@ object BatchHistory {
         done && !capped && original != null && original == current && armed
 
     enum class Stop { END, CAP, CONTINUE }
-    fun page(target: Long?, lowest: Long?, valid: Int, added: Int, terminal: Boolean, page: Int, limit: Int): Stop {
-        val reached = if (target == null) valid > 0 && added == 0 else (lowest ?: Long.MAX_VALUE) <= target
+
+    fun page(target: Long?, lowest: Long?, valid: Int, added: Int, terminal: Boolean, page: Int, limit: Int, floor: Long?): Stop {
+        val reached = when {
+            target != null -> (lowest ?: Long.MAX_VALUE) <= target
+            floor != null -> lowest != null && lowest <= floor
+            else -> valid > 0 && added == 0
+        }
         return when {
             terminal || reached -> Stop.END
             page + 1 >= limit -> Stop.CAP

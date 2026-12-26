@@ -183,7 +183,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
             },
             onSettings = { android.os.Trace.beginAsyncSection("tap:settings", 0); nav.push(Route.Settings) },
             onStep = { by -> usable.getOrNull((activeIndex + by).coerceIn(0, usable.lastIndex))?.let { model.switchTo(it.id) } },
-            testnet = model.net.testnetRowValue?.let { "Testnet" },
+            testnet = testnetPill(model.net.testnetRowValue),
         )
         val walletPage: @Composable (WalletEntry?) -> Unit = { e ->
         val isActive = e == null || e.id == wallet?.id

@@ -1,9 +1,10 @@
 package app.flickwallet.data.net
 
 import app.flickwallet.data.rpc.Clock
+import app.flickwallet.data.health.HostState
 
 class ProviderHealth(private val clock: Clock, private val grace: ResumeGrace = ResumeGrace.shared) {
-    val gate = FailureGate(grace)
+    val gate = FailureGate(grace, clock::monoMs)
 
     val down: Boolean get() = gate.down
 
@@ -22,6 +23,9 @@ class ProviderHealth(private val clock: Clock, private val grace: ResumeGrace = 
     var headLag = 0L
         private set
     var lastError: String? = null
+        private set
+
+    var lastReason: HostState.Reason? = null
         private set
     var lastErrorAtMs = 0L
         private set
@@ -82,21 +86,22 @@ class ProviderHealth(private val clock: Clock, private val grace: ResumeGrace = 
     }
 
     @Synchronized
-    fun onFailure(description: String, breaker: Boolean = true) {
+    fun onFailure(e: Throwable, breaker: Boolean = true) {
         if (breaker) {
             gate.failure()
             failuresInRow++
             if (failuresInRow == BREAKER_FAILURES) nextProbeAtMs = clock.monoMs() + PROBE_EVERY_MS
         }
         push(false)
-        lastError = description
+        lastError = errorWords(e)
+        lastReason = reasonOf(e)
         lastErrorAtMs = clock.nowMs()
         lastCallFailed = true
     }
 
     @Synchronized
     fun onRefused(description: String) {
-        onFailure(description, breaker = true)
+        onFailure(NetFailure.Malformed(description), breaker = true)
         gate.refuse()
     }
 

@@ -49,10 +49,11 @@ data class WalletHistory(
             retryAtMs: Long?,
             retrying: Boolean,
             nowMs: Long,
+            hostWaitWhy: HistoryFailure = HistoryFailure.RateLimited,
         ): Fetch {
             if (streams.isEmpty()) return if (owed) Fetch.Running else Fetch.Idle
             if (streams.any { it !in errors }) {
-                return if (hostWaitUntilMs > nowMs) Fetch.Waiting(hostWaitUntilMs, HistoryFailure.RateLimited) else Fetch.Running
+                return if (hostWaitUntilMs > nowMs) Fetch.Waiting(hostWaitUntilMs, hostWaitWhy) else Fetch.Running
             }
             val why = errors.getValue(streams.first()).why
             if (!retrying) return Fetch.Failed(why, errors.values.maxOf { it.atMs })
@@ -66,6 +67,7 @@ data class WalletHistory(
             hostWaitUntilMs: Long,
             retrying: Boolean,
             nowMs: Long,
+            hostWaitWhy: HistoryFailure = HistoryFailure.RateLimited,
         ): Fetch {
             if (pending.isEmpty()) return Fetch.Idle
             if (pending.all { it in failures }) {
@@ -74,7 +76,7 @@ data class WalletHistory(
                 return Fetch.Waiting(maxOf(hostWaitUntilMs, failures.values.minOf { it.retryAtMs }), f.why)
             }
             if (inFlight) return Fetch.Running
-            return if (hostWaitUntilMs > nowMs) Fetch.Waiting(hostWaitUntilMs, HistoryFailure.RateLimited) else Fetch.Running
+            return if (hostWaitUntilMs > nowMs) Fetch.Waiting(hostWaitUntilMs, hostWaitWhy) else Fetch.Running
         }
     }
 }

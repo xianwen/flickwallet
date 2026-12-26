@@ -11,6 +11,7 @@ import app.flickwallet.data.model.SolanaNetwork
 import app.flickwallet.data.model.TronNetwork
 import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.PriceSource
+import app.flickwallet.data.history.HistoryHostConfig
 object DebugEndpoints {
     fun solanaNetwork(default: SolanaNetwork): SolanaNetwork = default
 
@@ -50,7 +51,8 @@ object DebugEndpoints {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.flick.bench.usd") as String
     }.getOrNull() == "1"
 
-    fun historyUrl(default: String): String = benchHistory ?: default
+    fun historyHosts(default: List<HistoryHostConfig>): List<HistoryHostConfig> =
+        benchHistory?.let { listOf(HistoryHostConfig.blockscout(it)) } ?: default
 
     @Suppress("UNUSED_PARAMETER")
     fun btcIndexer(default: BtcIndexer): BtcIndexer = default

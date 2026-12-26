@@ -185,7 +185,7 @@ private fun HostAndPill(host: String, pill: ServerList.RowPill, second: @Composa
 @Composable
 internal fun StatusPill(p: ServerList.RowPill) {
     val (bg, fg) = when (p) {
-        ServerList.RowPill.DOWN, ServerList.RowPill.STOPPED -> colors.dangerSoft to colors.danger
+        ServerList.RowPill.DOWN, ServerList.RowPill.BLOCKED, ServerList.RowPill.STOPPED -> colors.dangerSoft to colors.danger
         ServerList.RowPill.SLOW, ServerList.RowPill.RATE_LIMITED -> colors.warnSoft to colors.warn
     }
     Pill(p.word, bg, fg)

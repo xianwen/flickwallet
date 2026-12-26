@@ -10,6 +10,7 @@ import app.flickwallet.data.model.EndpointKind
 import app.flickwallet.data.net.HostLimiter
 import app.flickwallet.data.net.ResumeGrace
 import app.flickwallet.sync.provider.BatchPeer
+import app.flickwallet.data.net.refusal
 class EndpointState(
     val config: EndpointConfig,
     private val clock: Clock,
@@ -94,8 +95,8 @@ class EndpointState(
 
     @Synchronized
     fun onFailure(e: Throwable) {
-        if (e is RpcException.Http && e.status >= 500) backoffUntilMs = maxOf(backoffUntilMs, clock.monoMs() + serverBackoff.next())
-        health.onFailure(describe(e), breaker = e !is RpcException.RateLimited)
+        if (e is RpcException.Http && (e.status >= 500 || refusal(e.status))) backoffUntilMs = maxOf(backoffUntilMs, clock.monoMs() + serverBackoff.next())
+        health.onFailure(e, breaker = e !is RpcException.RateLimited)
     }
 
     @Synchronized
@@ -114,16 +115,6 @@ class EndpointState(
         health.reset()
         serverBackoff.reset()
         backoffUntilMs = rateLimitedUntilMs.takeIf { it > clock.monoMs() } ?: 0L
-    }
-
-    private fun describe(e: Throwable): String = when (e) {
-        is RpcException.Http -> "HTTP ${e.status}"
-        is RpcException.RateLimited -> "HTTP 429"
-        is RpcException.Timeout -> "timeout"
-        is RpcException.Network -> "no connection"
-        is RpcException.WrongChain -> "wrong network"
-        is RpcException.Malformed -> "bad response"
-        else -> e.javaClass.simpleName
     }
 
     companion object {

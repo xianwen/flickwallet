@@ -13,6 +13,7 @@ import app.flickwallet.data.model.TronProvider
 import app.flickwallet.data.net.HostCaps
 import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.PriceSource
+import app.flickwallet.data.history.HistoryHostConfig
 object DebugEndpoints {
     @Volatile var solanaForTest: SolanaNetwork? = null
     fun solanaNetwork(default: SolanaNetwork): SolanaNetwork {
@@ -26,7 +27,8 @@ object DebugEndpoints {
 
     fun historyEnabled(): Boolean = rpcUrl == null || historyUrl != null
 
-    fun historyUrl(default: String): String = historyUrl ?: default
+    fun historyHosts(default: List<HistoryHostConfig>): List<HistoryHostConfig> =
+        historyUrl?.let { listOf(HistoryHostConfig.blockscout(it)) } ?: default
     @Volatile var noAuthVault: Boolean = false
 
     @Volatile var network: Network? = null

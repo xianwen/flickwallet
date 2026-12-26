@@ -22,7 +22,9 @@ class HostGate(
     val health = ProviderHealth(clock)
 
     fun hostState(host: String): HostState =
-        health.hostState(host, HostState.HISTORY, limited = hostWaitLeftMs() > 0, slowCounts = false)
+        health.hostState(host, HostState.HISTORY, limited = hostWaitLeftMs() > 0 && limiter.holdWhy != HostLimiter.Hold.REFUSED, slowCounts = false)
+
+    val hostWaitWhy: HistoryFailure get() = if (limiter.holdWhy == HostLimiter.Hold.REFUSED) HistoryFailure.Blocked else HistoryFailure.RateLimited
 
     private fun time() = if (elapsed) clock.elapsedMs() else clock.nowMs()
     private fun wall(at: Long) = if (elapsed) clock.nowMs() + (at - time()) else at
@@ -85,6 +87,6 @@ class HostGate(
     }
 
     companion object {
-        val BACKOFF_MS = longArrayOf(2_000, 5_000, 15_000, 60_000, 300_000)
+        val BACKOFF_MS = HostLimiter.STEPS_MS
     }
 }

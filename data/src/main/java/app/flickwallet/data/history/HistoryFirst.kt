@@ -78,6 +78,7 @@ sealed interface HistoryFailure {
     data class Server(val code: Int) : HistoryFailure
     data object Offline : HistoryFailure
     data object Unexpected : HistoryFailure
+    data object Blocked : HistoryFailure
 
     fun message(host: String? = null): String {
         val base = when (this) {
@@ -86,6 +87,7 @@ sealed interface HistoryFailure {
             is Server -> "History server error (HTTP $code)"
             Offline -> "No internet connection"
             Unexpected -> "Unexpected response from history server"
+            Blocked -> "History server refused the request"
         }
         val safeHost = host?.takeIf { it.length <= 28 && it.matches(Regex("[A-Za-z0-9.-]+")) }
         return if (safeHost == null || this == Offline) base else "$base ($safeHost)"
@@ -97,6 +99,7 @@ sealed interface HistoryFailure {
         is Server -> "server:$code"
         Offline -> "offline"
         Unexpected -> "unexpected"
+        Blocked -> "blocked"
     }
 
     companion object {
@@ -106,6 +109,7 @@ sealed interface HistoryFailure {
             code == "timeout" -> Timeout
             code == "rate" -> RateLimited
             code == "offline" -> Offline
+            code == "blocked" -> Blocked
             code.startsWith("server:") -> code.removePrefix("server:").toIntOrNull()?.let { Server(it) } ?: Unexpected
             else -> Unexpected
         }

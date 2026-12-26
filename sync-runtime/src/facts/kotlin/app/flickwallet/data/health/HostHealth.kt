@@ -19,21 +19,9 @@ data class HostState(
         UNEXPECTED("Unexpected answer"),
         CERT_CHANGED("Certificate changed"),
         UNREADABLE("Unreadable"),
-        ;
 
-        companion object {
-            fun of(error: String?): Reason {
-                val e = error.orEmpty().lowercase()
-                return when {
-                    e.isEmpty() || e.startsWith("no answer") || e.contains("timeout") || e.contains("unreachable") || e.contains("network") -> NO_ANSWER
-                    e.contains("certificate") -> CERT_CHANGED
-                    e.contains("behind") -> BEHIND
-                    e.contains("wrong") && e.contains("network") || e.contains("chain") -> WRONG_NETWORK
-                    e.contains("tip ahead") || e.contains("range") || e.contains("malformed") || e.contains("bad ") -> UNEXPECTED
-                    else -> SERVER_ERROR
-                }
-            }
-        }
+        BLOCKED("Blocked"),
+        ;
     }
 
     val down: Boolean get() = state == State.DOWN || state == State.STOPPED

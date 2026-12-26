@@ -621,7 +621,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
             }
             ServerList.ChainGroup(kind, btcw.publicBtcHosts().map { h -> btcStatus[h] ?: HostState(h) }, own = btcOwn, ownEntry = true, ownExclusive = true)
         }
-        ChainKind.ETH -> rpcGroup(kind, ownRpc(kind)!!, history = hist.gate.hostState(historyHost))
+        ChainKind.ETH -> rpcGroup(kind, ownRpc(kind)!!, history = hist.hostStates())
         ChainKind.SOLANA -> ServerList.ChainGroup(
             kind, solw.client.pool.states.map { it.hostState() }, account = solw.hasKeys,
         )
@@ -632,7 +632,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         )
     }
 
-    private fun rpcGroup(kind: ChainKind, rpc: Endpoints, history: HostState? = null): ServerList.ChainGroup {
+    private fun rpcGroup(kind: ChainKind, rpc: Endpoints, history: List<HostState> = emptyList()): ServerList.ChainGroup {
         val states = rpc.states()
         val publics = states.filter { it.config.kind != EndpointKind.OWN }.map { it.hostState() }
         val own = rpc.ownHost?.let { host -> ServerList.Own(rpc.ownState()?.hostState() ?: HostState(host), rpc.ownOn, plain = rpc.ownPlain) }
@@ -646,7 +646,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         Pill.RATE_LIMITED -> HostState(l.host, HostState.State.RATE_LIMITED)
         Pill.LAGGING -> HostState(l.host, HostState.State.DOWN, HostState.Reason.BEHIND)
         Pill.WRONG -> HostState(l.host, HostState.State.DOWN, HostState.Reason.WRONG_NETWORK)
-        Pill.DOWN -> HostState(l.host, HostState.State.DOWN, HostState.Reason.of(l.line))
+        Pill.DOWN -> HostState(l.host, HostState.State.DOWN)
     }
 
     val keyInvalidated: StateFlow<Boolean> get() = keys.keyInvalidated

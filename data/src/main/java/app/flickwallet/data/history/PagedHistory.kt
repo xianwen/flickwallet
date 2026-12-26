@@ -6,6 +6,7 @@ import app.flickwallet.data.sync.DispatchWindow
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.net.HostCaps
 import app.flickwallet.data.rpc.Clock
+import app.flickwallet.data.net.HostLimiter
 
 interface PagedHistory {
     val pauseMs: Long
@@ -33,20 +34,21 @@ class PagedHistoryPass(private val clock: Clock) {
     private val accounts = ConcurrentHashMap<String, String>()
     @Volatile private var walking = emptyMap<ChainKind, List<String>>()
 
-    private fun gate(kind: ChainKind, source: PagedHistory): HostGate = gates.getOrPut(kind) { source.gate ?: HostGate(clock, HostCaps(pauseMs = source.pauseMs), elapsed = true) }
+    private fun gate(kind: ChainKind, source: PagedHistory): HostGate =
+        source.gate?.also { gates[kind] = it } ?: gates.getOrPut(kind) { HostGate(clock, HostCaps(pauseMs = source.pauseMs), elapsed = true) }
 
     private fun walletKey(id: Long, kind: ChainKind) = "$id/${kind.name.lowercase()}"
 
     private fun key(id: Long, kind: ChainKind, stream: String) = "${walletKey(id, kind)}/$stream"
 
-    data class Status(val pending: List<String>, val failures: Map<String, HostGate.Failure>, val hostWaitUntilMs: Long, val retrying: Boolean)
+    data class Status(val pending: List<String>, val failures: Map<String, HostGate.Failure>, val hostWaitUntilMs: Long, val retrying: Boolean, val hostWaitWhy: HistoryFailure = HistoryFailure.RateLimited)
 
     fun status(kind: ChainKind, walletId: Long): Status? {
         val streams = known[walletKey(walletId, kind)] ?: return null
         val g = gates[kind] ?: return null
         val pending = streams.filter { !done(key(walletId, kind, it)) }
         val failures = pending.mapNotNull { s -> g.failure(key(walletId, kind, s))?.let { s to it } }.toMap()
-        return Status(pending, failures, g.hostWaitUntilMs, g.retrying)
+        return Status(pending, failures, g.hostWaitUntilMs, g.retrying, g.hostWaitWhy)
     }
 
     fun forget(prefix: String) {
@@ -116,7 +118,8 @@ class PagedHistoryPass(private val clock: Clock) {
                         FirstResult.More -> g.succeeded(k)
                         is FirstResult.Failed -> {
                             val wait = r.retryAfterMs
-                            if (wait != null) g.limiter.holdFor(wait) else g.failed(k, r.failure)
+                            val why = if (r.failure == HistoryFailure.Blocked) HostLimiter.Hold.REFUSED else HostLimiter.Hold.RATE_LIMIT
+                            if (wait != null) g.limiter.holdFor(wait, why) else g.failed(k, r.failure)
                             break
                         }
                     }

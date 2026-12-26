@@ -45,6 +45,7 @@ import app.flickwallet.data.assembly.KeySigner
 import app.flickwallet.data.health.HostState
 import app.flickwallet.data.sync.ReferencedBalance
 import app.flickwallet.data.sync.StoredBalance
+import app.flickwallet.data.net.HostLimiter
 class TronProviders private constructor(val net: TronNetwork, apis: List<TronApi>, private val clock: Clock, installation: ReadInstallation, issue: (TronProviders) -> Issuer) {
     internal class Issuer private constructor(val owner: TronProviders) {
         companion object {
@@ -569,7 +570,7 @@ class TronProviders private constructor(val net: TronNetwork, apis: List<TronApi
         fun hostOf(api: TronApi): HostState {
             val h = api.host
             val roles = if (h.provider.historyUrl != null) HostState.BOTH else HostState.READ
-            return h.health.hostState(h.provider.host, roles, limited = h.health.lastError == "HTTP 429" && h.limiter.waitLeftMs() > 0)
+            return h.health.hostState(h.provider.host, roles, limited = h.limiter.holdWhy == HostLimiter.Hold.RATE_LIMIT)
         }
     }
 }

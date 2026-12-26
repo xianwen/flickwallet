@@ -67,10 +67,6 @@ import app.flickwallet.Clipboard
 import app.flickwallet.core.ChainKind
 import app.flickwallet.nav.Route
 data class ChainAddress(val chain: ChainKind, val name: String, val symbol: String, val address: String, val forLine: String, val clipLabel: String) {
-    fun testLabel(testnet: String?) = testnet?.let {
-        if (chain == ChainKind.SOLANA) "Devnet" else "Testnet"
-    }
-
     val tag: String get() = chain.name.lowercase()
 }
 
@@ -117,7 +113,7 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val list by model.walletList.collectAsStateWithLifecycle()
     val w = wallet ?: return
-    val testnet = model.net.testnetRowValue?.let { "Testnet" }
+    val testnet = testnetPill(model.net.testnetRowValue)
     var sheet by remember { mutableStateOf<ChainKind?>(null) }
     val chains = chainAddresses(walletAddresses(model, w.id, w.address))
     Screen(
@@ -128,9 +124,13 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
         chains.forEach { c -> ReceiveRow(c) { sheet = c.chain } }
     }
     chains.firstOrNull { it.chain == sheet }?.let { c ->
-        ReceiveQrSheet(w.name, c, c.testLabel(testnet)) { sheet = null }
+        ReceiveQrSheet(w.name, c, testnet) { sheet = null }
     }
 }
+
+internal const val TESTNET_PILL = "Testnet"
+
+internal fun testnetPill(testnetRowValue: String?): String? = testnetRowValue?.let { TESTNET_PILL }
 
 @Composable
 internal fun TestnetPill(text: String, modifier: Modifier = Modifier) {
@@ -215,7 +215,7 @@ fun rememberReceiveSheet(nav: Nav, model: AppModel): (chain: ChainKind) -> Unit 
     val w = wallet
     if (w != null) {
         chainAddresses(walletAddresses(model, w.id, w.address)).firstOrNull { it.chain == open }?.let { c ->
-            ReceiveQrSheet(w.name, c, c.testLabel(model.net.testnetRowValue)) { open = null }
+            ReceiveQrSheet(w.name, c, testnetPill(model.net.testnetRowValue)) { open = null }
         }
     }
     return { chain ->

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import app.flickwallet.data.health.HostState
 import app.flickwallet.data.net.FailureGate
+import app.flickwallet.data.net.reasonOf
 import app.flickwallet.data.net.ResumeGrace
 
 import app.flickwallet.data.net.SlowRule
@@ -36,9 +37,9 @@ class BtcServers(
 
     private val gates = java.util.concurrent.ConcurrentHashMap<String, FailureGate>()
 
-    private val pendingError = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pendingError = java.util.concurrent.ConcurrentHashMap<String, HostState.Reason>()
 
-    private fun gate(host: String) = gates.getOrPut(host) { FailureGate(grace) }
+    private fun gate(host: String) = gates.getOrPut(host) { FailureGate(grace, mono) }
 
     private val slowRules = java.util.concurrent.ConcurrentHashMap<String, SlowRule>()
 
@@ -51,10 +52,10 @@ class BtcServers(
         } catch (e: BtcIndexerException) {
             val hold = e.retryAfterMs
             when {
-                e.unreachable -> failed(host, shortError(e))
+                e.unreachable -> failed(host, HostState.Reason.NO_ANSWER)
                 hold != null -> limited(host, hold)
                 e.rejected -> answered(host, mono() - t0)
-                else -> failed(host, shortError(e))
+                else -> failed(host, reasonOf(e))
             }
             throw e
         } finally {
@@ -62,12 +63,10 @@ class BtcServers(
         }
     }
 
-    private fun shortError(e: BtcIndexerException) = if (e.unreachable) "No answer" else (e.message ?: "Error").substringBefore(":")
-
-    private fun failed(host: String, error: String) {
+    private fun failed(host: String, reason: HostState.Reason) {
         val gate = gate(host)
         if (gate.failure()) {
-            pendingError[host] = error
+            pendingError[host] = reason
             if (gate.down) showDown(host)
         }
     }
@@ -93,8 +92,7 @@ class BtcServers(
     }
 
     private fun showDown(host: String) {
-        val error = pendingError[host] ?: "No answer"
-        val row = HostState(host, HostState.State.DOWN, HostState.Reason.of(error), now())
+        val row = HostState(host, HostState.State.DOWN, pendingError[host] ?: HostState.Reason.NO_ANSWER, now())
         _rows.update { m -> if (!gate(host).down) m else m + (host to (m[host] ?: Row()).copy(down = row)) }
     }
 }

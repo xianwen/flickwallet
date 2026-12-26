@@ -8,7 +8,7 @@ import app.flickwallet.data.health.HostState.State
 
 import app.flickwallet.data.live.StatusTimes
 object ServerList {
-    enum class RowPill(val word: String) { DOWN("Down"), SLOW("Slow"), RATE_LIMITED("Rate limited"), STOPPED("Stopped") }
+    enum class RowPill(val word: String) { DOWN("Down"), BLOCKED("Blocked"), SLOW("Slow"), RATE_LIMITED("Rate limited"), STOPPED("Stopped") }
 
     data class Own(val health: HostState, val on: Boolean, val plain: Boolean = false)
 
@@ -27,7 +27,7 @@ object ServerList {
     data class ChainGroup(
         val chain: ChainKind,
         val servers: List<HostState>,
-        val history: HostState? = null,
+        val history: List<HostState> = emptyList(),
         val own: Own? = null,
         val ownEntry: Boolean = false,
         val ownExclusive: Boolean = false,
@@ -72,7 +72,7 @@ object ServerList {
 
     fun view(i: Input, at: (Long) -> String = { when_(it, i.nowMs) }): View {
         val chains = i.chains.sortedBy { rank(it.chain) }
-        val all = chains.flatMap { c -> c.servers + listOfNotNull(c.own?.health, c.history) } + i.prices
+        val all = chains.flatMap { c -> c.servers + listOfNotNull(c.own?.health) + c.history } + i.prices
         val top = when {
             !i.online -> OFFLINE
             all.none { it.state != State.UNKNOWN } -> CHECKING
@@ -86,7 +86,7 @@ object ServerList {
     fun health(c: ChainGroup): ChainHealth<ChainKind> {
         val own = c.own?.takeIf { it.on }
         val reads = if (own != null) listOf(own.health) + (if (c.ownExclusive) emptyList() else c.servers) else c.servers
-        return ChainHealth(c.chain, reads + listOfNotNull(c.history?.copy(roles = HostState.HISTORY)))
+        return ChainHealth(c.chain, reads + c.history.map { it.copy(roles = HostState.HISTORY) })
     }
 
     fun paused(c: ChainGroup): Boolean = health(c).offline
@@ -94,7 +94,7 @@ object ServerList {
     private fun chain(c: ChainGroup, quiet: Boolean): Group {
         val label = label(c.chain)
         if (!c.account) return Group(label, NO_TRON, c.servers.map { Row(it.host, dimmed = true) })
-        val history = listOfNotNull(c.history?.let { h -> row(h.copy(state = if (h.state == State.SLOW) State.UP else h.state), quiet) })
+        val history = c.history.map { h -> row(h.copy(state = if (h.state == State.SLOW) State.UP else h.state), quiet) }
         val own = c.own
         if (own != null && own.on) {
             val h = own.health
@@ -121,7 +121,7 @@ object ServerList {
     private fun down(h: HostState) = h.down
 
     private fun pill(h: HostState): RowPill? = when (h.state) {
-        State.DOWN -> RowPill.DOWN
+        State.DOWN -> if (h.reason == HostState.Reason.BLOCKED) RowPill.BLOCKED else RowPill.DOWN
         State.STOPPED -> RowPill.STOPPED
         State.SLOW -> RowPill.SLOW
         State.RATE_LIMITED -> RowPill.RATE_LIMITED

@@ -216,7 +216,7 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
         pane = "Send",
         title = "Send",
         gradient = true,
-        actions = { if (testnet != null) { TestnetPill("Testnet"); Spacer(Modifier.width(12.dp)) } },
+        actions = { if (testnet != null) { TestnetPill(TESTNET_PILL); Spacer(Modifier.width(12.dp)) } },
         chip = status.chipView,
         onBack = {
             model.endSend()

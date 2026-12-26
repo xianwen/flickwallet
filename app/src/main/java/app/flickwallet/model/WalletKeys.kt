@@ -1,0 +1,183 @@
+package app.flickwallet.model
+
+import android.app.Activity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import app.flickwallet.core.CoreFailure
+import app.flickwallet.core.FlickCore
+import app.flickwallet.core.Network
+import app.flickwallet.core.WalletSecret
+import app.flickwallet.core.security.VaultException
+import app.flickwallet.data.store.WalletRepository
+
+import app.flickwallet.core.security.PinVault
+internal class WalletKeys(
+    private val scope: CoroutineScope,
+    private val accounts: AccountSession,
+    private val auth: AuthGate,
+    private val pool: AccountPool,
+    private val coreNetwork: Network,
+) {
+    internal val _keyInvalidated = MutableStateFlow(false)
+    val keyInvalidated: StateFlow<Boolean> = _keyInvalidated
+
+    fun markKeyInvalidated() {
+        scope.launch { checkKeys() }
+    }
+
+    private val keyLock = Mutex()
+
+    private val goneVaults = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    suspend fun checkKeys() = withContext(Dispatchers.IO) {
+        if (!auth.gate.hasPin()) return@withContext
+        if (!keyLock.tryLock()) return@withContext
+        try {
+            val byVault = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds }.groupBy { accounts.vaultIds[it.id] ?: it.id }
+            for ((vaultId, members) in byVault) {
+                val gone = auth.gate.needsPhrase(members.first().id)
+                if (gone) goneVaults += vaultId else goneVaults -= vaultId
+                members.forEach { e -> runCatching { accounts.repoFor(e.id, e.address).putMeta(WalletRepository.META_KEY_INVALIDATED, if (gone) "1" else "0") } }
+            }
+        } finally {
+            keyLock.unlock()
+        }
+        loadKeyFlag()
+    }
+
+    internal suspend fun loadKeyFlag() = withContext(Dispatchers.IO) {
+        val w = accounts._wallet.value
+        _stranded.value = w != null && auth.gate.stranded(w.id)
+        _keyInvalidated.value = w != null && w.address != null && auth.gate.hasPin() && auth.gate.needsPhrase(w.id)
+    }
+
+    fun onActiveChanged(id: Long) {
+        _keyInvalidated.value = (accounts.vaultIds[id] ?: id) in goneVaults
+    }
+
+    internal val _stranded = MutableStateFlow(false)
+
+    val stranded: StateFlow<Boolean> = _stranded
+
+    suspend fun rekey(activity: Activity, phrase: String): String? = keyLock.withLock { rekeyLocked(activity, phrase) }
+
+    private suspend fun rekeyLocked(activity: Activity, phrase: String): String? {
+        val w = accounts._wallet.value ?: return "No wallet."
+        val secret = try {
+            withContext(Dispatchers.Default) { FlickCore.importPhrase(phrase) }
+        } catch (_: CoreFailure) {
+            return "These words don't form a valid phrase. Check the order and spelling."
+        }
+        secret.use { s ->
+            val (phraseId, own) = withContext(Dispatchers.Default) {
+                val list = FlickCore.deriveAccounts(s, coreNetwork, listOf(0, w.index).distinct())
+                list.first { it.index == 0 }.address to list.first { it.index == w.index }.address
+            }
+            val match = if (w.phraseId != null) phraseId.equals(w.phraseId, ignoreCase = true) else own.equals(w.address, ignoreCase = true)
+            if (!match) {
+                return "This phrase is for a different wallet. Enter the 12 or 24 words you wrote down for this one."
+            }
+            if (w.phraseId == null) accounts.wallets.setPhraseId(w.id, phraseId)
+            val others = withContext(Dispatchers.Default) {
+                accounts._walletList.value.filter { e ->
+                    e.id != w.id && e.address != null && (
+                        e.phraseId?.equals(phraseId, ignoreCase = true)
+                            ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(s, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
+                        )
+                }
+            }
+            others.filter { it.phraseId == null }.forEach { runCatching { accounts.wallets.setPhraseId(it.id, phraseId) } }
+            val targets = withContext(Dispatchers.IO) {
+                (listOf(w.id) + others.map { it.id })
+                    .map { accounts.vaultIds[it] ?: it }.distinct()
+                    .filter { auth.gate.vault.seedStatus(it) != PinVault.SeedStatus.CURRENT }
+            }
+            val key = if (targets.isEmpty()) null else auth.gate.unlock("Turn on Send") ?: return "Not saved. Try again."
+            if (key != null) try {
+                withContext(Dispatchers.IO) {
+                    for (v in targets) {
+                        auth.gate.vault.sealSeed(key, v, s)
+                        runCatching { auth.gate.v1.delete(v) }
+                    }
+                    auth.gate.vault.pruneOldVaults()
+                }
+            } catch (e: Exception) {
+                return "Not saved. Free up storage."
+            } finally {
+                key.close()
+            }
+            targets.forEach { goneVaults -= it }
+            (listOf(w.id to w.address) + others.map { it.id to it.address!! }).forEach { (sid, sa) -> runCatching { accounts.repoFor(sid, sa).putMeta(WalletRepository.META_KEY_INVALIDATED, "0") } }
+            loadKeyFlag()
+            (listOf(w.id) + others.map { it.id }).distinctBy { id -> accounts._walletList.value.firstOrNull { it.id == id }?.groupId ?: -id }.forEach { pool.fillPool(it, s) }
+        }
+        return null
+    }
+
+    suspend fun useOldPin(): String? {
+        val old = auth.gate.request(PadRequest(PadKind.OLD_PIN, "Use old PIN")) ?: return "cancelled"
+        try {
+            val current = auth.gate.unlock("Turn on Send") ?: return "cancelled"
+            current.use { c -> withContext(Dispatchers.IO) { auth.gate.vault.moveOldVault(old, c) } }
+        } catch (e: Exception) {
+            return "Not saved. Free up storage."
+        } finally {
+            old.close()
+        }
+        loadKeyFlag()
+        return null
+    }
+
+    private fun phraseAccount(groupId: Long?): WalletInfo? {
+        val active = accounts._wallet.value
+        if (groupId == null) return active
+        val members = accounts.walletAccounts(groupId).filter { it.address != null }
+        return if (active != null && members.any { it.id == active.id }) active else members.firstOrNull()?.let(accounts::infoOf)
+    }
+
+    fun knownGoneAccount(groupId: Long?): Long? {
+        val w = phraseAccount(groupId) ?: return null
+        if (accounts._walletList.value.firstOrNull { it.id == w.id }?.hidden == true) return null
+        val gone = (accounts.vaultIds[w.id] ?: w.id) in goneVaults || (w.id == accounts._wallet.value?.id && _keyInvalidated.value)
+        return if (gone) w.id else null
+    }
+
+    fun notePhraseId(w: WalletInfo, secret: WalletSecret) {
+        if (w.phraseId != null) return
+        val id0 = runCatching { FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address }.getOrNull() ?: return
+        scope.launch { runCatching { accounts.wallets.setPhraseId(w.id, id0) } }
+    }
+
+    suspend fun revealPhrase(activity: Activity, groupId: Long? = null, subtitle: String? = null): PhraseReveal {
+        val w = phraseAccount(groupId)
+        if (groupId != null && w == null) return PhraseReveal.Failed(PhraseReveal.NOT_SHOWN)
+        val id = w?.id ?: accounts.activeId
+        val secret = try {
+            auth.gate.openSecret(id, "Show recovery phrase", subtitle)
+        } catch (_: VaultException) {
+            val vaultId = accounts.vaultIds[id] ?: id
+            goneVaults += vaultId
+            accounts._walletList.value.filter { it.address != null && (accounts.vaultIds[it.id] ?: it.id) == vaultId }
+                .forEach { e -> runCatching { accounts.repoFor(e.id, e.address).putMeta(WalletRepository.META_KEY_INVALIDATED, "1") } }
+            loadKeyFlag()
+            val hidden = w != null && accounts._walletList.value.firstOrNull { it.id == w.id }?.hidden == true
+            val why = if (auth.gate.stranded(id)) SendReasons.KEY_OLD_PIN else SendReasons.KEY_CHANGED
+            return if (hidden) PhraseReveal.Failed("$why.") else PhraseReveal.KeyChanged(w?.id)
+        } ?: return PhraseReveal.Cancelled
+        return withContext(Dispatchers.Default) {
+            secret.use { secret ->
+                if (w != null && w.phraseId == null) runCatching { accounts.wallets.setPhraseId(w.id, FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address) }
+                if (w != null) pool.fillPool(w.id, secret)
+                val idx = FlickCore.wordIndices(secret)
+                val list = FlickCore.wordlist
+                PhraseReveal.Words(idx.map { list[it] }.also { idx.fill(0) })
+            }
+        }
+    }
+}

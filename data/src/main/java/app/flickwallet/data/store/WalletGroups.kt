@@ -1,0 +1,456 @@
+package app.flickwallet.data.store
+
+import app.flickwallet.data.rpc.Clock
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import kotlinx.coroutines.flow.Flow
+import app.flickwallet.core.ChainKey
+import app.flickwallet.core.ChainKind
+import app.flickwallet.data.send.LookAlike
+
+import app.flickwallet.data.btc.BtcScanState
+data class WalletGroup(val id: Long, val name: String, val phraseId: String?, val position: Long, val kind: String = KIND_PHRASE) {
+    companion object {
+        const val KIND_PHRASE = "phrase"
+    }
+}
+
+data class PoolPlan(val groupId: Long, val held: Map<Int, WalletEntry>, val want: List<Int>) {
+    val derive: List<Int> get() = (held.keys + want).distinct().sorted()
+}
+
+data class FillResult(val mismatched: List<Long>, val pooled: Int)
+
+class WalletGroups(private val store: Store) {
+
+    suspend fun groups(): List<WalletGroup> = store.read(::readGroups)
+
+    fun observe(): Flow<List<WalletGroup>> = store.observe(setOf(Table.WALLET_GROUP), ::readGroups)
+
+    private fun readGroups(db: SQLiteDatabase): List<WalletGroup> =
+        db.rawQuery("SELECT id, name, phrase_id, position, kind FROM wallet_group ORDER BY position, id", null).use { c ->
+            buildList { while (c.moveToNext()) add(WalletGroup(c.getLong(0), c.getString(1), if (c.isNull(2)) null else c.getString(2), c.getLong(3), c.getString(4))) }
+        }
+
+    suspend fun ensureGroups(hasVaultFile: (Long) -> Boolean, names: Map<Long, String> = emptyMap()): Boolean {
+        val needed = store.read { db ->
+            db.rawQuery(
+                "SELECT 1 FROM wallets w WHERE w.address IS NOT NULL AND w.account_index IS NOT NULL AND (w.group_id IS NULL OR " +
+                    "(w.phrase_id IS NOT NULL AND EXISTS (SELECT 1 FROM wallet_group g WHERE g.id = w.group_id AND g.phrase_id IS NULL)))",
+                null,
+            ).use { it.moveToFirst() }
+        }
+        if (!needed) return false
+        return store.write(setOf(Table.WALLET, Table.WALLET_GROUP)) { db -> group(db, hasVaultFile, names) }
+    }
+
+    private class Row(val id: Long, val phraseId: String?, val groupId: Long?, val position: Long)
+
+    private fun group(db: SQLiteDatabase, hasVaultFile: (Long) -> Boolean, names: Map<Long, String>): Boolean {
+        val rows = db.rawQuery(
+            "SELECT id, phrase_id, group_id, COALESCE(position, id) FROM wallets WHERE address IS NOT NULL AND account_index IS NOT NULL ORDER BY COALESCE(position, id), id",
+            null,
+        ).use { c -> buildList { while (c.moveToNext()) add(Row(c.getLong(0), if (c.isNull(1)) null else c.getString(1), if (c.isNull(2)) null else c.getLong(2), c.getLong(3))) } }
+        val groups = readGroups(db).associateBy { it.id }.toMutableMap()
+        fun byPhrase(phraseId: String, except: Long? = null) = groups.values.firstOrNull { it.id != except && it.phraseId.equals(phraseId, ignoreCase = true) }
+        var changed = false
+        val now = Clock.System.nowMs()
+        for (r in rows) {
+            val current = r.groupId?.let { groups[it] }
+            if (current != null) {
+                if (current.phraseId != null || r.phraseId == null) continue
+                val target = byPhrase(r.phraseId, except = current.id)
+                if (target == null) {
+                    db.update("wallet_group", ContentValues().apply { put("phrase_id", r.phraseId) }, "id = ${current.id}", null)
+                    groups[current.id] = current.copy(phraseId = r.phraseId)
+                } else {
+                    moveAccount(db, r.id, current.id, target.id)
+                }
+                changed = true
+                continue
+            }
+            val target = r.phraseId?.let { byPhrase(it) } ?: run {
+                val name = names[r.id]?.trim()?.takeIf { it.isNotEmpty() && groups.values.none { g -> g.name.equals(it, ignoreCase = true) } }
+                    ?: WalletRules.nextWalletName(groups.values.map { it.name })
+                val id = db.insertOrThrow(
+                    "wallet_group", null,
+                    ContentValues().apply {
+                        put("kind", WalletGroup.KIND_PHRASE)
+                        put("name", name)
+                        if (r.phraseId != null) put("phrase_id", r.phraseId) else putNull("phrase_id")
+                        put("position", r.position)
+                        put("created_at", now)
+                    },
+                )
+                WalletGroup(id, name, r.phraseId, r.position).also { groups[id] = it }
+            }
+            db.update("wallets", ContentValues().apply { put("group_id", target.id) }, "id = ${r.id}", null)
+            if (hasVaultFile(r.id)) db.insertWithOnConflict("vault", null, ContentValues().apply { put("id", r.id); put("group_id", target.id) }, SQLiteDatabase.CONFLICT_IGNORE)
+            changed = true
+        }
+        return changed
+    }
+
+    private fun moveAccount(db: SQLiteDatabase, accountId: Long, from: Long, to: Long) {
+        db.update("wallets", ContentValues().apply { put("group_id", to) }, "id = $accountId", null)
+        db.update("vault", ContentValues().apply { put("group_id", to) }, "group_id = $from", null)
+        val left = db.rawQuery("SELECT COUNT(*) FROM wallets WHERE group_id = $from", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        if (left == 0) {
+            db.delete("account_key", "group_id = $from", null)
+            db.delete("wallet_group", "id = $from", null)
+        }
+    }
+
+    suspend fun vaultMap(): Map<Long, Long> = store.read(::readVaultMap)
+
+    private fun readVaultMap(db: SQLiteDatabase): Map<Long, Long> =
+        db.rawQuery(
+            "SELECT w.id, COALESCE((SELECT v.id FROM vault v WHERE v.id = w.id AND v.group_id = w.group_id), (SELECT MIN(v.id) FROM vault v WHERE v.group_id = w.group_id)) " +
+                "FROM wallets w WHERE w.group_id IS NOT NULL",
+            null,
+        ).use { c -> buildMap { while (c.moveToNext()) if (!c.isNull(1)) put(c.getLong(0), c.getLong(1)) } }
+
+    suspend fun vaultIds(groupId: Long): List<Long> = store.read { db ->
+        db.rawQuery("SELECT id FROM vault WHERE group_id = $groupId ORDER BY id", null).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+    }
+
+    suspend fun poolPlanFor(accountId: Long, size: Int = WalletRules.POOL_SIZE): PoolPlan? = store.read { db ->
+        val groupId = db.rawQuery("SELECT group_id FROM wallets WHERE id = $accountId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+            ?: return@read null
+        planOf(db, groupId, size)
+    }
+
+    suspend fun poolPlan(groupId: Long, size: Int = WalletRules.POOL_SIZE): PoolPlan = store.read { db -> planOf(db, groupId, size) }
+
+    private fun planOf(db: SQLiteDatabase, groupId: Long, size: Int): PoolPlan {
+        val held = accountsOf(db, groupId).filter { it.accountIndex != null }.associateBy { it.accountIndex!! }
+        val want = WalletRules.poolIndexes(held.keys, fundedOf(db, groupId), size)
+        return PoolPlan(groupId, held, want)
+    }
+
+    suspend fun applyKeys(groupId: Long, rows: List<ChainKey>, opened: Long? = null): FillResult = store.write(setOf(Table.WALLET, Table.ACCOUNT_KEY)) { db ->
+        val held = accountsOf(db, groupId).filter { it.accountIndex != null }.associateBy { it.accountIndex!! }
+        val mismatched = ArrayList<Long>()
+        val good = ArrayList<List<ChainKey>>()
+        for ((index, derived) in rows.groupBy { it.index }) {
+            val h = held[index]
+            if (h == null) {
+                good += derived
+                continue
+            }
+            val stored = cachedKeys(h) + storedRows(db, groupId, index).filter { it.chain !in CACHE_COLUMN }
+            val checks = stored.map { s -> derived.firstOrNull { it.chain == s.chain }?.let { d -> LookAlike.same(s.address, d.address, s.chain) && (s.pub == null || s.pub == d.pub) } }
+            if (null in checks) continue
+            val bad = false in checks
+            db.update("wallets", ContentValues().apply { put("key_mismatch", if (bad) 1 else 0) }, "id = ${h.id}", null)
+            if (bad) {
+                mismatched += h.id
+                db.delete("account_key", "group_id = $groupId AND account_index = $index", null)
+                continue
+            }
+            for ((column, value) in cacheColumns(derived).valueSet()) {
+                db.execSQL("UPDATE wallets SET $column = COALESCE($column, ?) WHERE id = ${h.id}", arrayOf(value))
+            }
+            good += derived
+        }
+        val trusted = opened == null || opened !in mismatched
+        for (derived in good) {
+            if (!trusted && derived.first().index !in held) continue
+            derived.forEach { putKey(db, groupId, it.index, it.chain.name, it.pub, it.address) }
+        }
+        FillResult(mismatched, pooledOf(db, groupId).size)
+    }
+
+    private fun storedRows(db: SQLiteDatabase, groupId: Long, index: Int): List<ChainKey> =
+        db.rawQuery("SELECT chain, pub, address FROM account_key WHERE group_id = $groupId AND account_index = $index", null).use { k ->
+            buildList {
+                while (k.moveToNext()) {
+                    val chain = ChainKind.entries.firstOrNull { it.name == k.getString(0) } ?: continue
+                    add(ChainKey(index, chain, if (k.isNull(1)) null else k.getString(1), k.getString(2)))
+                }
+            }
+        }
+
+    private fun cachedKeys(e: WalletEntry): List<ChainKey> = cachedKeys(e.accountIndex ?: 0, e.address, e.btcXpub, e.btcAddress)
+
+    private fun cachedKeys(index: Int, address: String?, btcXpub: String?, btcAddress: String?): List<ChainKey> = listOfNotNull(
+        address?.takeIf { it.isNotEmpty() }?.let { ChainKey(index, ChainKind.ETH, null, it) },
+        btcAddress?.let { ChainKey(index, ChainKind.BTC, btcXpub, it) },
+    )
+
+    private fun cacheColumns(keys: Collection<ChainKey>) = ContentValues().apply {
+        for (k in keys) when (k.chain) {
+            ChainKind.ETH -> put("address", k.address)
+            ChainKind.BTC -> { put("btc_xpub", k.pub); put("btc_address", k.address) }
+            else -> Unit
+        }
+    }
+
+    private fun putKey(db: SQLiteDatabase, groupId: Long, index: Int, chain: String, pub: String?, address: String) =
+        db.insertWithOnConflict(
+            "account_key", null,
+            ContentValues().apply {
+                put("group_id", groupId)
+                put("account_index", index)
+                put("chain", chain)
+                if (pub != null) put("pub", pub) else putNull("pub")
+                put("address", address)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+
+    suspend fun keys(walletId: Long): Map<ChainKind, ChainKey> = store.read { db -> keysOf(db, walletId) }
+
+    private fun keysOf(db: SQLiteDatabase, walletId: Long): Map<ChainKind, ChainKey> {
+        val out = LinkedHashMap<ChainKind, ChainKey>()
+        db.rawQuery("SELECT group_id, account_index, address, btc_xpub, btc_address FROM wallets WHERE id = $walletId", null).use { c ->
+            if (!c.moveToFirst()) return out
+            val group = if (c.isNull(0)) null else c.getLong(0)
+            val index = if (c.isNull(1)) null else c.getInt(1)
+            if (group != null && index != null) storedRows(db, group, index).forEach { out[it.chain] = it }
+            cachedKeys(index ?: 0, c.getString(2), c.getString(3), c.getString(4)).forEach { out[it.chain] = it }
+        }
+        return out
+    }
+
+    suspend fun hasChainKeys(chain: ChainKind): Boolean = store.read { db ->
+        db.rawQuery("SELECT 1 FROM account_key WHERE chain = ? LIMIT 1", arrayOf(chain.name)).use { it.moveToFirst() }
+    }
+
+    suspend fun missingChainKey(chain: ChainKind): Set<Long> = store.read { db ->
+        val lacks = CACHE_COLUMN[chain]?.let { "w.$it IS NULL" }
+            ?: "NOT EXISTS (SELECT 1 FROM account_key k WHERE k.group_id = w.group_id AND k.account_index = w.account_index AND k.chain = '${chain.name}')"
+        db.rawQuery("SELECT w.id FROM wallets w WHERE w.address IS NOT NULL AND w.account_index IS NOT NULL AND w.key_mismatch = 0 AND $lacks", null)
+            .use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+    }
+
+    suspend fun pooledCount(groupId: Long): Int = store.read { db -> pooledOf(db, groupId).size }
+
+    fun observePooled(): Flow<Map<Long, Int>> = store.observe(setOf(Table.ACCOUNT_KEY, Table.WALLET, Table.WALLET_GROUP)) { db ->
+        readGroups(db).associate { it.id to pooledOf(db, it.id).size }
+    }
+
+    private fun pooledOf(db: SQLiteDatabase, groupId: Long): Map<Int, Map<ChainKind, ChainKey>> {
+        val held = accountsOf(db, groupId).mapNotNull { it.accountIndex }.toSet()
+        val rows = HashMap<Int, MutableMap<ChainKind, ChainKey>>()
+        db.rawQuery("SELECT account_index, chain, pub, address FROM account_key WHERE group_id = $groupId", null).use { c ->
+            while (c.moveToNext()) {
+                val chain = ChainKind.entries.firstOrNull { it.name == c.getString(1) } ?: continue
+                val k = ChainKey(c.getInt(0), chain, if (c.isNull(2)) null else c.getString(2), c.getString(3))
+                if (chain == ChainKind.BTC && k.pub == null) continue
+                rows.getOrPut(k.index) { HashMap() }[chain] = k
+            }
+        }
+        return rows.filter { (i, m) -> i !in held && m.keys.containsAll(ChainKind.entries) }
+    }
+
+    suspend fun addFromPool(groupId: Long, newId: Long, nowMs: Long, name: String? = null, index: Int? = null, position: Long? = null): WalletEntry? =
+        store.write(setOf(Table.WALLET, Table.META, Table.NOTIFY, Table.BTC_SCAN, Table.ACCOUNT_KEY)) { db ->
+            val group = readGroups(db).firstOrNull { it.id == groupId } ?: return@write null
+            val pooled = pooledOf(db, groupId)
+            if (pooled.isEmpty()) return@write null
+            val accounts = accountsOf(db, groupId)
+            val held = accounts.mapNotNull { it.accountIndex }.toSet()
+            val chosen = if (index != null) {
+                index.takeIf { it in pooled } ?: return@write null
+            } else {
+                val order = WalletRules.poolIndexes(held, fundedOf(db, groupId), held.size + pooled.keys.max() + 1)
+                order.firstOrNull { it in pooled } ?: pooled.keys.min()
+            }
+            val k = pooled.getValue(chosen)
+            val address = k.getValue(ChainKind.ETH).address
+            val everyName = db.rawQuery("SELECT name FROM wallets WHERE name IS NOT NULL", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            val accountName = name?.trim()?.takeIf { WalletRules.checkName(it, everyName) == WalletRules.NameCheck.Ok } ?: WalletRules.poolAccountName(chosen, everyName)
+            val position = position ?: gapPosition(db, accounts, chosen)
+                ?: (db.rawQuery("SELECT MAX(COALESCE(position, id)) FROM wallets", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L } + 1)
+                    .coerceAtLeast(newId)
+            db.insertOrThrow(
+                "wallets", null,
+                ContentValues().apply {
+                    put("id", newId)
+                    put("account_index", chosen)
+                    putAll(cacheColumns(k.values))
+                    put("created_at", nowMs)
+                    put("name", accountName)
+                    if (group.phraseId != null) put("phrase_id", group.phraseId)
+                    put("position", position)
+                    put("group_id", groupId)
+                },
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO meta (key, value) SELECT 'next_wallet_id', CAST(MAX(COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'next_wallet_id'), 1), ?) AS TEXT)",
+                arrayOf<Any>(newId + 1),
+            )
+            NoticeBaselines.open(db, newId, nowMs)
+            val probe = BtcScanState.probe()
+            db.insertWithOnConflict(
+                "btc_scan", null,
+                ContentValues().apply {
+                    put("wallet_id", newId)
+                    put("version", probe.version)
+                    put("used_change", "")
+                    put("used_receive", "")
+                    put("next_change", 0)
+                    putNull("full_scan_at")
+                    put("probe_first", 1)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            val btc = k.getValue(ChainKind.BTC)
+            WalletEntry(newId, accountName, address, chosen, group.phraseId, position, btc.pub, btc.address, groupId)
+        }
+
+    private fun gapPosition(db: SQLiteDatabase, accounts: List<WalletEntry>, chosen: Int): Long? {
+        val indexed = accounts.filter { it.accountIndex != null }
+        if (indexed.none { it.accountIndex!! > chosen }) return null
+        indexed.filter { it.accountIndex!! < chosen }.maxByOrNull { it.accountIndex!! }?.let { return it.position }
+        val ordered = accounts.sortedWith(compareBy({ it.position }, { it.id }))
+        val first = ordered.first().position
+        ordered.forEachIndexed { i, e ->
+            db.update("wallets", ContentValues().apply { put("position", first + 1 + i) }, "id = ${e.id}", null)
+        }
+        return first
+    }
+
+    sealed interface HideResult {
+        data object Ok : HideResult
+        data object NotFound : HideResult
+        data object LastShown : HideResult
+        data object SendInFlight : HideResult
+    }
+
+    suspend fun sendInFlight(accountId: Long): Boolean = store.read { db -> sendInFlight(db, accountId) }
+
+    private fun sendInFlight(db: SQLiteDatabase, accountId: Long): Boolean = db.rawQuery(
+        "SELECT 1 FROM tx WHERE wallet_id = $accountId AND log_index = -1 AND direction = 'OUT' AND status IN ('SIGNED','PENDING','UNSEEN') AND raw IS NOT NULL LIMIT 1", null,
+    ).use { it.moveToFirst() }
+
+    suspend fun hide(accountId: Long): HideResult = store.write(setOf(Table.WALLET)) { db ->
+        val groupId = db.rawQuery("SELECT group_id FROM wallets WHERE id = $accountId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+            ?: return@write HideResult.NotFound
+        val shown = accountsOf(db, groupId).filter { !it.hidden && it.address != null }
+        if (shown.none { it.id == accountId }) return@write HideResult.Ok
+        if (shown.size == 1) return@write HideResult.LastShown
+        if (sendInFlight(db, accountId)) return@write HideResult.SendInFlight
+        db.update("wallets", ContentValues().apply { put("hidden", 1) }, "id = $accountId", null)
+        HideResult.Ok
+    }
+
+    suspend fun show(accountId: Long) = store.write(setOf(Table.WALLET)) { db ->
+        db.update("wallets", ContentValues().apply { put("hidden", 0) }, "id = $accountId", null)
+    }
+
+    suspend fun renameGroup(groupId: Long, name: String): WalletRules.NameCheck = store.write(setOf(Table.WALLET_GROUP)) { db ->
+        val check = WalletRules.checkName(name, readGroups(db).filter { it.id != groupId }.map { it.name })
+        if (check == WalletRules.NameCheck.Ok) db.update("wallet_group", ContentValues().apply { put("name", name.trim()) }, "id = $groupId", null)
+        check
+    }
+
+    suspend fun renameAccount(accountId: Long, name: String): WalletRules.NameCheck = store.write(setOf(Table.WALLET)) { db ->
+        val others = db.rawQuery("SELECT id, name FROM wallets WHERE name IS NOT NULL", null).use { c ->
+            buildList { while (c.moveToNext()) if (c.getLong(0) != accountId) add(c.getString(1)) }
+        }
+        val check = WalletRules.checkName(name, others)
+        if (check == WalletRules.NameCheck.Ok) db.update("wallets", ContentValues().apply { put("name", name.trim()) }, "id = $accountId", null)
+        check
+    }
+
+    suspend fun accounts(groupId: Long): List<WalletEntry> = store.read { db -> accountsOf(db, groupId) }
+
+    suspend fun detachAccount(accountId: Long): List<Long> = store.write(setOf(Table.WALLET, Table.WALLET_GROUP, Table.ACCOUNT_KEY)) { db ->
+        val groupId = db.rawQuery("SELECT group_id FROM wallets WHERE id = $accountId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+            ?: return@write listOf(accountId)
+        val others = db.rawQuery("SELECT COUNT(*) FROM wallets WHERE group_id = $groupId AND id != $accountId", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        val vaults = db.rawQuery("SELECT id FROM vault WHERE group_id = $groupId ORDER BY id", null).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+        if (others == 0) {
+            db.delete("vault", "group_id = $groupId", null)
+            db.delete("account_key", "group_id = $groupId", null)
+            db.delete("wallet_group", "id = $groupId", null)
+            return@write vaults
+        }
+        db.update("wallets", ContentValues().apply { putNull("group_id") }, "id = $accountId", null)
+        if (accountId in vaults && vaults.size > 1) {
+            db.delete("vault", "id = $accountId", null)
+            listOf(accountId)
+        } else {
+            emptyList()
+        }
+    }
+
+    fun observeRemovable(): Flow<Set<Long>> = store.observe(setOf(Table.WALLET, Table.TX, Table.BALANCE)) { db -> readRemovable(db, null) }
+
+    suspend fun removableIds(): Set<Long> = store.read { db -> readRemovable(db, null) }
+
+    private fun readRemovable(db: SQLiteDatabase, only: Long?): Set<Long> =
+        db.rawQuery(
+            "SELECT w.id FROM wallets w WHERE w.address IS NOT NULL AND w.hidden = 0 AND w.account_index IS NOT NULL" + (if (only != null) " AND w.id = $only" else "") +
+                " AND NOT EXISTS (SELECT 1 FROM wallets o WHERE o.group_id = w.group_id AND o.id != w.id AND o.account_index > w.account_index)" +
+                " AND NOT EXISTS (SELECT 1 FROM tx t WHERE t.wallet_id = w.id)" +
+                " AND NOT EXISTS (SELECT 1 FROM balance b WHERE b.wallet_id = w.id AND LTRIM(b.units, '0') <> '')",
+            null,
+        ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    suspend fun removeUnused(accountId: Long): Boolean = store.write(Wallets.ROW_TABLES + setOf(Table.WALLET_GROUP, Table.ACCOUNT_KEY)) { db ->
+        if (accountId !in readRemovable(db, accountId)) return@write false
+        val e = accountsOf(db, groupOf(db, accountId) ?: return@write false).firstOrNull { it.id == accountId } ?: return@write false
+        val groupId = e.groupId!!
+        val index = e.accountIndex ?: return@write false
+        val others = db.rawQuery("SELECT COUNT(*) FROM wallets WHERE group_id = $groupId AND id != $accountId AND hidden = 0 AND address IS NOT NULL", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        if (others == 0) return@write false
+        if (!e.keyMismatch) {
+            for (k in cachedKeys(e)) {
+                if (k.chain == ChainKind.BTC && k.pub == null) continue
+                db.insertWithOnConflict(
+                    "account_key", null,
+                    ContentValues().apply {
+                        put("group_id", groupId)
+                        put("account_index", index)
+                        put("chain", k.chain.name)
+                        if (k.pub != null) put("pub", k.pub) else putNull("pub")
+                        put("address", k.address)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+            }
+        }
+        Wallets(store).deleteRows(db, accountId)
+        true
+    }
+
+    private fun groupOf(db: SQLiteDatabase, accountId: Long): Long? =
+        db.rawQuery("SELECT group_id FROM wallets WHERE id = $accountId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+
+    private fun accountsOf(db: SQLiteDatabase, groupId: Long): List<WalletEntry> =
+        db.rawQuery(
+            "SELECT id, name, address, account_index, phrase_id, position, btc_xpub, btc_address, hidden, key_mismatch FROM wallets WHERE group_id = $groupId ORDER BY position, id",
+            null,
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(
+                    WalletEntry(
+                        id = c.getLong(0),
+                        name = if (c.isNull(1)) "Wallet ${c.getLong(0)}" else c.getString(1),
+                        address = if (c.isNull(2)) null else c.getString(2),
+                        accountIndex = if (c.isNull(3)) null else c.getInt(3),
+                        phraseId = if (c.isNull(4)) null else c.getString(4),
+                        position = if (c.isNull(5)) c.getLong(0) else c.getLong(5),
+                        btcXpub = if (c.isNull(6)) null else c.getString(6),
+                        btcAddress = if (c.isNull(7)) null else c.getString(7),
+                        groupId = groupId,
+                        hidden = c.getInt(8) != 0,
+                        keyMismatch = c.getInt(9) != 0,
+                    ),
+                )
+            }
+        }
+
+    private fun fundedOf(db: SQLiteDatabase, groupId: Long): Set<Int> {
+        val phraseId = db.rawQuery("SELECT phrase_id FROM wallet_group WHERE id = $groupId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+            ?: return emptySet()
+        return db.rawQuery("SELECT idx FROM phrase_scan WHERE phrase_id = ? COLLATE NOCASE", arrayOf(phraseId)).use { c -> buildSet { while (c.moveToNext()) add(c.getInt(0)) } }
+    }
+
+    private companion object {
+        val CACHE_COLUMN = mapOf(ChainKind.ETH to "address", ChainKind.BTC to "btc_xpub")
+    }
+}

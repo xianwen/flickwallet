@@ -1,0 +1,1105 @@
+package app.flickwallet.model
+
+import app.flickwallet.data.health.HostState
+
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.flickwallet.data.rpc.Clock
+import android.app.Activity
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import app.flickwallet.BuildConfig
+import app.flickwallet.FlickApp
+import app.flickwallet.Startup
+import app.flickwallet.auth.Auth
+import app.flickwallet.core.FlickCore
+import app.flickwallet.core.Network
+import app.flickwallet.core.WalletSecret
+import app.flickwallet.core.security.KeyVault
+import app.flickwallet.data.eth.EthReads
+import app.flickwallet.data.eth.ScannedAccount
+import app.flickwallet.data.live.PendingJobs
+import app.flickwallet.data.model.EthNetwork
+import app.flickwallet.data.sync.SyncEngine
+import app.flickwallet.data.snapshot.UiSnapshot
+import app.flickwallet.data.store.Store
+import app.flickwallet.data.store.WalletRepository
+import app.flickwallet.data.store.WalletRules
+
+import app.flickwallet.AppScreens
+import app.flickwallet.LocalPull
+import app.flickwallet.core.ChainKind
+import app.flickwallet.core.CoreFailure
+import app.flickwallet.core.security.VaultException
+import app.flickwallet.core.security.VaultKey
+import app.flickwallet.data.btc.BtcNetwork
+import app.flickwallet.data.btc.BtcRequestGate
+import app.flickwallet.data.btc.BtcServerRole
+import app.flickwallet.data.btc.BtcServers
+import app.flickwallet.data.btc.BtcSync
+import app.flickwallet.data.chain.ChainKeyStore
+import app.flickwallet.data.chain.ChainRegistry
+import app.flickwallet.data.chain.ChainRuntime
+import app.flickwallet.data.chain.tron.TronSync
+import app.flickwallet.data.format.AmountUsd
+import app.flickwallet.data.format.AssetDisplay
+import app.flickwallet.data.history.HistoryBackfill
+import app.flickwallet.data.history.HistoryJobs
+import app.flickwallet.data.history.HistorySource
+import app.flickwallet.data.live.CheckedStore
+import app.flickwallet.data.model.AssetId
+import app.flickwallet.data.model.EndpointConfig
+import app.flickwallet.data.model.EndpointKind
+import app.flickwallet.data.model.TronNetwork
+import app.flickwallet.data.price.PriceService
+import app.flickwallet.data.send.FeeEstimate
+import app.flickwallet.data.store.ActivityRows as StoreActivityRows
+import app.flickwallet.data.store.AssetSort
+import app.flickwallet.data.store.Counterparty
+import app.flickwallet.data.store.TxRow
+import app.flickwallet.data.store.WalletEntry
+import app.flickwallet.data.store.WalletGroup
+import app.flickwallet.data.store.WalletGroups
+import app.flickwallet.data.store.Wallets
+import app.flickwallet.data.sync.BtcChainSync
+import app.flickwallet.data.sync.SyncJobs
+import app.flickwallet.installation.ScreenInput
+import app.flickwallet.model.chainInputsOf as modelChainInputsOf
+import app.flickwallet.nav.Nav
+import app.flickwallet.nav.Route
+import app.flickwallet.nav.StartState
+import app.flickwallet.notify.TxNotifier
+class AppModel private constructor(val app: FlickApp, private val database: Lazy<Store.Launch>) {
+    companion object {
+        internal fun start(root: FlickApp.Start) = AppModel(root.app, root.database)
+
+
+        const val BTC_READY = "btc_ready"
+
+        internal const val KEY_CHECK_DELAY_MS = 2_000L
+
+        const val SOLANA_READY = "solana_ready"
+        const val TRON_READY = "tron_ready"
+
+        const val VAULT_ROWS_CHECKED = "vault_rows_checked"
+
+        const val PRICE_POLL_MS = 60_000L
+
+        const val CHAINLINK_MAX_AGE_SEC = 2 * 3_600L
+    }
+
+    private val work = kotlinx.coroutines.SupervisorJob(app.scope.coroutineContext[Job])
+    private val scope = CoroutineScope(app.scope.coroutineContext + work)
+
+    private val switchWork = java.util.concurrent.atomic.AtomicInteger()
+    private val switchWorkEnded = java.util.concurrent.atomic.AtomicLong()
+
+    val net: EthNetwork = EthNetwork.of(DebugEndpoints.network(if (BuildConfig.MAINNET) Network.MAINNET else Network.TESTNET))
+        .let { n -> DebugEndpoints.testUsdt()?.takeIf { n.usdt == null }?.let { n.copy(usdt = it) } ?: n }
+        .let { n -> if (DebugEndpoints.showUsd() && !n.showUsd) n.copy(showUsd = true) else n }
+    val coreNetwork: Network = net.network
+    private val prefs: SharedPreferences by lazy { app.getSharedPreferences(FlickApp.PREFS, Context.MODE_PRIVATE) }
+
+    val store: Store get() = database.value.store
+
+    val notifier by lazy {
+        TxNotifier(
+            app,
+            store = { store },
+            walletName = { id -> accounts._walletList.value.firstOrNull { it.id == id }?.name },
+            onScreen = { id -> TxNotifier.processInFront() && !_locked.value && accounts._wallet.value?.id == id },
+        )
+    }
+
+    val checked: CheckedStore =
+        CheckedStore().also { c ->
+        val done = app.checkedTimesIfDone()
+        if (done != null) {
+            c.seed(done)
+        } else {
+            scope.launch(Dispatchers.IO) { app.checkedTimesBlocking()?.let { if (!c.loaded) c.seed(it) } }
+        }
+    }
+
+    private val auth = AuthGate()
+    private val device = DeviceState(app)
+    private val accounts: AccountSession = AccountSession(app, scope, { prefs }, { store }, coreNetwork, { notifier })
+    internal val gate: KeyGate = KeyGate(app, accounts, auth).also { g ->
+        auth.gateOf = { g }
+        accounts.wipeKeys = { g.destroyAll() }
+    }
+    internal val solw = SolanaWiring(scope, database, accounts, coreNetwork, { engineClock })
+    val solanaAddresses get() = solw.addresses
+    private val tronw: TronWiring = TronWiring(scope, database, accounts, coreNetwork, { engineClock })
+    internal val btcw: BtcWiring = BtcWiring(scope, database, accounts, coreNetwork, { engineClock })
+
+    private val keyFill: KeyFill = KeyFill(
+        scope, accounts, auth, coreNetwork, { prefs }, { showRecovered(it) },
+        onStored = { tronw.keysStored(); solw.keysStored() },
+        refresh = { id -> scope.launch { registry.value.refresh(id, skip = ChainKind.ETH) } },
+        readAll = { scope.launch { registry.value.readAll(skip = ChainKind.ETH) } },
+        noteError = { id, why -> btcw.btcSync.noteError(id, "No Bitcoin key: $why") },
+    )
+    private val market: Market = Market(scope, { store }, net, { liveSync.sync }, accounts, device._foreground)
+    private val hist: HistoryCoordinator = HistoryCoordinator(scope, net, accounts, { liveSync.sync }, device, { loadWallet() }, { engineClock }, { chains }, { store })
+    private val liveSync: LiveSync = LiveSync(scope, { java.io.File(app.noBackupFilesDir, "sync-dispatch") }, net, accounts, checked, { reads }, hist, market, btcw, { engineClock }, { wallTime() }, { notifier }, { loadWallet() }, { chains })
+
+    private val chainsStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal val chains: ChainRegistry
+        get() = registry.value.also { r ->
+            if (chainsStarted.compareAndSet(false, true)) {
+                tronw.onKeys = {
+                    liveSync.syncWallets()
+                    hist.tronKeysAvailable()
+                    if (liveSync.liveStarted) r.startedOrNull(ChainKind.TRON)?.lifecycle?.onForeground(null)
+                }
+                solw.onKeys = {
+                    liveSync.syncWallets()
+                    if (liveSync.liveStarted) r.startedOrNull(ChainKind.SOLANA)?.lifecycle?.onForeground(null)
+                }
+                tronw.start()
+                solw.start()
+            }
+        }
+
+    private val registry: Lazy<ChainRegistry> = lazy {
+        fun keys(kind: ChainKind) =
+            ChainKeyStore { id -> accounts.groups.keys(id)[kind] }
+        ChainRegistry(
+            linkedMapOf(
+                ChainKind.ETH to ChainRegistry.Entry(
+                    lazy { ChainRuntime(ChainKind.ETH, liveSync.sync, keys(ChainKind.ETH), hist.ethHistory, hist.ethOlder) },
+                    made = { liveSync.engineOrNull != null },
+                ),
+                ChainKind.BTC to ChainRegistry.Entry(
+                    lazy { ChainRuntime(ChainKind.BTC, btcw.btcSync, keys(ChainKind.BTC)) },
+                    made = { btcw.syncStarted },
+                ),
+                ChainKind.TRON to ChainRegistry.Entry(
+                    lazy {
+                        ChainRuntime(
+                            ChainKind.TRON, tronw.tronSync, keys(ChainKind.TRON),
+                            paged = tronw.history,
+                        )
+                    },
+                    made = { tronw.syncStarted },
+                    wanted = { tronw.hasKeys },
+                ),
+                ChainKind.SOLANA to ChainRegistry.Entry(
+                    lazy {
+                        ChainRuntime(
+                            ChainKind.SOLANA, solw.solanaSync, keys(ChainKind.SOLANA),
+                            paged = solw.reader.history,
+                        )
+                    },
+                    made = { solw.syncStarted },
+                    wanted = { solw.hasKeys },
+                ),
+            ),
+        )
+    }
+    private val pool: AccountPool = AccountPool(accounts, auth, { liveSync.sync }, hist, { activateNew(it) }, keyFill)
+    private val keys: WalletKeys = WalletKeys(scope, accounts, auth, pool, coreNetwork)
+    private val homeState: HomeState = HomeState(scope, net, { prefs }, { store }, accounts, checked, market, liveSync, hist, device, btcw, tronw, solw, keys) { kind -> ServerList.health(serverGroup(kind)) }
+    private val rows: ActivityRows = ActivityRows(scope, net, accounts, checked, market, liveSync, btcw, tronw, solw, homeState)
+    private val sends: SendSessions = SendSessions(this, scope, accounts, liveSync)
+    private val onboarding: WalletOnboarding = WalletOnboarding(accounts, auth, btcw, keyFill, hist, { liveSync.sync }, { store }, coreNetwork, { endpoints }, {}, { activateNew(it) })
+    private val removal: AccountRemoval = AccountRemoval(app, { prefs }, { store }, accounts, liveSync, btcw, { registry.value }, hist, homeState, rows, checked, sends, { notifier }, { endpoints }, {}, { e, previous -> setActive(e, previous) })
+
+    val wallets: Wallets get() = accounts.wallets
+    fun repoFor(id: Long, address: String? = null): WalletRepository = accounts.repoFor(id, address)
+    val repo: ActiveWalletRows get() = accounts.activeRows()
+    val reads: EthReads by lazy { EthReads(net) }
+    fun vaultFor(id: Long): KeyVault = accounts.vaultFor(id)
+    fun vaultById(vaultId: Long): KeyVault = accounts.vaultById(vaultId)
+    val groups: WalletGroups get() = accounts.groups
+    internal suspend fun regroup() = accounts.regroup()
+    val vault: KeyVault get() = accounts.vault
+    val activeId: Long get() = accounts.activeId
+
+    val wallet: StateFlow<WalletInfo?> get() = accounts.wallet
+    val walletList: StateFlow<List<WalletEntry>> get() = accounts.walletList
+
+    @androidx.annotation.VisibleForTesting
+    internal fun setWalletForTest(w: WalletInfo) {
+        accounts._wallet.value = w
+    }
+
+    val removedName: MutableStateFlow<String?> get() = removal.removedName
+
+    private val _locked = MutableStateFlow(false)
+    val locked: StateFlow<Boolean> = _locked
+
+    var lockTimeout: LockTimeout = LockTimeout.ONE_MINUTE
+        private set
+    private var backgroundAtMs = 0L
+    @Volatile private var firstFrameDone = false
+
+    var nav: Nav? = null
+        private set
+
+    fun navFor(s: Startup?, vaultExists: () -> Boolean): Nav {
+        nav?.let { return it }
+        lockTimeout = s?.lockTimeout ?: LockTimeout.ONE_MINUTE
+        val start = StartState.decide(s?.hasWallet, s?.lockTimeout?.let { it == LockTimeout.OFF }, keysPending = s?.keysPending ?: true, vaultExists = vaultExists)
+        _locked.value = start.locked
+        if (s == null) scope.launch(Dispatchers.IO) { lockTimeout = app.startupBlocking().lockTimeout }
+        return Nav(start.route).also { nav = it }
+    }
+
+    fun setLockTimeout(t: LockTimeout) {
+        lockTimeout = t
+        scope.launch { prefs.edit().putString("lock", t.name).apply() }
+    }
+
+    fun unlockWith(activity: Activity, key: VaultKey, byFingerprint: Boolean) {
+        scope.launch {
+            var offered = false
+            try {
+                keyFill.fillAtUnlock(key)
+                if (!byFingerprint && gate.offerAfterPin && !gate.fingerprintOn && gate.biometricReady()) {
+                    gate.offerAfterPin = false
+                    gate.offerOnHome(key)
+                    offered = true
+                }
+            } finally {
+                if (!offered) key.close()
+            }
+            withContext(Dispatchers.Main) { unlocked() }
+            if (byFingerprint && withContext(Dispatchers.IO) { gate.checkDue(lockTimeout == LockTimeout.OFF) }) {
+                gate.request(PadRequest(PadKind.CHECK, "Check your PIN"))?.let { it.close(); gate.checkDone() }
+            }
+        }
+    }
+
+    fun unlocked() {
+        _locked.value = false
+        accounts._wallet.value?.id?.let { runCatching { notifier.clearWallet(it) } }
+        if (DebugEndpoints.noAuthVault) unlockFillForTest = scope.launch {
+            unlockFillGateForTest?.invoke()
+            fillKeysWithoutPrompt()
+        }
+    }
+
+    internal var afterNoAuthCheckForTest: (suspend () -> Unit)?
+        get() = keyFill.afterNoAuthCheckForTest
+        set(v) { keyFill.afterNoAuthCheckForTest = v }
+
+    @Volatile internal var unlockFillForTest: Job? = null
+
+    @Volatile internal var unlockFillGateForTest: (suspend () -> Unit)? = null
+
+    private fun lock() {
+        _locked.value = true
+        val keep = sends.chainSend?.takeIf { it.signed }
+        if (keep == null) sends.chainSend = null
+        if (keep !is SendFlow) sendPicker = null
+        val reviews = setOf(Route.Review, Route.ChainReview) -
+            setOfNotNull(keep?.let { if (it is SendFlow) Route.Review else Route.ChainReview })
+        nav?.let { n -> while (((keep !is SendFlow && n.top is Route.Send) || n.top in reviews) && n.back()) Unit }
+    }
+
+    fun openTap(tap: TxNotifier.Tap) {
+        fun log(m: String) { if (BuildConfig.DEBUG) android.util.Log.d("FlickNotif", "openTap $tap: $m") }
+        scope.launch {
+            val list = kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                accounts._walletList.first { l: List<WalletEntry> -> l.isNotEmpty() }.also { accounts._wallet.first { it != null } }
+            } ?: return@launch log("no wallet list in 10 s")
+            if (list.none { it.id == tap.walletId && it.address != null }) return@launch log("wallet gone")
+            val rowThere = tap.rowId >= 0 && store.hasTransaction(tap.walletId, tap.rowId)
+            withContext(Dispatchers.Main) {
+                runCatching { if (tap.rowId >= 0) notifier.opened(tap.walletId, tap.notificationId) else notifier.clearWallet(tap.walletId) }
+                switchTo(tap.walletId)
+                val n = nav ?: return@withContext log("no nav")
+                if (n.stack.none { it == Route.Home }) return@withContext log("no Home in ${n.stack.toList()}")
+                n.popTo { it == Route.Home }
+                if (rowThere) n.push(Route.TxDetail(tap.rowId))
+                else openActivity(n)
+                log("stack ${n.stack.toList()} locked=${_locked.value}")
+            }
+        }
+    }
+
+    fun onForeground() {
+        epoch.begin()
+        device._foreground.value = true
+        if (firstFrameDone) app.cancelPendingJobs()
+        if (firstFrameDone) HistoryJobs.cancel(app)
+        val away = engineClock.elapsedMs() - backgroundAtMs
+        if (backgroundAtMs != 0L && accounts._wallet.value != null && away >= lockTimeout.ms) lock()
+        if (firstFrameDone) market.startPricePoll()
+        if (firstFrameDone) liveSync.startLive()
+        if (firstFrameDone) checkKeysSoon()
+        if (firstFrameDone && !_locked.value) accounts._wallet.value?.id?.let { runCatching { notifier.clearWallet(it) } }
+    }
+
+    fun onBackground() {
+        backgroundAtMs = engineClock.elapsedMs()
+        device._foreground.value = false
+        epoch.pause()
+        market.stopPricePoll()
+        home.value?.let { h -> scope.launch(Dispatchers.IO) { runCatching { accounts.snapshotFor(h.walletId).write(homeState.snapshotOf(h)) } } }
+        if (auth.authPrompts.get() == 0) nav?.let { n -> while (n.top is Route.PhraseView && n.back()) Unit }
+        if (onboarding.adding && auth.authPrompts.get() == 0) {
+            nav?.let { n ->
+                val unsaved = n.stack.any { it == Route.Backup || it == Route.CheckPhrase }
+                if (unsaved) {
+                    onboarding.discardPending()
+                    n.popTo { it == Route.Home }
+                }
+            }
+        }
+        if (auth.authPrompts.get() == 0) {
+            gate.pad.value?.let { gate.finish(it, null) }
+            gate.dropPendingOffer()
+        }
+        if (lockTimeout == LockTimeout.IMMEDIATELY && accounts._wallet.value != null) lock()
+        registry.value.onBackground()
+        scope.launch {
+            if (accounts._wallet.value != null && liveSync.anyWatched()) PendingJobs.start(app)
+            if (accounts._wallet.value != null && !hist.historyAllComplete) HistoryJobs.start(app)
+        }
+    }
+
+    fun afterFirstFrame() {
+        if (firstFrameDone) return
+        firstFrameDone = true
+        epoch.begin()
+        app.cancelPendingJobs()
+        scope.launch(Dispatchers.IO) { runCatching { androidx.profileinstaller.ProfileInstaller.writeProfile(app) } }
+        scope.launch(Dispatchers.IO) { accounts.noBackupDir }
+        market.startPricePoll()
+        scope.launch {
+            runCatching { FlickCore.warmUp() }
+            loadWallet()
+            if (accounts._wallet.value != null) notifier.watch(scope)
+            if (accounts._wallet.value != null) {
+                liveSync.sync
+                runCatching { SyncJobs.ensureScheduled(app) }
+            }
+            withContext(Dispatchers.Main) { liveSync.startLive() }
+        }
+        device.onNetworkBack = {
+            epoch.begin()
+            liveSync.onNetworkBack()
+        }
+        device.watchConnectivity()
+    }
+
+    val endpoints: Endpoints by lazy { Endpoints(this, EthOwnRpc(this)) }
+
+    private val ownRpcs: Map<ChainKind, Endpoints> by lazy { mapOf(ChainKind.ETH to endpoints) }
+
+    fun ownRpc(chain: ChainKind): Endpoints? = ownRpcs[chain]
+
+    internal val ethEngineOrNull: SyncEngine? get() = liveSync.engineOrNull
+
+
+    private suspend fun loadWallet() {
+        ownRpcs.values.forEach { runCatching { it.load() } }
+        runCatching { btcw.loadOwn() }
+        runCatching { checked.loadFrom(store) }.onFailure { if (!checked.loaded) checked.seed(CheckedStore.Startup.empty()) }
+        accounts.loadList()
+        keys.loadKeyFlag()
+        checkKeysSoon()
+        accounts.watchWalletList()
+    }
+
+    internal suspend fun recoverWallets(): List<Long> = accounts.recoverWallets()
+
+    suspend fun showRecovered(restored: Collection<Long>) = withContext(Dispatchers.IO) {
+        if (restored.isEmpty()) return@withContext
+        val list = wallets.list()
+        accounts.publishList(list)
+        if (accounts._wallet.value != null || list.isEmpty()) return@withContext
+        val saved = ActiveWallet.read(prefs)
+        val e = list.firstOrNull { it.id == saved } ?: list.first()
+        runCatching { SyncJobs.ensureScheduled(app) }
+        notifier.watch(scope)
+        withContext(Dispatchers.Main) { setActive(e, null, readNow = true) }
+    }
+
+    internal suspend fun newWalletId(): Long = accounts.newWalletId()
+
+    private val wallTime: () -> Long = Clock.System::nowMs
+    internal fun sendCheckTime() = wallTime()
+
+    private val engineClock = SessionClock { wallTime() }
+
+    internal val epoch = Epoch()
+
+    val refreshEnds: StateFlow<RefreshStates.End?> get() = liveSync.refreshEnds
+    val wsEndpoint: StateFlow<String?> get() = liveSync.wsEndpoint
+    internal fun sendService(account: WalletInfo) =
+        liveSync.sync.sendService(repoFor(account.id, account.address), account.address)
+    internal fun replaceEthEndpoints(list: List<EndpointConfig>) =
+        liveSync.sync.replaceEndpoints(list)
+    private val gestures = object : ScreenInput() {
+        override fun accept(wallet: Long, address: String) = liveSync.pull(wallet, address)
+    }
+
+    @androidx.compose.runtime.Composable
+    internal fun Render(nav: Nav, activity: androidx.activity.ComponentActivity,
+        startup: Startup?, onLockChange: () -> Unit, onIdle: (Boolean) -> Unit) {
+        val selected = wallet.collectAsStateWithLifecycle().value
+        val hidden = locked.collectAsStateWithLifecycle().value
+        val action = androidx.compose.runtime.remember(this, selected?.id, selected?.address, hidden) {
+            if (hidden || selected == null) null else gestures.bind(selected.id, selected.address)
+        }
+        androidx.compose.runtime.DisposableEffect(action) { onDispose { action?.dispose() } }
+        androidx.compose.runtime.CompositionLocalProvider(LocalPull provides (action ?: {})) {
+            AppScreens(nav, this, activity, startup, onLockChange, onIdle)
+        }
+    }
+
+    internal val refreshMarks: StateFlow<RefreshMarks> get() = liveSync._refresh
+
+    val walletStatus: StateFlow<WalletVerdict?> get() = homeState.status
+
+    fun walletStatusOf(id: Long): kotlinx.coroutines.flow.Flow<WalletVerdict> = homeState.statusOf(id)
+
+    fun readOnScreenOpen() {
+        val id = accounts._wallet.value?.id ?: return
+        if (!liveSync.liveStarted) return
+        if (liveSync.autoRefreshDue(id)) liveSync.silentRefresh(id)
+        scope.launch { runCatching { chains.refresh(id, manual = false, skip = ChainKind.ETH) } }
+    }
+
+    fun readListedWallets() {
+        if (!liveSync.liveStarted) return
+        val ids = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && !it.hidden }.map { it.id }
+        scope.launch {
+            for (id in ids) {
+                runCatching { if (liveSync.autoRefreshDue(id)) liveSync.sync.automatic(id) }
+                runCatching { chains.refresh(id, manual = false, skip = ChainKind.ETH) }
+            }
+        }
+    }
+
+    internal fun tronOrder(id: Long) = tronw.tronSync.auxiliary(id)
+    internal fun beginTronFee(id: Long) = tronw.tronSync.beginFee(id)
+
+    suspend fun pendingCheck(): Boolean = drain.operation("pending") { liveSync.pendingCheck() }
+    suspend fun syncRound() = drain.operation("sync") { liveSync.syncRound() }
+    suspend fun finalityEvidence(id: Long, address: String) = drain.operation("finality") { liveSync.finalityEvidence(id, address) }
+    val head: StateFlow<Long?> get() = liveSync.head
+
+    val history: StateFlow<HistoryBackfill.State?> get() = hist.history
+    val historyRunning: StateFlow<Boolean> get() = hist.historyRunning
+    val historyOf: StateFlow<Map<Long, WalletHistory>> get() = hist.historyOf
+    val historyNotice: StateFlow<HistoryNotice?> get() = hist.historyNotice
+    val historyHost: String get() = hist.historyHost
+    val historyOn: Boolean get() = DebugEndpoints.historyEnabled()
+    suspend fun historyStep(maxMs: Long, fromJob: Boolean = false): Boolean = drain.operation("history") { hist.historyStep(maxMs, fromJob) }
+    val historySource: HistorySource get() = hist.historySource
+    suspend fun awaitNewest(id: Long, address: String) = hist.awaitNewest(id, address)
+    val spinnerMemory: HistorySpinnerMemory get() = hist.spinnerMemory
+    fun dismissHistoryNotice(episode: Long) = hist.dismissHistoryNotice(episode)
+
+    val online: StateFlow<Boolean> get() = device.online
+
+    val activeSnapshot: StateFlow<UiSnapshot?> get() = homeState.activeSnapshot
+    val home: StateFlow<HomeUi?> get() = homeState.home
+    fun homeOf(id: Long, address: String): kotlinx.coroutines.flow.Flow<HomeUi> = homeState.homeOf(id, address)
+    fun cachedHome(id: Long): HomeUi? = homeState.cachedHome(id)
+    internal fun snapshotOf(h: HomeUi): UiSnapshot = homeState.snapshotOf(h)
+    val display: StateFlow<Map<AssetId, AssetDisplay>> get() = homeState.display
+    fun setDisplay(asset: AssetId, d: AssetDisplay) = homeState.setDisplay(asset, d)
+    val fees: StateFlow<FeeEstimate?> get() = market.fees
+    val assetSort: StateFlow<AssetSort.Pref?> get() = homeState.assetSort
+    fun updateAssetSort(change: (AssetSort.Pref) -> AssetSort.Pref) = homeState.updateAssetSort(change)
+    fun startSnapshotWriter() = homeState.startSnapshotWriter()
+    fun cachedSnapshot(id: Long): UiSnapshot? = homeState.cachedSnapshot(id)
+    fun prefetchSnapshots() = homeState.prefetchSnapshots()
+    val sheetRows: StateFlow<List<SheetRow>> get() = homeState.sheetRows
+    val sheetItems: StateFlow<List<WalletSheet.Item>> get() = homeState.sheetItems
+    val editItems: StateFlow<List<WalletSheet.EditItem>> get() = homeState.editItems
+
+    fun recentOf(id: Long, address: String): kotlinx.coroutines.flow.Flow<List<RowUi>> = rows.recentOf(id, address)
+    val amountUsd: StateFlow<AmountUsd.Inputs> get() = rows.amountUsd
+    val rowPrices: kotlinx.coroutines.flow.Flow<AmountUsd.Inputs> get() = rows.rowUsd
+    val savedPrices: StateFlow<AmountUsd.Inputs?> get() = rows.savedUsd
+    val activityRows: StateFlow<StoreActivityRows> get() = rows.activityRows
+    val activity: StateFlow<List<TxRow>> get() = rows.activity
+    val checkedMs: StateFlow<Long?> get() = rows.checkedMs
+    fun lastRowsOf(asset: AssetId?): ActivityList = rows.lastRowsOf(asset)
+    fun assetRows(asset: AssetId?): kotlinx.coroutines.flow.Flow<ActivityList> = rows.assetRows(asset)
+    val activityAll: StateFlow<Pair<Long, ActivityList>?> get() = rows.activityAll
+    val recent: StateFlow<Pair<Long, List<RowUi>>?> get() = rows.recent
+
+    val activityList = androidx.compose.foundation.lazy.LazyListState()
+
+    fun openActivity(nav: Nav) {
+        scope.launch(Dispatchers.Main.immediate) { runCatching { activityList.scrollToItem(0) } }
+        nav.push(Route.Activity)
+    }
+
+    val btcNet: BtcNetwork get() = btcw.btcNet
+    val btc: BtcSync get() = btcw.btc
+    val btcServers: BtcServers get() = btcw.btcServers
+    val btcGate: BtcRequestGate get() = btcw.btcGate
+    fun btcServerRoles(): List<BtcServerRole> = btcw.btcServerRoles()
+    suspend fun probeBtcServers() = drain.operation("btc-probe") { btcw.probeBtcServers() }
+
+    val ownBtc: StateFlow<OwnBtcServer?> get() = btcw.ownServer
+    val ownBtcCertChanged: StateFlow<String?> get() = btcw.certChanged
+
+    val ownBtcUnreadable: StateFlow<Boolean> get() = btcw.ownUnreadable
+    suspend fun saveOwnBtc(s: OwnBtcServer) = btcw.saveOwn(s)
+    suspend fun ownBtcUsePublic() = btcw.usePublic()
+    suspend fun ownBtcTrustNew(sha256: String) = btcw.trustNew(sha256)
+    suspend fun forgetOwnBtc(): String? = btcw.forgetOwn()
+    suspend fun undoForgetOwnBtc() = btcw.undoForget()
+    suspend fun tryOwnBtcNow() = btcw.tryOwnNow()
+    val btcSync: BtcChainSync get() = btcw.btcSync
+    val btcTip: StateFlow<Long?> get() = btcw.btcTip
+    fun refreshBtc(id: Long, manual: Boolean = true) = btcw.refreshBtc(id, manual)
+
+    suspend fun fillKeysWithoutPrompt() = keyFill.fillWithoutPrompt()
+
+    suspend fun keyMissing(chain: ChainKind): Boolean = keyFill.keyMissing(chain)
+
+    fun markReady(chain: ChainKind) = ChainReady.set(prefs, chain, true)
+
+    suspend fun walletsMissingKeys(): List<WalletEntry> = keyFill.walletsMissingKeys()
+
+    suspend fun markKeysReady() = keyFill.markKeysReady()
+
+    suspend fun storeMissingKeys(key: VaultKey): List<Long> = keyFill.storeMissingKeys(key)
+
+    val prices: PriceService get() = market.prices
+    suspend fun probePriceSources() = drain.operation("prices-probe") { market.probePriceSources() }
+    suspend fun pricesSavedAtMs(): Long? = market.pricesSavedAtMs()
+    fun refreshPrices(): kotlinx.coroutines.Deferred<Unit> = market.refreshPrices()
+
+    fun chainInputsOf(id: Long): kotlinx.coroutines.flow.Flow<List<ChainInputs>> = modelChainInputsOf(id, btcw, tronw, solw)
+
+    val tronAddresses: StateFlow<Map<Long, String>> get() = tronw.addresses
+
+    internal val tronSyncOrNull: TronSync? get() = if (tronw.hasKeys) tronw.tronSync.tron else null
+
+    internal val tronNet: TronNetwork get() = tronw.net
+
+    fun endpointHealth(): EndpointHealth = EndpointHealth.of(serverListInput(), ServerLines.priceGroups(prices.status.value, prices.order))
+    suspend fun probeTronServers() = drain.operation("tron-probe") {
+        kotlinx.coroutines.supervisorScope {
+            launch { if (solw.hasKeys) runCatching { solw.client.probeEndpoints() } }
+            tronw.probe()
+        }
+    }
+
+    suspend fun probeEthServers() { drain.operation("eth-probe") { liveSync.engineOrNull?.probeEndpoints() } }
+
+    fun serverListInput(nowMs: Long = Clock.System.nowMs()): ServerList.Input {
+        return ServerList.Input(
+            nowMs = nowMs,
+            online = online.value,
+            chains = registry.value.kinds.map { serverGroup(it) },
+            prices = ServerLines.prices(this.prices.status.value, this.prices.order).map { priceHealth(it) },
+            pricesSavedMs = market.pricesSavedAt.value,
+        )
+    }
+
+    private fun serverGroup(kind: ChainKind): ServerList.ChainGroup = when (kind) {
+        ChainKind.BTC -> {
+            val btcStatus = btcServers.status()
+            val own = btcw.ownServer.value
+            val btcOwn = if (btcw.ownUnreadable.value) ServerList.Own(HostState("", HostState.State.STOPPED, HostState.Reason.UNREADABLE), on = true)
+            else own?.let { o ->
+                val st = btcStatus[o.host] ?: HostState(o.host)
+                val h = if (o.on && btcw.certChanged.value != null) HostState(o.host, HostState.State.STOPPED, HostState.Reason.CERT_CHANGED, st.sinceMs) else st
+                ServerList.Own(h, o.on, plain = !o.tls)
+            }
+            ServerList.ChainGroup(kind, btcw.publicBtcHosts().map { h -> btcStatus[h] ?: HostState(h) }, own = btcOwn, ownEntry = true, ownExclusive = true)
+        }
+        ChainKind.ETH -> rpcGroup(kind, ownRpc(kind)!!, history = hist.gate.hostState(historyHost))
+        ChainKind.SOLANA -> ServerList.ChainGroup(
+            kind, solw.client.pool.states.map { it.hostState() }, account = solw.hasKeys,
+        )
+        ChainKind.TRON -> ServerList.ChainGroup(
+            kind,
+            tronw.servers().sortedBy { ServerList.TRON_ORDER.indexOf(it.host).let { i -> if (i < 0) Int.MAX_VALUE else i } },
+            account = tronw.hasKeys || tronAddresses.value.isNotEmpty(),
+        )
+    }
+
+    private fun rpcGroup(kind: ChainKind, rpc: Endpoints, history: HostState? = null): ServerList.ChainGroup {
+        val states = rpc.states()
+        val publics = states.filter { it.config.kind != EndpointKind.OWN }.map { it.hostState() }
+        val own = rpc.ownHost?.let { host -> ServerList.Own(rpc.ownState()?.hostState() ?: HostState(host), rpc.ownOn, plain = rpc.ownPlain) }
+        return ServerList.ChainGroup(kind, publics, history = history, own = own, ownEntry = true)
+    }
+
+    private fun priceHealth(l: ServerLine): HostState = when (l.pill) {
+        null -> HostState(l.host)
+        Pill.UP -> HostState(l.host, HostState.State.UP)
+        Pill.SLOW -> HostState(l.host, HostState.State.SLOW)
+        Pill.RATE_LIMITED -> HostState(l.host, HostState.State.RATE_LIMITED)
+        Pill.LAGGING -> HostState(l.host, HostState.State.DOWN, HostState.Reason.BEHIND)
+        Pill.WRONG -> HostState(l.host, HostState.State.DOWN, HostState.Reason.WRONG_NETWORK)
+        Pill.DOWN -> HostState(l.host, HostState.State.DOWN, HostState.Reason.of(l.line))
+    }
+
+    val keyInvalidated: StateFlow<Boolean> get() = keys.keyInvalidated
+    fun markKeyInvalidated() = keys.markKeyInvalidated()
+    fun knownGoneAccount(groupId: Long?): Long? = keys.knownGoneAccount(groupId)
+
+    private var keyCheck: kotlinx.coroutines.Job? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal fun keyCheckForTest(): kotlinx.coroutines.Job? = keyCheck
+    private fun checkKeysSoon() {
+        if (keyCheck?.isActive == true) return
+        keyCheck = scope.launch {
+            kotlinx.coroutines.delay(KEY_CHECK_DELAY_MS)
+            keys.checkKeys()
+        }
+    }
+    fun deviceSecure(): Boolean = accounts.deviceSecureNow()
+    suspend fun rekey(activity: Activity, phrase: String): String? = keys.rekey(activity, phrase)
+
+    fun holdPin(pin: ByteArray) = onboarding.holdPin(pin)
+
+    fun dropPendingPin() = onboarding.dropPin()
+
+    internal var saveHook: (suspend (String) -> Unit)?
+        get() = onboarding.saveHook
+        set(v) { onboarding.saveHook = v }
+
+    @Volatile private var setPinKey: VaultKey? = null
+
+    fun holdSetPinKey(key: VaultKey) {
+        setPinKey?.close()
+        setPinKey = key
+    }
+
+    fun dropSetPinKey() {
+        setPinKey?.close()
+        setPinKey = null
+    }
+
+    suspend fun changePin(pin: ByteArray): String? {
+        val key = setPinKey ?: return "cancelled"
+        return try {
+            gate.setPin(pin, key)
+            null
+        } catch (_: java.io.IOException) {
+            "Can't check PIN. Free up storage."
+        } finally {
+            dropSetPinKey()
+        }
+    }
+
+    private val _migrating = MutableStateFlow(false)
+
+    val migrating: StateFlow<Boolean> = _migrating
+
+    fun checkMigration() {
+        gate.loadState()
+        _migrating.value = gate.migration.needed()
+        if (_migrating.value) _locked.value = false
+        if (!_migrating.value) scope.launch(Dispatchers.IO) { gate.dropWindow() }
+        if (_migrating.value && DebugEndpoints.noAuthVault) scope.launch {
+            for (id in migrationPending()) openV1(null, id, 0, 0)
+            finishMigration(null, KeyGate.TEST_PIN.toByteArray())
+        }
+    }
+
+    private val migrationOpened = java.util.concurrent.ConcurrentHashMap<Long, WalletSecret>()
+
+    suspend fun migrationPending(): List<Long> = withContext(Dispatchers.IO) {
+        gate.v1.ids().filter { !migrationOpened.containsKey(it) && it !in migrationDead }.filter { id ->
+            try {
+                gate.v1Vault(id).decryptCipher()
+                true
+            } catch (_: VaultException.KeyInvalidated) {
+                false
+            } catch (_: VaultException.Corrupt) {
+                false
+            } catch (_: VaultException.NoBlob) {
+                false
+            } catch (_: Exception) {
+                true
+            }
+        }
+    }
+
+    suspend fun openV1(activity: Activity?, id: Long, step: Int, of: Int): Boolean {
+        val v = gate.v1Vault(id)
+        val cipher = withContext(Dispatchers.IO) { runCatching { v.decryptCipher() }.getOrNull() } ?: return false
+        val ok = if (DebugEndpoints.noAuthVault || activity == null) cipher.takeIf { DebugEndpoints.noAuthVault } ?: return false else (auth.counted { Auth.prompt(activity, "Unlock Flick Wallet", if (of > 1) "$step of $of" else null, cipher) } as? Auth.Result.Ok)?.let { it.cipher ?: cipher } ?: return false
+        val secret = withContext(Dispatchers.IO) {
+            try {
+                v.open(ok)
+            } catch (_: VaultException.Corrupt) {
+                migrationDead += id
+                null
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return id in migrationDead
+        migrationOpened.put(id, secret)?.close()
+        return true
+    }
+
+    private val migrationDead: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun showPendingOffer(activity: Activity) {
+        scope.launch(Dispatchers.Main) { gate.runPendingOffer(activity) }
+    }
+
+    fun authPromptsOpen(): Int = auth.authPrompts.get()
+
+    fun dropMigration() {
+        migrationOpened.values.forEach { it.close() }
+        migrationOpened.clear()
+    }
+
+    suspend fun finishMigration(activity: Activity?, pin: ByteArray): String? {
+        val opened = migrationOpened.toMap()
+        var offeredKey = false
+        val key = try {
+            withContext(Dispatchers.IO) {
+                gate.migration.migrate(pin, gate.params(), opened, null, Clock.System.nowMs())
+            }
+        } catch (e: java.io.IOException) {
+            return "Can't check PIN. Free up storage."
+        } catch (e: Exception) {
+            return "Couldn't update. Try again."
+        }
+        try {
+            withContext(Dispatchers.IO) {
+                for ((vid, secret) in opened) {
+                    val id0 = runCatching { FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address }.getOrNull() ?: continue
+                    accounts._walletList.value.filter { (accounts.vaultIds[it.id] ?: it.id) == vid && it.phraseId == null }
+                        .forEach { runCatching { accounts.wallets.setPhraseId(it.id, id0) } }
+                }
+            }
+            dropMigration()
+            gate.pinCheck = gate.pinCheck.afterCorrectPin(Clock.System.nowMs())
+            _migrating.value = false
+            keyFill.storeMissingKeys(key)
+            if (activity != null && !DebugEndpoints.noAuthVault && gate.biometricReady()) {
+                gate.offerOnHome(key)
+                offeredKey = true
+            }
+        } finally {
+            if (!offeredKey) key.close()
+        }
+        keys.markKeyInvalidated()
+        unlocked()
+        return null
+    }
+
+    val stranded: StateFlow<Boolean> get() = keys.stranded
+
+    suspend fun useOldPin(): String? = keys.useOldPin()
+
+    sealed interface PhraseMatch {
+        class Ok(val secret: WalletSecret, val vaults: List<Long>) : PhraseMatch
+        class Error(val text: String) : PhraseMatch
+    }
+
+    suspend fun matchPhrase(text: String): PhraseMatch = withContext(Dispatchers.Default) {
+        val secret = try {
+            FlickCore.importPhrase(text)
+        } catch (_: CoreFailure) {
+            return@withContext PhraseMatch.Error("These words don't form a valid phrase. Check the order and spelling.")
+        }
+        val id0 = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address
+        val hits = accounts._walletList.value.filter { e ->
+            e.address != null && (
+                e.phraseId?.equals(id0, ignoreCase = true)
+                    ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(secret, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
+                )
+        }
+        if (hits.isEmpty()) {
+            secret.close()
+            return@withContext PhraseMatch.Error("This phrase is not for a wallet on this phone.")
+        }
+        PhraseMatch.Ok(secret, hits.map { gate.vaultIdOf(it.id) }.distinct())
+    }
+
+    fun afterNewPin(@Suppress("UNUSED_PARAMETER") key: VaultKey) {
+        keys.markKeyInvalidated()
+    }
+
+    var lastAsset: AssetId?
+        get() = sends.lastAsset
+        set(value) { sends.lastAsset = value }
+    var send: SendFlow?
+        get() = sends.send
+        set(value) { sends.send = value }
+    fun backfillFee(hash: String) = sends.backfillFee(hash)
+
+    fun backfillTronFee(hash: String) {
+        val id = accounts._wallet.value?.id ?: return
+        val tron = tronSyncOrNull ?: return
+        val order = tronw.tronSync.auxiliary(id)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO + order) { runCatching { tron.backfillFee(id, hash) } }
+    }
+    suspend fun tronSentByWallet(rowId: Long): Boolean = drain.operation("tron-detail") {
+        val id = accounts._wallet.value?.id ?: return@operation false
+        val tron = tronSyncOrNull ?: return@operation false
+        val a = tron.tronAddress(id) ?: return@operation false
+        tron.repository(id, a).sentByThisWallet(rowId)
+    }
+    fun resolveSendersSoon() = sends.resolveSendersSoon()
+    suspend fun sendNow(row: TxRow): String? = sends.sendNow(row)
+    val checking: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Long> get() = sends.checking
+    fun startSpeedUp(row: TxRow): SendFlow = sends.startSpeedUp(row)
+    var chainSend: OpenSend?
+        get() = sends.chainSend
+        set(value) { sends.chainSend = value }
+
+    val chainFlow: ChainSendFlow<*>? get() = sends.chainFlow
+
+    fun refreshTron(id: Long) {
+        chains.startedOrNull(ChainKind.TRON)?.let { t -> scope.launch { runCatching { t.refresh(id) } } }
+    }
+    var sendPicker: SendPicker?
+        get() = sends.picker
+        set(value) { sends.picker = value }
+    fun pickerFor(route: Route.Send): SendPicker = sends.pickerFor(route)
+    fun ethSendFor(asset: AssetId): SendFlow = sends.ethSendFor(asset)
+    fun chainSendFor(asset: AssetId): ChainSendFlow<*>? = sends.chainSendFor(asset)
+    fun endSend() = sends.endSend()
+    fun startSend(asset: AssetId?): SendFlow = sends.startSend(asset)
+
+    val pendingWords: List<String> get() = onboarding.pendingWords
+    val checkPositions: List<Int> get() = onboarding.checkPositions
+    val scanned: List<ScannedAccount> get() = onboarding.scanned
+    val pendingName: String get() = onboarding.pendingName
+    val adding: Boolean get() = onboarding.adding
+    suspend fun createWallet(): List<String> = onboarding.createWallet()
+    fun discardPending() = onboarding.discardPending()
+
+    sealed interface ImportResult {
+        data object Ok : ImportResult
+        data class UnknownWord(val position: Int) : ImportResult
+        data object BadChecksum : ImportResult
+        data class WrongCount(val count: Int) : ImportResult
+    }
+
+    suspend fun importPhrase(phrase: String): ImportResult = onboarding.importPhrase(phrase)
+
+    sealed interface SaveResult {
+        data object Ok : SaveResult
+        data object Cancelled : SaveResult
+        data class Failed(val message: String) : SaveResult
+    }
+
+    suspend fun duplicateOfPending(): WalletEntry? = onboarding.duplicateOfPending()
+
+    fun notePhraseId(w: WalletInfo, secret: WalletSecret) = keys.notePhraseId(w, secret)
+
+    internal val holdsPendingPhrase: Boolean get() = onboarding.holdsPendingPhrase
+    var importDuplicate: String?
+        get() = onboarding.importDuplicate
+        set(value) { onboarding.importDuplicate = value }
+    suspend fun savePending(activity: Activity): SaveResult = onboarding.savePending(activity)
+    suspend fun finishCreate() = onboarding.finishCreate()
+    suspend fun scanAccounts(): List<ScannedAccount> = onboarding.scanAccounts()
+    suspend fun chooseAccount(index: Int): Boolean = onboarding.chooseAccount(index)
+    suspend fun cancelImport() = onboarding.cancelImport()
+
+    private suspend fun activateNew(id: Long) {
+        onboarding.clearPendingId()
+        for (chain in ChainReady.KEYS.keys) {
+            if (runCatching { keyFill.keyMissing(chain) }.getOrDefault(true)) ChainReady.set(prefs, chain, false)
+        }
+        val list = wallets.list()
+        accounts.publishList(list)
+        val e = list.first { it.id == id }
+        val prev = accounts._wallet.value?.id
+        runCatching { SyncJobs.ensureScheduled(app) }
+        notifier.watch(scope)
+        withContext(Dispatchers.Main) {
+            _locked.value = false
+            setActive(e, prev, readNow = true)
+        }
+    }
+
+    fun switchTo(id: Long) {
+        if (id == accounts._wallet.value?.id) return
+        val e = accounts._walletList.value.firstOrNull { it.id == id && it.address != null } ?: return
+        setActive(e, accounts._wallet.value?.id)
+        runCatching { notifier.clearWallet(id) }
+        scope.launch { chains.refresh(id, manual = false, skip = ChainKind.ETH) }
+        scope.launch(Dispatchers.Main) { runCatching { activityList.scrollToItem(0) } }
+    }
+
+    private fun setActive(e: WalletEntry, previous: Long?, readNow: Boolean = false) {
+        val info = accounts.infoOf(e)
+        homeState.showCachedSnapshot(e)
+        keys.onActiveChanged(info.id)
+        accounts._wallet.value = info
+        hist.cancelRequestNotFor(info.id)
+        hist.clearNoticeNotFor(info.id)
+        ActiveWallet.write(prefs, e.id, previous?.takeIf { it != e.id })
+        sends.endSend()
+        prefetchSnapshots()
+        switchWork.incrementAndGet()
+        scope.launch {
+            keys.loadKeyFlag()
+            if (accounts._wallet.value !== info) return@launch
+            if (!liveSync.liveStarted) {
+                withContext(Dispatchers.Main) { liveSync.startLive() }
+            } else {
+                liveSync.syncWallets()
+                if (!device.online.value) return@launch
+                hist.requestSwipeCatchUp(info.id)
+                if (accounts._wallet.value !== info) return@launch
+                if (readNow || liveSync.autoRefreshDue(info.id)) liveSync.silentRefresh(info.id)
+                hist.restartHistory()
+            }
+        }.invokeOnCompletion {
+            switchWorkEnded.incrementAndGet()
+            switchWork.decrementAndGet()
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun switchWorkEndedForTest(): Long = switchWorkEnded.get()
+
+    @androidx.annotation.VisibleForTesting
+    internal fun readsBusyForTest(): String? {
+        val switching = switchWork.get()
+        val refreshing = liveSync.refreshActive.value
+        val jobs = liveSync.engineOrNull?.activeJobKinds().orEmpty() - "history"
+        return if (switching == 0 && refreshing.isEmpty() && jobs.isEmpty()) null
+        else "switch work $switching, refreshing $refreshing, engine jobs $jobs"
+    }
+
+    suspend fun allCounterparties(): List<Counterparty> = accounts.allCounterparties()
+
+    val walletGroups: kotlinx.coroutines.flow.Flow<List<WalletGroup>> get() = accounts.walletGroups
+    val pooledCounts: kotlinx.coroutines.flow.Flow<Map<Long, Int>> get() = accounts.pooledCounts
+
+    val newAccounts: StateFlow<Set<Long>> get() = pool.newAccounts
+    fun fillPool(accountId: Long, secret: WalletSecret): Job? = pool.fillPool(accountId, secret)
+    internal suspend fun awaitPoolFills() = pool.awaitPoolFills()
+
+    sealed interface AccountAdd {
+        data class Added(val id: Long) : AccountAdd
+        data object NeedsAuth : AccountAdd
+        data object Cancelled : AccountAdd
+        data class Duplicate(val name: String) : AccountAdd
+        data class Failed(val message: String) : AccountAdd
+    }
+
+    suspend fun addAccount(groupId: Long, activate: Boolean = true): AccountAdd = pool.addAccount(groupId, activate)
+    suspend fun addAccountWithAuth(activity: Activity, groupId: Long, activate: Boolean = true, subtitle: String? = null): AccountAdd = pool.addAccountWithAuth(activity, groupId, activate, subtitle)
+
+    enum class HideOutcome { HIDDEN, ACTIVE, LAST_SHOWN, SEND_IN_FLIGHT, NOT_FOUND }
+
+    suspend fun hideAccount(id: Long): HideOutcome = scope.async { hideNow(id) }.await()
+
+    private suspend fun hideNow(id: Long): HideOutcome {
+        if (id == accounts._wallet.value?.id) {
+            val list = accounts._walletList.value
+            val e = list.firstOrNull { it.id == id } ?: return HideOutcome.NOT_FOUND
+            if (WalletSheet.order(list).count { it.groupId == e.groupId } <= 1) return HideOutcome.LAST_SHOWN
+            val address = e.address
+            if (address != null && accounts.hasSendInProgress(id, address)) return HideOutcome.SEND_IN_FLIGHT
+            val next = WalletSheet.switchTarget(list, id, ActiveWallet.previous(prefs)) ?: return HideOutcome.LAST_SHOWN
+            withContext(Dispatchers.Main) { switchTo(next.id) }
+        }
+        return accounts.hideAccount(id)
+    }
+
+    data class RemovedAccount(val id: Long, val groupId: Long, val index: Int, val name: String, val position: Long, val wasActive: Boolean)
+
+    sealed interface AccountRemove {
+        data class Removed(val account: RemovedAccount) : AccountRemove
+        data object NotRemovable : AccountRemove
+        data object NotFound : AccountRemove
+    }
+
+    suspend fun removeAccount(id: Long): AccountRemove = startRemove(id).await()
+
+    fun startRemove(id: Long): kotlinx.coroutines.Deferred<AccountRemove> = scope.async { removal.removeAccount(id) }
+
+    suspend fun restoreAccount(r: RemovedAccount): AccountAdd = scope.async { pool.restoreAccount(r) }.await()
+
+    fun undoRemove(removal: kotlinx.coroutines.Deferred<AccountRemove>): kotlinx.coroutines.Deferred<AccountAdd?> =
+        scope.async { (removal.await() as? AccountRemove.Removed)?.let { pool.restoreAccount(it.account) } }
+
+    suspend fun showAccount(id: Long) {
+        withContext(Dispatchers.IO) {
+            groups.show(id)
+            accounts.wallets.listAt().let { (at, list) -> accounts.publishList(list, at) }
+        }
+        liveSync.shown(id)
+        scope.launch { chains.refresh(id, skip = ChainKind.ETH) }
+    }
+
+    suspend fun renameAccount(id: Long, name: String): WalletRules.NameCheck = accounts.renameAccount(id, name)
+    suspend fun renameWallet(groupId: Long, name: String): WalletRules.NameCheck = accounts.renameWallet(groupId, name)
+    fun keysMatch(id: Long): Boolean = accounts.keysMatch(id)
+    suspend fun rename(name: String): WalletRules.NameCheck = accounts.rename(name)
+
+    suspend fun activeWalletHasFunds(): Boolean = removal.activeWalletHasFunds()
+    suspend fun walletHasFunds(groupId: Long): Boolean = removal.walletHasFunds(groupId)
+    suspend fun walletHasSendInProgress(groupId: Long): Boolean = removal.walletHasSendInProgress(groupId)
+    suspend fun activeHasFunds(): Boolean = removal.activeHasFunds()
+
+    suspend fun revealPhrase(activity: Activity, groupId: Long? = null, subtitle: String? = null): PhraseReveal = keys.revealPhrase(activity, groupId, subtitle)
+
+    internal val promptsAsked get() = auth.promptsAsked
+
+    suspend fun promptPresence(@Suppress("UNUSED_PARAMETER") activity: Activity, title: String): Auth.Result =
+        gate.unlock(title)?.let { it.close(); Auth.Result.Ok(null) } ?: Auth.Result.Cancelled
+
+    private val drain by lazy {
+        SessionDrain(work, database.value, engineClock, { registry.value.stop() }, { registry.value.awaitIdle() })
+    }
+
+    fun close() = drain.close()
+    internal val closed get() = drain.closed
+    internal suspend fun sendOperation(block: suspend () -> Unit) = drain.operation("send", block)
+
+    internal fun stopWork(): Job {
+        work.cancel()
+        return work
+    }
+
+    internal fun engineSharedLanePaused(): Boolean? = liveSync.engineOrNull?.sharedLanePaused
+
+    internal fun liveStartedForTest(): Boolean = liveSync.liveStarted
+
+    internal fun cachedEngineAddress(id: Long): String? = liveSync.engineOrNull?.walletAddress(id)
+
+    @androidx.annotation.VisibleForTesting
+    internal var removeHook: (suspend (String) -> Unit)?
+        get() = removal.removeHook
+        set(value) { removal.removeHook = value }
+
+    sealed interface RemoveResult {
+        data class Removed(val name: String) : RemoveResult
+
+        data object Wiped : RemoveResult
+
+        data object Blocked : RemoveResult
+    }
+
+    suspend fun hasSendInProgress(id: Long, address: String): Boolean = accounts.hasSendInProgress(id, address)
+
+    suspend fun removeActive(): RemoveResult = removal.removeActive()
+
+    fun activeWalletAccounts(): List<WalletEntry> = accounts.activeWalletAccounts()
+
+    fun walletAccounts(groupId: Long): List<WalletEntry> = accounts.walletAccounts(groupId)
+
+    suspend fun removeWalletGroup(groupId: Long): RemoveResult = removal.removeWalletGroup(groupId)
+    suspend fun removeWallet() = removal.removeWallet()
+}

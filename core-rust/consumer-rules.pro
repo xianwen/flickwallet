@@ -1,0 +1,8 @@
+-dontwarn java.awt.**
+-keep class com.sun.jna.* { *; }
+-keepclassmembers class * extends com.sun.jna.* { public *; }
+-keepclassmembers class * implements com.sun.jna.Callback { *; }
+-keep class app.flickwallet.core.rust.UniffiLib { *; }
+-keep class app.flickwallet.core.rust.IntegrityCheckingUniffiLib { *; }
+-keep class app.flickwallet.core.rust.** extends com.sun.jna.Structure { *; }
+-keep class app.flickwallet.core.rust.** implements com.sun.jna.Callback { *; }

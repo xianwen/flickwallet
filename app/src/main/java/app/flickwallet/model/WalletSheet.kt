@@ -1,0 +1,155 @@
+package app.flickwallet.model
+
+import android.content.SharedPreferences
+import java.math.BigInteger
+import app.flickwallet.data.format.HomeFormat
+import app.flickwallet.data.format.Money
+import app.flickwallet.data.model.AssetId
+import app.flickwallet.data.model.EthNetwork
+import app.flickwallet.data.price.PricePair
+import app.flickwallet.data.store.PriceRow
+import app.flickwallet.data.store.WalletEntry
+import app.flickwallet.data.store.WalletTotals
+
+import app.flickwallet.data.store.WalletGroup
+import app.flickwallet.ui.shortAddress as uiShortAddress
+object ActiveWallet {
+    private const val ACTIVE = "active_wallet"
+    private const val PREVIOUS = "previous_wallet"
+
+    fun read(p: SharedPreferences): Long = p.getLong(ACTIVE, 1L)
+
+    fun previous(p: SharedPreferences): Long? = p.getLong(PREVIOUS, 0L).takeIf { it > 0 }
+
+    fun write(p: SharedPreferences, active: Long, previous: Long?) {
+        p.edit().putLong(ACTIVE, active).apply {
+            if (previous != null) putLong(PREVIOUS, previous) else remove(PREVIOUS)
+        }.apply()
+    }
+}
+
+object WalletSheet {
+    const val EXPANDED_FROM = 6
+
+    fun opensExpanded(walletCount: Int): Boolean = walletCount >= EXPANDED_FROM
+
+    fun rows(
+        list: List<WalletEntry>,
+        activeId: Long?,
+        totals: Map<Long, WalletTotals>,
+        prices: Map<PricePair, PriceRow?>,
+        net: EthNetwork,
+        nowMs: Long,
+    ): List<SheetRow> = list.filter { it.address != null }.map { e ->
+        val t = totals[e.id]
+        val view = t?.takeIf { it.balances.isNotEmpty() }?.let { HomeFormat.build(AssetId.all(net), it.balances, prices, it.inFlight, net.showUsd, nowMs) }
+        SheetRow(
+            id = e.id,
+            name = e.name,
+            shortAddress = uiShortAddress(e.address!!),
+            total = view?.total,
+            pending = t?.let { pending(it) },
+            active = e.id == activeId,
+            groupId = e.groupId,
+            zero = t != null && t.balances.isNotEmpty() && t.balances.values.all { it.units.signum() == 0 },
+            sending = t?.inFlight?.isNotEmpty() == true,
+        )
+    }
+
+    fun order(list: List<WalletEntry>, keep: Long? = null, withHidden: Boolean = false): List<WalletEntry> {
+        val usable = list.filter { it.address != null && (withHidden || !it.hidden || it.id == keep) }
+        val groupAt = HashMap<Long, Long>()
+        list.forEach { e -> e.groupId?.let { g -> groupAt[g] = minOf(groupAt[g] ?: Long.MAX_VALUE, e.position) } }
+        return usable.sortedWith(compareBy<WalletEntry>({ e -> e.groupId?.let { groupAt[it] } ?: e.position }, { it.groupId ?: -it.id }, { it.position }, { it.id }))
+    }
+
+    fun switchTarget(list: List<WalletEntry>, leaving: Long, previous: Long?): WalletEntry? {
+        val shown = order(list).filter { it.id != leaving }
+        shown.firstOrNull { it.id == previous }?.let { return it }
+        val all = order(list, keep = leaving)
+        val at = all.indexOfFirst { it.id == leaving }
+        val group = all.getOrNull(at)?.groupId
+        if (at >= 0 && group != null) {
+            all.subList(0, at).lastOrNull { it.groupId == group }?.let { return it }
+            all.subList(at + 1, all.size).firstOrNull { it.groupId == group }?.let { return it }
+        }
+        return shown.firstOrNull()
+    }
+
+    sealed interface Item {
+        val key: String
+
+        data class Header(val groupId: Long, val name: String) : Item { override val key get() = "h$groupId" }
+
+        data class Account(val row: SheetRow, val walletName: String) : Item { override val key get() = "a${row.id}" }
+    }
+
+    fun items(rows: List<SheetRow>, list: List<WalletEntry>, groups: List<WalletGroup>): List<Item> {
+        val ordered = order(list)
+        val rowOf = rows.associateBy { it.id }
+        val names = groups.associate { it.id to it.name }
+        val headers = groups.size >= 2
+        val out = ArrayList<Item>()
+        for (g in ordered.map { it.groupId }.distinct()) {
+            val walletName = g?.let { names[it] } ?: ""
+            if (headers && g != null) out += Item.Header(g, walletName)
+            val shown = ordered.filter { it.groupId == g }.mapNotNull { rowOf[it.id] }
+            shown.forEach { r -> out += Item.Account(r, walletName) }
+        }
+        return out
+    }
+
+    enum class Action { SHOW, HIDE, REMOVE }
+
+    sealed interface EditItem {
+        val key: String
+
+        data class Header(val groupId: Long, val name: String) : EditItem { override val key get() = "h$groupId" }
+
+        data class Account(val row: SheetRow, val walletName: String, val hidden: Boolean, val keysOk: Boolean, val action: Action?) : EditItem {
+            override val key get() = "a${row.id}"
+        }
+
+        data class AddAccount(val groupId: Long, val walletName: String) : EditItem { override val key get() = "+$groupId" }
+    }
+
+    fun editItems(rows: List<SheetRow>, list: List<WalletEntry>, groups: List<WalletGroup>, removable: Set<Long>): List<EditItem> {
+        val ordered = order(list, withHidden = true)
+        val rowOf = rows.associateBy { it.id }
+        val names = groups.associate { it.id to it.name }
+        val headers = groups.size >= 2
+        val out = ArrayList<EditItem>()
+        for (g in ordered.map { it.groupId }.distinct()) {
+            val members = ordered.filter { it.groupId == g }
+            val walletName = g?.let { names[it] } ?: ""
+            if (headers && g != null) out += EditItem.Header(g, walletName)
+            val shownCount = members.count { !it.hidden }
+            val last = members.mapNotNull { it.accountIndex }.maxOrNull()
+            for (e in members) {
+                val r = rowOf[e.id] ?: continue
+                val action = when {
+                    e.hidden -> Action.SHOW
+                    r.sending || shownCount <= 1 -> null
+                    e.id in removable && e.accountIndex != null && e.accountIndex == last -> Action.REMOVE
+                    else -> Action.HIDE
+                }
+                out += EditItem.Account(r, walletName, e.hidden, keysOk = !e.keyMismatch, action = action)
+            }
+            if (g != null) out += EditItem.AddAccount(g, walletName)
+        }
+        return out
+    }
+
+    fun opensExpandedFor(list: List<WalletEntry>): Boolean = opensExpanded(order(list).size)
+
+    fun pending(t: WalletTotals): String? {
+        val parts = HomeFormat.inFlight(t.inFlight).flatMap { (asset, p) ->
+            val (sending, unseen) = p
+            buildList {
+                if (sending.signum() > 0) add("${Money.amountWithUnit(sending, asset)} sending")
+                if (unseen > BigInteger.ZERO) add("${Money.amountWithUnit(unseen, asset)} no answer yet")
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+}

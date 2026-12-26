@@ -1,0 +1,525 @@
+package app.flickwallet.screens
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import android.app.Activity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.pageLeft
+import androidx.compose.ui.semantics.pageRight
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import app.flickwallet.auth.Auth
+import app.flickwallet.data.format.AssetLine
+import app.flickwallet.data.model.linesBeforeKey
+import app.flickwallet.data.snapshot.UiSnapshot
+import app.flickwallet.model.AppModel
+import app.flickwallet.model.HomeUi
+import app.flickwallet.model.RowUi
+import app.flickwallet.nav.Nav
+import app.flickwallet.nav.Route
+import app.flickwallet.ui.Gap
+import app.flickwallet.ui.Heading
+import app.flickwallet.ui.Icons
+import app.flickwallet.ui.PrimaryButton
+import app.flickwallet.ui.Screen
+import app.flickwallet.ui.SecondaryButton
+import app.flickwallet.ui.Section
+import app.flickwallet.ui.Shapes
+import app.flickwallet.ui.Sheet
+import app.flickwallet.ui.T
+import app.flickwallet.ui.Txt
+import app.flickwallet.ui.colors
+
+
+import app.flickwallet.LocalPull
+import app.flickwallet.core.ChainKind
+import app.flickwallet.data.format.AssetDisplay
+import app.flickwallet.data.format.HomeFormat
+import app.flickwallet.data.model.AssetId
+import app.flickwallet.data.store.AssetSort
+import app.flickwallet.data.store.WalletEntry
+import app.flickwallet.model.PadKind
+import app.flickwallet.model.PadRequest
+import app.flickwallet.model.RefreshStates
+import app.flickwallet.model.SendReasons
+import app.flickwallet.model.StatusChip
+import app.flickwallet.model.StatusChips
+import app.flickwallet.model.WalletSheet
+import app.flickwallet.ui.CoinIcon
+object HomeTags {
+    const val ASSETS_CARD = "assets-card"
+    const val RECENT_CARD = "recent-card"
+}
+
+@Composable
+fun LockScreen(model: AppModel, activity: Activity) {
+    val req = remember { PadRequest(PadKind.UNLOCK, PinText.UNLOCK_TITLE) }
+    LaunchedEffect(req) {
+        val key = req.result.await() ?: return@LaunchedEffect
+        model.unlockWith(activity, key, req.byFingerprint)
+    }
+    PadHost(req, model, activity)
+}
+
+@Composable
+fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
+    val pull = LocalPull.current
+    val ui by model.home.collectAsStateWithLifecycle()
+    var sheet by remember { mutableStateOf(false) }
+    val switched by model.activeSnapshot.collectAsStateWithLifecycle()
+    val wallet by model.wallet.collectAsStateWithLifecycle()
+    val snapshot = switched ?: startSnapshot?.takeIf { s -> wallet == null || s.address.isEmpty() || s.address.equals(wallet?.address, ignoreCase = true) }
+    var wallets by remember { mutableStateOf(false) }
+    val locked by model.locked.collectAsStateWithLifecycle()
+    LaunchedEffect(locked) { if (locked) wallets = false }
+    val h = ui?.takeIf { wallet == null || it.walletId == wallet?.id }
+    val recentOf by model.recent.collectAsStateWithLifecycle()
+    val recent = recentOf?.takeIf { it.first == wallet?.id }?.second
+    val sortPref by model.assetSort.collectAsStateWithLifecycle()
+    val display by model.display.collectAsStateWithLifecycle()
+    val historyNotice by model.historyNotice.collectAsStateWithLifecycle()
+    val shownHistoryNotice = historyNotice?.takeIf { it.walletId == wallet?.id }
+    LaunchedEffect(shownHistoryNotice?.episode) {
+        val notice = shownHistoryNotice ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(4_000)
+        model.dismissHistoryNotice(notice.episode)
+    }
+    var warmActivity by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; warmActivity = true }
+    if (warmActivity) model.activityAll.collectAsStateWithLifecycle()
+    val walletList by model.walletList.collectAsStateWithLifecycle()
+    val usable = WalletSheet.order(walletList, keep = wallet?.id)
+    val activeIndex = usable.indexOfFirst { it.id == wallet?.id }.coerceAtLeast(0)
+    val activeEntry = usable.firstOrNull { it.id == wallet?.id } ?: usable.firstOrNull()
+    val pages = homePages(usable.map { it.id }, activeEntry?.id)
+    val here = pages.indexOf(HomePage(activeEntry?.id)).coerceAtLeast(0)
+    val pagesNow by androidx.compose.runtime.rememberUpdatedState(pages)
+    val tabPager = androidx.compose.foundation.pager.rememberPagerState(initialPage = here) { pagesNow.size }
+    val swiped = remember { booleanArrayOf(false) }
+    LaunchedEffect(tabPager) {
+        launch {
+            tabPager.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) swiped[0] = true }
+        }
+        androidx.compose.runtime.snapshotFlow { tabPager.settledPage to tabPager.isScrollInProgress }.collect { (p, scrolling) ->
+            if (scrolling || !swiped[0]) return@collect
+            swiped[0] = false
+            val page = pagesNow.getOrNull(p) ?: return@collect
+            if (page.walletId != null && page.walletId != model.wallet.value?.id) model.switchTo(page.walletId)
+        }
+    }
+    val dragging by tabPager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(activeEntry?.id, pages.size) {
+        val t = pagesNow.indexOf(HomePage(activeEntry?.id))
+        if (t < 0 || dragging || tabPager.targetPage == t && !tabPager.isScrollInProgress) return@LaunchedEffect
+        tabPager.scrollToPage(t)
+    }
+    val (activeStatus, activeChip) = rememberScreenChip(model, null)
+    val reason = homeSendReason(h?.sendReason, activeChip?.takeIf { activeStatus?.online == false }) ?: if (h == null && snapshot == null) SendReasons.LOADING else null
+    LaunchedEffect(Unit) { model.readOnScreenOpen() }
+    var sendSnack by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(sendSnack) { if (sendSnack != null) { kotlinx.coroutines.delay(4_000); sendSnack = null } }
+    val removed by model.removedName.collectAsStateWithLifecycle()
+    removed?.let { name ->
+        LaunchedEffect(name) {
+            kotlinx.coroutines.delay(4_000)
+            model.removedName.value = null
+        }
+    }
+    val snack = sendSnack?.first ?: removed?.let { "Removed $it" } ?: shownHistoryNotice?.text
+    val endPad = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    Screen(
+        pane = "Home",
+        scroll = false,
+        gradient = true,
+    ) {
+        val names = usable.map { it.name }.ifEmpty { listOf(wallet?.name ?: snapshot?.name?.takeIf { it.isNotEmpty() } ?: "Wallet 1") }
+        WalletBar(
+            names = names,
+            active = activeIndex.coerceAtMost(names.lastIndex),
+            position = { walletPosition(pagesNow, usable.map { it.id }, tabPager.currentPage + tabPager.currentPageOffsetFraction, activeIndex) },
+            onName = {
+                android.os.Trace.beginAsyncSection("tap:sheet", 0)
+                wallets = true
+            },
+            onSettings = { android.os.Trace.beginAsyncSection("tap:settings", 0); nav.push(Route.Settings) },
+            onStep = { by -> usable.getOrNull((activeIndex + by).coerceIn(0, usable.lastIndex))?.let { model.switchTo(it.id) } },
+            testnet = model.net.testnetRowValue?.let { "Testnet" },
+        )
+        val walletPage: @Composable (WalletEntry?) -> Unit = { e ->
+        val isActive = e == null || e.id == wallet?.id
+        val h: HomeUi? = if (e?.address == null) h else androidx.compose.runtime.key(e.id) {
+            remember(e.id) { model.homeOf(e.id, e.address!!) }.collectAsStateWithLifecycle(model.cachedHome(e.id)).value
+        }
+        val snapshot = if (isActive) snapshot else e?.id?.let { model.cachedSnapshot(it) }
+        val recent: List<RowUi>? = if (e?.address == null) recent else androidx.compose.runtime.key(e.id) {
+            remember(e.id) { model.recentOf(e.id, e.address!!) }.collectAsStateWithLifecycle(null).value
+        }
+        val newIds by model.newAccounts.collectAsStateWithLifecycle()
+        val pageTimes by model.checked.times.collectAsStateWithLifecycle()
+        val fresh = e != null && e.id in newIds && pageTimes[e.id] == null
+        val tronAddresses by model.tronAddresses.collectAsStateWithLifecycle()
+        val solana = model.solanaAddresses.collectAsStateWithLifecycle().value[e?.id ?: wallet?.id]
+        val tronAddr = tronAddresses[e?.id ?: wallet?.id]
+        val lineChains = ChainKind.entries.filter { c ->
+            c.linesBeforeKey || (c == ChainKind.SOLANA && solana != null) || (c == ChainKind.TRON && tronAddr != null)
+        }
+        val fs = LocalConfiguration.current.fontScale
+        val scroll = rememberScrollState()
+        val refreshing = isActive && h?.refreshing == true
+        PullRefreshBox(refreshing = refreshing, onRefresh = { pull() }, Modifier.fillMaxSize(), enabled = isActive && h != null, busyDisc = false) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        val label = h?.view?.totalLabel ?: snapshot?.totalLabel ?: "Total"
+        val total = h?.view?.total ?: snapshot?.total
+        val tappable = h != null && isActive
+        val pageId = e?.id ?: wallet?.id
+        val end by model.refreshEnds.collectAsStateWithLifecycle()
+        val pageStatus = if (pageId == null) null else androidx.compose.runtime.key(pageId) {
+            remember(pageId) { model.walletStatusOf(pageId) }
+                .collectAsStateWithLifecycle(model.walletStatus.value?.takeIf { it.walletId == pageId }).value
+        }
+        val modelChip = StatusChips.chip(pageStatus, null)
+        val pageChip = rememberHeldChip(modelChip, pageId)
+        HomeBalanceBlock(
+            total = if (fresh) "—" else total?.takeIf { h?.view?.loading != true },
+            label = label, fresh = fresh,
+            chip = pageChip.takeIf { h != null || snapshot != null },
+            end = end?.takeIf { it.walletId == pageId },
+            endChip = { StatusChips.chip(pageStatus, null)?.takeIf { !it.arc } },
+            onOpen = if (tappable) ({ sheet = true }) else null,
+            onRefresh = { pull() },
+            modifier = Modifier.layout { m, c ->
+                val p = m.measure(c)
+                layout(p.width, (pinnedBaseDp(fs) - ASSETS_PULL).dp.roundToPx()) { p.place(0, 0) }
+            },
+        )
+        val pageReason = h?.sendReason ?: if (h == null && snapshot == null) SendReasons.LOADING else null
+        val invalid by model.keyInvalidated.collectAsStateWithLifecycle()
+        val helper = SendReasons.helper(pageReason)
+            ?: if (invalid && isActive) SendReasons.helper(if (model.stranded.value) SendReasons.KEY_OLD_PIN else SendReasons.KEY_CHANGED) else null
+        if (helper != null || (invalid && isActive)) {
+            Box(Modifier.padding(horizontal = Shapes.homeAxis - Shapes.gutter)) { Section {
+                Gap(ASSETS_PULL.dp)
+                helper?.let { Txt(it, T.uiRegular, colors.ink2); Gap(8.dp) }
+                if (invalid && isActive) {
+                    SecondaryButton("Enter phrase", { nav.push(Route.Import(rekey = true)) }, Modifier.fillMaxWidth())
+                    Gap(8.dp)
+                }
+            } }
+        }
+        val rows = h?.view?.rows
+        val prefKnown = sortPref ?: h?.pref
+        val hiddenNow = prefKnown?.hidden.orEmpty()
+        val placeholder = if (prefKnown == null) emptyList() else AssetId.of(model.net, lineChains).filter { it !in hiddenNow }
+        val snapshotAssets = if (prefKnown == null) emptyList() else snapshot?.assets?.let { lines ->
+            val now = System.currentTimeMillis()
+            AssetSort.onHome(prefKnown, lines, { it.asset }, { it.underOneAt(now) })
+        }.orEmpty()
+        val loaded = rows != null && !fresh && h?.view?.loading == false
+        val visible = if (loaded && prefKnown != null) AssetSort.onHome(prefKnown, rows!!, { it.asset }, { it.underOne }) else emptyList()
+        val shownCount = when {
+            loaded -> visible.size
+            snapshot != null && h == null && !fresh -> snapshotAssets.size
+            else -> placeholder.size
+        }
+        if (shownCount > 0) {
+        AssetsHeader()
+        HomeCard(HomeTags.ASSETS_CARD) {
+            if (fresh) {
+                placeholder.forEach { a ->
+                    DashRow(HomeFormat.name(a), HomeFormat.coin(a), HomeFormat.network(a))
+                }
+            } else if (loaded) {
+                visible.forEach { line ->
+                    androidx.compose.runtime.key(line.asset) {
+                        AssetRow(line, display[line.asset] ?: AssetDisplay.default(line.asset)) { nav.push(Route.Asset(line.asset)) }
+                    }
+                }
+            } else if (snapshot != null && h == null) {
+                snapshotAssets.forEach { a ->
+                    val asset = a.asset ?: AssetId.entries.firstOrNull { it.symbol == symbolOf(a.name) } ?: AssetId.ETH
+                    val line = AssetLine(asset, a.name, a.amount, a.inFlight, a.usd, java.math.BigInteger.ZERO)
+                    AssetRow(line, display[asset] ?: AssetDisplay.default(asset)) {}
+                }
+            } else {
+                placeholder.forEach { SkeletonRow(HomeFormat.name(it), HomeFormat.coin(it), HomeFormat.network(it)) }
+            }
+        }
+        }
+        RecentPanel(pageId, if (fresh) emptyList() else recent, pageStatus, isActive, model.spinnerMemory, onSeeAll = { model.openActivity(nav) }, onRow = { nav.push(Route.TxDetail(it)) }, onRetry = { pull() }, fresh = fresh)
+        Box(Modifier.fillMaxWidth().layout { m, c ->
+            val pad = endPad.intValue
+            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, pad))
+            layout(c.maxWidth, pad) { p.place(0, 0) }
+        })
+        }
+        WalletBarFade(scrolled = { scroll.value > 0 })
+        }
+        }
+        val prompt = rememberNotifyPrompt(model)
+        HomeDock(
+            endPad = endPad,
+            sendEnabled = reason == null,
+            sendReason = reason,
+            receiveEnabled = !SendReasons.receiveOff(reason),
+            onSend = {
+                android.os.Trace.beginAsyncSection("tap:send", 0)
+                nav.push(Route.Send())
+            },
+            onSendOff = { reason?.let { r -> sendSnack = r to ((sendSnack?.second ?: 0) + 1) } },
+            onReceive = { nav.push(Route.Receive) },
+            snack = snack,
+            onSnack = {
+                when {
+                    sendSnack != null -> sendSnack = null
+                    removed != null -> model.removedName.value = null
+                    else -> shownHistoryNotice?.let { model.dismissHistoryNotice(it.episode) }
+                }
+            },
+            prompt = if (prompt.due) ({ NotifyPromptBar(model, prompt) }) else null,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            WalletPager(
+                tabPager,
+                enabled = !wallets && !sheet,
+                key = { pagesNow.getOrNull(it)?.key ?: it },
+                step = { forward ->
+                    val i = usable.indexOfFirst { it.id == model.wallet.value?.id }
+                    val to = usable.getOrNull(if (forward) i + 1 else i - 1)
+                    if (i < 0 || to == null) false else { model.switchTo(to.id); true }
+                },
+            ) { p ->
+                val page = pagesNow.getOrNull(p) ?: return@WalletPager
+                (usable.firstOrNull { it.id == page.walletId } ?: activeEntry).let { e ->
+                    androidx.compose.runtime.key(e?.id) { walletPage(e) }
+                }
+            }
+        }
+    }
+    if (sheet && h != null) ScreenStatusSheet(model, null, activeChip, fromSend = false, onClose = { sheet = false }, onServers = {
+        sheet = false
+        nav.push(Route.Endpoints)
+    }, onRefresh = {
+        sheet = false
+        pull()
+    })
+    if (wallets && !locked) {
+        AccountsSheet(
+            model,
+            onClose = { wallets = false },
+            onSwitch = { id ->
+                wallets = false
+                model.switchTo(id)
+            },
+            onEdit = {
+                wallets = false
+                nav.push(Route.EditAccounts)
+            },
+        )
+    }
+}
+
+const val STATUS_LINE = "status-line"
+
+internal fun homeSendReason(modelReason: String?, chip: StatusChip?): String? {
+    val keys = setOf(SendReasons.KEYS_DIFFER, SendReasons.KEY_CHANGED, SendReasons.KEY_OLD_PIN)
+    return when {
+        modelReason in keys -> modelReason
+        chip != null && chip.mark != null -> chip.words
+        else -> modelReason
+    }
+}
+
+@Composable
+internal fun HomeBalanceBlock(
+    total: String?,
+    label: String,
+    fresh: Boolean,
+    chip: StatusChip?,
+    end: RefreshStates.End? = null,
+    endChip: () -> StatusChip? = { null },
+    onOpen: (() -> Unit)?,
+    onRefresh: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val startTotal = remember { arrayOfNulls<String>(1) }
+    val refreshing = chip?.arc == true
+    LaunchedEffect(refreshing) { if (refreshing) startTotal[0] = total }
+    BalanceHeader(
+        modifier = modifier,
+        total = total, label = label, fresh = fresh, status = chip, onOpen = onOpen, onRefresh = onRefresh,
+        announcer = {
+            RefreshAnnouncer(end, {
+                RefreshStates.announcement(endChip()?.spoken, total?.takeIf { startTotal[0] != null && it != startTotal[0] })
+            })
+        },
+    )
+}
+
+@Composable
+internal fun WalletBarFade(scrolled: () -> Boolean) {
+    val c = colors
+    val yRoot = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val on = remember { androidx.compose.runtime.derivedStateOf(scrolled) }
+    Box(
+        Modifier.fillMaxWidth().height(WALLET_BAR_FADE)
+            .onPlaced { yRoot.floatValue = it.positionInRoot().y }
+            .drawWithCache {
+                val y0 = yRoot.floatValue / density
+                val from = pageColorAt(c.bgTop, c.bgBottom, y0)
+                val to = pageColorAt(c.bgTop, c.bgBottom, y0 + WALLET_BAR_FADE.value)
+                val fade = Brush.verticalGradient(listOf(from, to.copy(alpha = 0f)))
+                onDrawBehind { if (on.value) drawRect(fade) }
+            },
+    )
+}
+
+const val REFRESH_ANNOUNCER = "refresh-announcer"
+
+internal const val ANNOUNCE_GAP_MS = 150L
+internal const val ANNOUNCE_CLEAR_MS = 4_000L
+
+@Composable
+internal fun RefreshAnnouncer(end: RefreshStates.End?, message: (Boolean) -> String, modifier: Modifier = Modifier) {
+    var text by remember { mutableStateOf("") }
+    val seen = remember { longArrayOf(end?.seq ?: -1L) }
+    val say by androidx.compose.runtime.rememberUpdatedState(message)
+    LaunchedEffect(end?.seq) {
+        val e = end ?: return@LaunchedEffect
+        if (e.seq == seen[0]) return@LaunchedEffect
+        seen[0] = e.seq
+        text = ""
+        kotlinx.coroutines.delay(ANNOUNCE_GAP_MS)
+        text = say(e.ok)
+        kotlinx.coroutines.delay(ANNOUNCE_CLEAR_MS)
+        text = ""
+    }
+    val said = text
+    Box(
+        modifier.size(1.dp).testTag(REFRESH_ANNOUNCER).semantics {
+            liveRegion = LiveRegionMode.Polite
+            if (said.isNotEmpty()) contentDescription = said
+        },
+    )
+}
+
+internal fun symbolOf(name: String) =
+    AssetId.entries.firstOrNull { HomeFormat.name(it) == name }?.symbol ?: name
+
+@Composable
+private fun DashRow(name: String, symbol: String, network: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = Shapes.cardPad, vertical = 8.dp)
+            .clearAndSetSemantics { contentDescription = "${network?.let { "$name on $it" } ?: name}, not read yet" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoinIcon(symbol)
+        Spacer(Modifier.width(12.dp))
+        AssetName(name, network, Modifier.weight(1f))
+        Txt("—", T.body, colors.ink3)
+    }
+}
+
+@Composable
+private fun SkeletonRow(name: String, symbol: String, network: String? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = Shapes.cardPad, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        CoinIcon(symbol)
+        Spacer(Modifier.width(12.dp))
+        Column {
+            AssetName(name, network)
+            Gap(6.dp)
+            Box(Modifier.width(140.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(colors.skeleton))
+        }
+    }
+}
+
+@Composable
+internal fun WalletPager(
+    state: androidx.compose.foundation.pager.PagerState,
+    enabled: Boolean,
+    key: (Int) -> Any,
+    step: ((forward: Boolean) -> Boolean)? = null,
+    page: @Composable (Int) -> Unit,
+) {
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val actions = if (step == null || !enabled) Modifier else Modifier.semantics {
+        pageRight { step(!rtl) }
+        pageLeft { step(rtl) }
+        scrollBy { x, _ -> if (x == 0f) false else step((x > 0f) != rtl) }
+    }
+    var warm by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; warm = true }
+    val vc = androidx.compose.ui.platform.LocalViewConfiguration.current
+    val wide = remember(vc) { object : androidx.compose.ui.platform.ViewConfiguration by vc { override val touchSlop: Float get() = vc.touchSlop * 2 } }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides wide) {
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = state,
+            modifier = actions.fillMaxSize().testTag(WalletTags.PAGER),
+            key = key,
+            beyondViewportPageCount = if (warm) 1 else 0,
+            pageSpacing = 16.dp,
+            userScrollEnabled = enabled,
+            overscrollEffect = null,
+        ) { p ->
+            val hidden = Modifier.clearAndSetSemantics { }
+            androidx.compose.foundation.layout.Box(if (p == state.settledPage) Modifier else hidden) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides vc) { page(p) }
+            }
+        }
+    }
+}
+
+internal data class HomePage(val walletId: Long?) {
+    val key: String get() = "$walletId"
+}
+
+internal fun homePages(walletIds: List<Long>, active: Long?): List<HomePage> =
+    if (active in walletIds) walletIds.map { HomePage(it) } else listOf(HomePage(active))
+
+internal fun walletPosition(pages: List<HomePage>, walletIds: List<Long>, at: Float, activeIndex: Int): Float {
+    fun index(p: Int) = pages.getOrNull(p)?.walletId?.let { id -> walletIds.indexOf(id).takeIf { it >= 0 } } ?: activeIndex
+    val a = kotlin.math.floor(at).toInt()
+    val f = at - a
+    val from = index(a)
+    val to = index(a + 1)
+    return from + f * (to - from)
+}

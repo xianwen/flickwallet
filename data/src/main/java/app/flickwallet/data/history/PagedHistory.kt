@@ -1,0 +1,127 @@
+package app.flickwallet.data.history
+
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withContext
+import app.flickwallet.data.sync.DispatchWindow
+import app.flickwallet.core.ChainKind
+import app.flickwallet.data.net.HostCaps
+import app.flickwallet.data.rpc.Clock
+
+interface PagedHistory {
+    val pauseMs: Long
+
+    val gate: HostGate? get() = null
+
+    val recheckAfterMs: Long? get() = null
+
+    suspend fun streams(walletId: Long): List<String>
+
+    suspend fun eligible(walletId: Long): List<String> = streams(walletId)
+
+    suspend fun account(walletId: Long): String? = null
+
+    suspend fun next(walletId: Long, stream: String, pace: suspend () -> Unit): FirstResult
+}
+
+class PagedHistoryPass(private val clock: Clock) {
+    private val gates = ConcurrentHashMap<ChainKind, HostGate>()
+    private val doneUntil = ConcurrentHashMap<String, Long>()
+
+    private fun done(key: String) = doneUntil[key]?.let { clock.nowMs() < it } == true
+
+    private val known = ConcurrentHashMap<String, List<String>>()
+    private val accounts = ConcurrentHashMap<String, String>()
+    @Volatile private var walking = emptyMap<ChainKind, List<String>>()
+
+    private fun gate(kind: ChainKind, source: PagedHistory): HostGate = gates.getOrPut(kind) { source.gate ?: HostGate(clock, HostCaps(pauseMs = source.pauseMs), elapsed = true) }
+
+    private fun walletKey(id: Long, kind: ChainKind) = "$id/${kind.name.lowercase()}"
+
+    private fun key(id: Long, kind: ChainKind, stream: String) = "${walletKey(id, kind)}/$stream"
+
+    data class Status(val pending: List<String>, val failures: Map<String, HostGate.Failure>, val hostWaitUntilMs: Long, val retrying: Boolean)
+
+    fun status(kind: ChainKind, walletId: Long): Status? {
+        val streams = known[walletKey(walletId, kind)] ?: return null
+        val g = gates[kind] ?: return null
+        val pending = streams.filter { !done(key(walletId, kind, it)) }
+        val failures = pending.mapNotNull { s -> g.failure(key(walletId, kind, s))?.let { s to it } }.toMap()
+        return Status(pending, failures, g.hostWaitUntilMs, g.retrying)
+    }
+
+    fun forget(prefix: String) {
+        doneUntil.keys.removeIf { it.startsWith(prefix) }
+        known.keys.removeIf { it.startsWith(prefix) }
+        accounts.keys.removeIf { it.startsWith(prefix) }
+        gates.values.forEach { it.forget(prefix) }
+    }
+
+    suspend fun run(
+        chains: List<Triple<ChainKind, PagedHistory, suspend () -> Unit>>, wallets: List<Long>, deadline: Long,
+        elapsedDeadline: Long = if (deadline == Long.MAX_VALUE) deadline else clock.elapsedMs() + (deadline - clock.nowMs()),
+        stop: () -> Boolean = { false },
+    ): Boolean {
+        walking = chains.associate { (kind) -> kind to wallets.map { walletKey(it, kind) } }
+        for (id in wallets) for ((kind, source, idle) in chains) walk(id, kind, source, idle) { !stop() && clock.elapsedMs() < elapsedDeadline }
+        return chains.any { (kind, source) ->
+            val g = gate(kind, source)
+            g.hostWaitLeftMs() <= 0 && wallets.any { id -> known[walletKey(id, kind)].orEmpty().any { open(g, key(id, kind, it)) } }
+        }
+    }
+
+    fun wakeAtMs(): Long? = walking.mapNotNull { (kind, wallets) ->
+        val g = gates[kind] ?: return@mapNotNull null
+        if (wallets.none { wallet -> known[wallet].orEmpty().any { !done("$wallet/$it") } }) null else g.nextRetryAtMs() ?: clock.nowMs()
+    }.minOrNull()
+
+    private fun open(g: HostGate, k: String) = !done(k) && g.due(k)
+
+    private suspend fun walk(id: Long, kind: ChainKind, source: PagedHistory, idle: suspend () -> Unit, inTime: () -> Boolean) {
+        val g = gate(kind, source)
+        val account = source.account(id)
+        val previous = if (account == null) accounts.remove(walletKey(id, kind)) else accounts.put(walletKey(id, kind), account)
+        if (previous != account) {
+            val prefix = walletKey(id, kind) + "/"
+            doneUntil.keys.removeIf { it.startsWith(prefix) }
+            g.forget(prefix)
+        }
+        val walked = mutableSetOf<String>()
+        while (true) {
+            val streams = source.eligible(id)
+            val prior = known.put(walletKey(id, kind), streams)
+            for (lost in prior.orEmpty() - streams.toSet()) {
+                val k = key(id, kind, lost)
+                doneUntil.remove(k)
+                g.succeeded(k)
+            }
+            val fresh = streams.filter { it !in walked }
+            if (fresh.isEmpty()) return
+            walked += fresh
+            for (stream in fresh) {
+                val k = key(id, kind, stream)
+                while (inTime() && open(g, k) && g.hostWaitLeftMs() <= 0) {
+                    idle()
+                    if (!inTime()) return
+                    val r = try {
+                        withContext(DispatchWindow.page(inTime)) { source.next(id, stream, g::pace) }
+                    } catch (_: DispatchWindow.End) {
+                        return
+                    }
+                    when (r) {
+                        FirstResult.Done -> {
+                            doneUntil[k] = source.recheckAfterMs?.let { clock.nowMs() + it.coerceAtLeast(1) } ?: Long.MAX_VALUE
+                            g.succeeded(k)
+                            break
+                        }
+                        FirstResult.More -> g.succeeded(k)
+                        is FirstResult.Failed -> {
+                            val wait = r.retryAfterMs
+                            if (wait != null) g.limiter.holdFor(wait) else g.failed(k, r.failure)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

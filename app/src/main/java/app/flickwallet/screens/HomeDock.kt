@@ -1,0 +1,250 @@
+package app.flickwallet.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.flickwallet.ui.Icon
+import app.flickwallet.ui.Icons
+import app.flickwallet.ui.Shapes
+import app.flickwallet.ui.T
+import app.flickwallet.ui.Txt
+import app.flickwallet.ui.colors
+
+object DockTags {
+    const val SEND = "home-send"
+    const val RECEIVE = "home-receive"
+    const val SNACK = "home-snack"
+    const val FADE = "home-pill-fade"
+}
+
+internal data class PillShadow(val dy: Dp, val blur: Dp, val color: Color)
+
+internal data class PillLook(val fill: Color, val pressed: Color, val rim: Color, val rimWidth: Dp, val ink: Color, val arrow: Color, val shadows: List<PillShadow>)
+
+internal object PillLooks {
+    val send = PillLook(
+        fill = Color(0xFF1F2831), pressed = Color(0xFF26313D), rim = Color(0x80BED4EE), rimWidth = 0.5.dp,
+        ink = Color(0xFFEEF2F5), arrow = MINT,
+        shadows = listOf(PillShadow(1.dp, 2.dp, Color(0x66000000)), PillShadow(10.dp, 28.dp, Color(0x8002080E))),
+    )
+    val receive = PillLook(
+        fill = Color(0xFF1B232B), pressed = Color(0xFF1F2831), rim = Color(0x33A0B9D7), rimWidth = 0.5.dp,
+        ink = Color(0xFFEEF2F5), arrow = Color(0xFFEEF2F5),
+        shadows = listOf(PillShadow(4.dp, 12.dp, Color(0x42000000))),
+    )
+    val off = PillLook(
+        fill = Color(0xFF131A20), pressed = Color(0xFF131A20), rim = Color(0x0FFFFFFF), rimWidth = 1.dp,
+        ink = Color(0xFF8A959E), arrow = Color(0xFF8A959E), shadows = emptyList(),
+    )
+}
+
+internal val PILL_H = 54.dp
+internal val PILL_GAP = 12.dp
+internal val PILL_PAD = 16.dp
+internal val PILL_MAX_W = 200.dp
+internal val PILL_FADE = 72.dp
+
+internal data class DockFit(val pillW: Int, val stacked: Boolean)
+
+internal fun dockFit(w: Int, axis: Int, gap: Int, maxW: Int, natural: List<Int>): DockFit {
+    val avail = (w - 2 * axis).coerceAtLeast(0)
+    val each = minOf((avail - gap) / 2, maxW).coerceAtLeast(0)
+    val stacked = (natural.maxOrNull() ?: 0) > each
+    return DockFit(if (stacked) avail else each, stacked)
+}
+
+internal data class DockPlace(val pillsTop: Int, val pillsBottom: Int, val stacked: Boolean)
+
+internal fun pillsBottom(height: Int, navInset: Int, threeButton: Boolean, promptCardTop: Int?, gesture: Int, button: Int, aboveCard: Int): Int =
+    if (promptCardTop != null) promptCardTop - aboveCard else height - navInset - if (threeButton) button else gesture
+
+internal fun shadowRadius(blurPx: Float): Float = ((blurPx / 2f - 0.5f) / 0.57735f).coerceAtLeast(0.01f)
+
+@Composable
+internal fun HomeDock(
+    endPad: MutableIntState,
+    sendEnabled: Boolean,
+    sendReason: String?,
+    receiveEnabled: Boolean,
+    onSend: () -> Unit,
+    onSendOff: () -> Unit,
+    onReceive: () -> Unit,
+    snack: String?,
+    onSnack: () -> Unit,
+    prompt: (@Composable () -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val page = colors.bgBottom
+    val density = LocalDensity.current
+    val nav = WindowInsets.navigationBars.getBottom(density)
+    val geom = remember { androidx.compose.runtime.mutableStateOf(0f to 0f) }
+    Layout(
+        contents = listOf(
+            content,
+            {
+                Box(
+                    Modifier.testTag(DockTags.FADE).drawBehind {
+                        val (lead, dockH) = geom.value
+                        drawRect(pillFade(page, lead, dockH, size.height))
+                    },
+                )
+            },
+            {
+                Pill("Send", Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND, if (sendEnabled) onSend else onSendOff, offReason = sendReason.takeIf { !sendEnabled })
+                Pill("Receive", Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE, onReceive, enabled = receiveEnabled)
+            },
+            { if (snack != null) HomeSnack(snack, onSnack) },
+            { if (prompt != null) prompt() },
+        ),
+        modifier = modifier,
+    ) { (pager, fade, pills, snacks, prompts), c ->
+        val w = c.maxWidth
+        val h = c.maxHeight
+        val exact = c.copy(minWidth = w, maxWidth = w, minHeight = h, maxHeight = h)
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val pg = pager.map { it.measure(exact) }
+        val pr = prompts.map { it.measure(loose.copy(minWidth = w)) }.firstOrNull()?.takeIf { it.height > 0 }
+        val promptTop = pr?.let { h - it.height }
+        val cardTop = promptTop?.plus(8.dp.roundToPx())
+        val bottom = pillsBottom(h, nav, nav >= 40.dp.roundToPx(), cardTop, 16.dp.roundToPx(), 12.dp.roundToPx(), 12.dp.roundToPx())
+        val gap = PILL_GAP.roundToPx()
+        val natural = pills.map { it.maxIntrinsicWidth(PILL_H.roundToPx()) }
+        val fit = dockFit(w, Shapes.homeAxis.roundToPx(), gap, PILL_MAX_W.roundToPx(), natural)
+        val stacked = fit.stacked
+        val placed = pills.map { it.measure(loose.copy(minWidth = fit.pillW, maxWidth = fit.pillW)) }
+        val dockH = if (stacked) placed.sumOf { it.height } + gap * (placed.size - 1).coerceAtLeast(0) else placed.maxOfOrNull { it.height } ?: 0
+        val top = bottom - dockH
+        endPad.intValue = h - top + PILL_FADE.roundToPx()
+        val lead = PILL_FADE.roundToPx()
+        val fadeTop = (top - lead).coerceAtLeast(0)
+        val fd = fade.map { it.measure(loose.copy(minWidth = w, maxWidth = w, minHeight = h - fadeTop, maxHeight = h - fadeTop)) }
+        val sn = snacks.map { it.measure(loose.copy(minWidth = w, maxWidth = w)) }.firstOrNull()?.takeIf { it.height > 0 }
+        layout(w, h) {
+            (top - fadeTop).toFloat().let { lead -> if (geom.value != lead to dockH.toFloat()) geom.value = lead to dockH.toFloat() }
+            pg.forEach { it.place(0, 0) }
+            fd.forEach { it.place(0, fadeTop) }
+            if (stacked) {
+                var y = top
+                placed.forEach { it.place((w - it.width) / 2, y); y += it.height + gap }
+            } else {
+                val total = placed.sumOf { it.width } + gap * (placed.size - 1).coerceAtLeast(0)
+                var x = (w - total) / 2
+                placed.forEach { it.place(x, top + (dockH - it.height) / 2); x += it.width + gap }
+            }
+            sn?.place(0, top - 8.dp.roundToPx() - sn.height)
+            pr?.place(0, h - pr.height)
+        }
+    }
+}
+
+internal fun pillFade(page: Color, lead: Float, dockH: Float, height: Float): Brush {
+    fun at(y: Float) = (y / height).coerceIn(0f, 1f)
+    return Brush.verticalGradient(
+        0f to page.copy(alpha = 0f),
+        at(lead * 25f / 72f) to page.copy(alpha = 0.42f),
+        at(lead * 50f / 72f) to page.copy(alpha = 0.80f),
+        at(lead) to page.copy(alpha = 0.95f),
+        at(lead + dockH / 2f) to page,
+        1f to page,
+        startY = 0f, endY = height,
+    )
+}
+
+@Composable
+private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, onClick: () -> Unit, offReason: String? = null, enabled: Boolean = true) {
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val shadowPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    val off = offReason != null || !enabled
+    Row(
+        Modifier.heightIn(min = PILL_H)
+            .then(if (look.shadows.isEmpty()) Modifier else Modifier.drawBehind {
+                val r = size.height / 2f
+                drawIntoCanvas { canvas ->
+                    val native = canvas.nativeCanvas
+                    look.shadows.forEach { s ->
+                        shadowPaint.color = look.fill.toArgb()
+                        shadowPaint.setShadowLayer(shadowRadius(s.blur.toPx()), 0f, s.dy.toPx(), s.color.toArgb())
+                        native.drawRoundRect(0f, 0f, size.width, size.height, r, r, shadowPaint)
+                    }
+                    shadowPaint.clearShadowLayer()
+                }
+            })
+            .clip(CircleShape)
+            .background(if (pressed && !off) look.pressed else look.fill)
+            .border(look.rimWidth, look.rim, CircleShape)
+            .testTag(tag)
+            .clickable(press, androidx.compose.foundation.LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics {
+                this.text = androidx.compose.ui.text.AnnotatedString(text)
+                role = Role.Button
+                if (off) stateDescription = offReason?.let { "Disabled. $it" } ?: "Disabled"
+                if (!enabled) disabled()
+                onClick { if (enabled) onClick(); enabled }
+            }
+            .padding(horizontal = PILL_PAD),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, look.arrow, 18.dp)
+        Spacer(Modifier.width(8.dp))
+        Txt(text, T.ui.copy(fontWeight = FontWeight.SemiBold), look.ink, maxLines = 1)
+    }
+}
+
+@Composable
+private fun HomeSnack(text: String, onTap: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = Shapes.homeAxis).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+            .background(colors.snackBg).border(1.dp, Color(0x4D6B7782), RoundedCornerShape(12.dp))
+            .testTag(DockTags.SNACK)
+            .clickable(onClick = onTap)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.CenterStart,
+    ) { Txt(text, T.uiRegular, colors.snackInk) }
+}

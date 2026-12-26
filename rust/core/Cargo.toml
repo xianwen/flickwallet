@@ -1,0 +1,78 @@
+[package]
+name = "flick_core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Flick Wallet core: keys, addresses, transaction encoding and signing. No networking, no logging."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+bindgen-cli = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[dependencies]
+bip39 = { version = "3.0.0", default-features = false }
+k256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+sha3 = { version = "0.12.0", default-features = false }
+getrandom = { version = "0.4.3", default-features = false }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+thiserror = "2.0.21"
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
+sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
+hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
+pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
+ripemd = { version = "0.2.0", default-features = false }
+uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
+
+[dev-dependencies]
+hex = "0.4.3"
+bip32 = { version = "0.6.0", default-features = false, features = ["secp256k1", "alloc"] }
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.k256]
+opt-level = 3
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+[profile.dev.package.ecdsa]
+opt-level = 3
+[profile.dev.package.primeorder]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.ripemd]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

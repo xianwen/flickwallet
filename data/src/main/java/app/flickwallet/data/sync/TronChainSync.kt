@@ -26,7 +26,6 @@ class TronChainSync internal constructor(
 ) : MailboxChain(TronReader(tron, scope), entries, scope, clock, pollMs, installation = tron.installation) {
     init { tron.bind(mailbox) }
 
-    fun auxiliary(id: Long): kotlin.coroutines.CoroutineContext = tron.authority(id)
     fun beginFee(id: Long) = tron.reserveFee(id)
 
     val tip: StateFlow<Long?> get() = head

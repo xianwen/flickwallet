@@ -30,7 +30,10 @@ internal class SolanaWiring(
     internal fun keysStored() = keyed.keysStored()
     val addresses get() = keyed.addresses
     fun inputsOf(id: Long) = keyed.inputsOf(id)
-    val client by lazy { SolanaClient(net) }
+    private val clientLazy = lazy { SolanaClient(net) }
+    val client: SolanaClient by clientLazy
+
+    val clientBuilt: Boolean get() = clientLazy.isInitialized()
     val reader by lazy {
         check(net.mints.values.toList() == FlickCore.solanaTokens(coreNetwork))
         SolanaSync(client, store, engineClock) { id -> accounts.groups.keys(id)[ChainKind.SOLANA]?.address }

@@ -65,7 +65,7 @@ internal class HomeState(
     private val tronw: TronWiring,
     private val solw: SolanaWiring,
     private val keys: WalletKeys,
-    private val healthOf: (ChainKind) -> ChainHealth<ChainKind>,
+    private val hosts: HostHealthHub,
 ) {
     private val prefs: SharedPreferences get() = prefsOf()
     private val store: Store get() = storeOf()
@@ -115,15 +115,20 @@ internal class HomeState(
     fun cachedHome(id: Long): HomeUi? = homeCache[id]
 
     fun factsOf(id: Long): kotlinx.coroutines.flow.Flow<Map<ChainKind, ChainFacts>> {
-        val reads = combine(btcw.btcReads, tronw.reads, solw.reads) { b, t, s -> mapOf(ChainKind.BTC to b[id], ChainKind.TRON to t[id], ChainKind.SOLANA to s[id]) }
+        val reads = combine(btcw.btcReads, tronw.reads, solw.reads, liveSync.ethReads) { b, t, s, e ->
+            mapOf(ChainKind.BTC to b[id], ChainKind.TRON to t[id], ChainKind.SOLANA to s[id], ChainKind.ETH to e[id])
+        }
         val ethHistory = hist.historyOf.map { h -> if (DebugEndpoints.historyEnabled()) WalletHistory.readOf(h[id]) else HistoryRead.READ }.distinctUntilChanged()
-        return combine(combine(liveSync._refresh, ethHistory, ::Pair), checked.times, reads, chainInputsOf(id, btcw, tronw, solw), ticks) { (marks, eth), goodReads, r, chains, _ ->
-            mapOf(ChainKind.ETH to ChainFacts(healthOf(ChainKind.ETH), goodReads[id], id in marks.ethPending, history = eth)) +
+        val hostsOf = { h: Map<ChainKind, ChainHealth<ChainKind>>, c: ChainKind -> h[c] ?: ServerList.health(ServerList.ChainGroup(c, emptyList())) }
+        return combine(combine(liveSync._refresh, ethHistory, ::Pair), checked.times, reads, chainInputsOf(id, btcw, tronw, solw), hosts.health) { (marks, eth), goodReads, r, chains, health ->
+            val ethRead = r[ChainKind.ETH]
+            mapOf(ChainKind.ETH to ChainFacts(hostsOf(health, ChainKind.ETH), goodReads[id], id in marks.ethPending,
+                readFailed = ethRead?.failingSinceElapsedMs != null && !ethRead.historyOnly, history = eth)) +
                 chains.filter { it.address != null }.associate { c ->
                     val read = r[c.chain]
                     val good = listOfNotNull(read?.goodAtMs, c.savedReadAtMs).maxOrNull()
                     c.chain to ChainFacts(
-                        healthOf(c.chain),
+                        hostsOf(health, c.chain),
                         good,
                         marks.chainPending(id, c.chain),
                         readFailed = read?.failingSinceElapsedMs != null && !read.historyOnly,

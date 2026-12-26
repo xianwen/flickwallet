@@ -1,0 +1,13 @@
+Flick Wallet is a fast, lightweight, self-custody Android crypto wallet (~6 MB).
+
+Free and open source. No ads, no tracking.
+
+Supported coins:
+- Bitcoin
+- Ethereum: ETH, USDC, USDT
+- Tron: TRX, USDT
+- Solana: SOL, USDC, USDT
+
+Send, receive and check your balances from a simple, quick app. It needs Android 12 or later on an arm64 phone.
+
+The source code is public and the APK can be rebuilt byte for byte from it.

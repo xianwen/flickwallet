@@ -5,7 +5,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.flickwallet.observation.RefreshView
 import app.flickwallet.data.live.CheckedStore
-import app.flickwallet.data.sync.LeadView
 import app.flickwallet.data.sync.PassRegistration
 import app.flickwallet.core.ChainKey
 import app.flickwallet.core.ChainKind
@@ -21,7 +20,6 @@ import app.flickwallet.data.sync.TapResult
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.sync.MailboxChain
 import app.flickwallet.data.sync.ReadMailbox
-import app.flickwallet.data.sync.SyncEngine
 fun interface ChainKeyStore {
     suspend fun key(walletId: Long): ChainKey?
 }
@@ -54,16 +52,19 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
 
     fun pagedStarted(): List<Triple<ChainKind, PagedHistory, suspend () -> Unit>> = started().mapNotNull { r -> r.paged?.let { Triple(r.kind, it, r.lifecycle::awaitIdle) } }
 
+    fun order(kind: ChainKind, id: Long) = (startedOrNull(kind)?.lifecycle as? MailboxChain)?.authority(id)
+
     fun startedOrNull(kind: ChainKind): ChainRuntime? = chains[kind]?.takeIf { it.made() }?.runtime?.value
 
-    fun setWallets(list: List<SyncWallet>, visible: Long?) = kinds.filter { live(chains.getValue(it)) }.forEach { k ->
+    fun setWallets(list: List<SyncWallet>, visible: Long?, build: Boolean = true) =
+        kinds.filter { chains.getValue(it).let { e -> if (build) live(e) else e.made() } }.forEach { k ->
         get(k).lifecycle.setWallets(list)
         get(k).lifecycle.setVisible(visible)
     }
 
     private fun liveExcept(skip: ChainKind?): List<ChainRuntime> = kinds.filter { it != skip && live(chains.getValue(it)) }.map { get(it) }
 
-    fun onForeground(skip: ChainKind? = null) = liveExcept(skip).forEach { it.lifecycle.onForeground(null) }
+    fun onForeground() = liveExcept(null).forEach { it.lifecycle.onForeground() }
 
     fun onBackground() = started().forEach { it.lifecycle.onBackground() }
 
@@ -84,50 +85,34 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
         awaitIdle()
     }
 
-    suspend fun refresh(walletId: Long, manual: Boolean = true, skip: ChainKind? = null) = kotlinx.coroutines.coroutineScope {
-        liveExcept(skip).forEach { r -> launch { runCatching { r.refresh(walletId, manual) } } }
+    suspend fun refresh(walletId: Long, manual: Boolean = true) = kotlinx.coroutines.coroutineScope {
+        liveExcept(null).forEach { r -> launch { runCatching { r.refresh(walletId, manual) } } }
     }
 
-    class Registration private constructor(private val result: TapResult<ChainKind>, private val registry: ChainRegistry) {
-        private val claimed = java.util.concurrent.atomic.AtomicBoolean()
+    class Registration private constructor(private val result: TapResult<ChainKind>) {
         val walletId get() = result.walletId
-        suspend fun readBatch(lead: LeadView): Boolean {
-            check(lead.walletId == walletId)
-            check(claimed.compareAndSet(false, true))
-            val engine = registry[ChainKind.ETH].lifecycle as SyncEngine
-            return engine.registered(walletId, lead)
-        }
         val id get() = result.intent.id
         fun remaining() = result.intent.remaining()
         suspend fun await(kind: ChainKind) = result.await(kind)
 
-        suspend fun dispatch(address: String, current: Pair<Long, String>?, lead: LeadView, sync: () -> Unit) =
-            result.dispatch(address, current) {
-                sync()
-                readBatch(lead)
-            }
-
         suspend fun <T : RefreshView<T>> settle(
-            lock: Any, marks: MutableStateFlow<T>, prices: Job, chains: Job, holdMs: Long, wall: () -> Long,
+            lock: Any, marks: MutableStateFlow<T>, prices: Job, chains: Job, holdMs: Long,
             checked: CheckedStore, history: suspend () -> Boolean, requests: PassRegistration<Registration>, removed: () -> Boolean,
-            read: suspend (LeadView) -> Unit, joined: (LeadView, Boolean) -> Unit,
-            record: (ChainKind, Boolean) -> Unit,
+            after: ChainKind, record: (ChainKind, Boolean) -> Unit,
         ) = result.settle(
-            lock, marks, prices, chains, holdMs, wall, checked.shown, history,
-            { requests.owns(walletId, this) }, removed, { requests.forget(walletId) },
-            { requests.registered(walletId, this, read) }, joined, record,
+            lock, marks, prices, chains, holdMs, checked.shown, history,
+            { requests.owns(walletId, this) }, removed, { requests.forget(walletId) }, after, record,
         )
 
         internal companion object {
-            fun reserve(registry: ChainRegistry, boxes: Map<ChainKind, ReadMailbox>, walletId: Long,
-                clock: Clock, boundMs: Long) =
-                Registration(TapResult.register(boxes, walletId, clock, boundMs), registry)
+            fun reserve(boxes: Map<ChainKind, ReadMailbox>, walletId: Long, clock: Clock, boundMs: Long) =
+                Registration(TapResult.register(boxes, walletId, clock, boundMs))
         }
     }
 
     fun reserveTap(walletId: Long, clock: Clock, boundMs: Long): Registration {
         val boxes = started().mapNotNull { r -> (r.lifecycle as? MailboxChain)?.let { r.kind to it.mailbox } }.toMap()
-        return Registration.reserve(this, boxes, walletId, clock, boundMs)
+        return Registration.reserve(boxes, walletId, clock, boundMs)
     }
 
     suspend fun refreshEach(registered: Registration, skip: ChainKind? = null, onResult: (ChainKind, Boolean) -> Unit) =
@@ -161,8 +146,8 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
         }
     }
 
-    suspend fun readAll(skip: ChainKind? = null) = kotlinx.coroutines.coroutineScope {
-        liveExcept(skip).forEach { r -> launch { runCatching { r.lifecycle.runBackgroundOnce(skipRecent = false) } } }
+    suspend fun readAll() = kotlinx.coroutines.coroutineScope {
+        liveExcept(null).forEach { r -> launch { runCatching { r.lifecycle.runBackgroundOnce(skipRecent = false) } } }
     }
 
     fun onNetworkBack() = started().forEach { it.lifecycle.onNetworkBack() }

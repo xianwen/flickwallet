@@ -57,28 +57,15 @@ fun ServersScreen(nav: Nav, model: AppModel) {
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            launch { model.watchHosts() }
             while (true) {
-                launch { model.probeBtcServers() }
-                launch { model.probeTronServers() }
-                launch { model.probeEthServers() }
                 launch { model.probePriceSources() }
                 delay(30_000)
             }
         }
     }
-    var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(2_000)
-            tick++
-        }
-    }
-    model.online.collectAsStateWithLifecycle().value
-    model.ownBtc.collectAsStateWithLifecycle().value
-    model.ownBtcCertChanged.collectAsStateWithLifecycle().value
-    model.btcServers.changes.collectAsStateWithLifecycle().value
-    @Suppress("UNUSED_EXPRESSION") tick
-    val v = ServerList.view(model.serverListInput())
+    val input by model.serverList.collectAsStateWithLifecycle()
+    val v = ServerList.view(input)
     Screen(pane = "Servers", title = "Servers", onBack = { nav.back() }) {
         v.top?.let { Section { Txt(it, T.uiRegular, colors.ink2, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) } }
         v.groups.forEach { g -> ServerGroup(g, nav) }

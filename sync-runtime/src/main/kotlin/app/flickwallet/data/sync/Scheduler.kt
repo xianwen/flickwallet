@@ -34,7 +34,7 @@ class Scheduler(private val clock: Clock, private val budget: Budget, private va
 
     sealed interface Outcome {
         data object Ok : Outcome
-        data class RateLimited(val retryAfterMs: Long?) : Outcome
+        data class RateLimited(val retryAfterMs: Long?, val byServer: Boolean = true) : Outcome
         data object Failed : Outcome
         data object Cancelled : Outcome
     }
@@ -56,6 +56,7 @@ class Scheduler(private val clock: Clock, private val budget: Budget, private va
         val rate = Backoff.rateLimit(random)
         val failure = Backoff.serverError(random)
         var untilMs = 0L
+        var rateUntilMs = 0L
     }
 
     private val queue = ArrayList<Queued>()
@@ -141,6 +142,7 @@ class Scheduler(private val clock: Clock, private val budget: Budget, private va
                 val b = backoffs.getOrPut(r.key) { KeyBackoff(random) }
                 val delay = outcome.retryAfterMs?.coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_MAX_MS) ?: b.rate.next()
                 b.untilMs = maxOf(b.untilMs, now + delay)
+                if (outcome.byServer) b.rateUntilMs = maxOf(b.rateUntilMs, now + delay)
             }
             Outcome.Failed -> {
                 val b = backoffs.getOrPut(r.key) { KeyBackoff(random) }
@@ -148,6 +150,12 @@ class Scheduler(private val clock: Clock, private val budget: Budget, private va
             }
             Outcome.Cancelled -> Unit
         }
+    }
+
+    fun onNetworkBack() {
+        val now = clock.monoMs()
+        backoffs.values.removeAll { it.rateUntilMs <= now }
+        backoffs.values.forEach { it.failure.reset(); it.untilMs = it.rateUntilMs }
     }
 
     fun onBackground() {

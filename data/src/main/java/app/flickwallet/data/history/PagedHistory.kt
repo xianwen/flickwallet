@@ -1,9 +1,15 @@
 package app.flickwallet.data.history
 
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import app.flickwallet.data.sync.DispatchWindow
 import app.flickwallet.core.ChainKind
+import app.flickwallet.data.sync.ReadOrder
 import app.flickwallet.data.net.HostCaps
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.net.HostLimiter
@@ -61,10 +67,11 @@ class PagedHistoryPass(private val clock: Clock) {
     suspend fun run(
         chains: List<Triple<ChainKind, PagedHistory, suspend () -> Unit>>, wallets: List<Long>, deadline: Long,
         elapsedDeadline: Long = if (deadline == Long.MAX_VALUE) deadline else clock.elapsedMs() + (deadline - clock.nowMs()),
+        order: (ChainKind, Long) -> CoroutineContext? = { _, _ -> null },
         stop: () -> Boolean = { false },
     ): Boolean {
         walking = chains.associate { (kind) -> kind to wallets.map { walletKey(it, kind) } }
-        for (id in wallets) for ((kind, source, idle) in chains) walk(id, kind, source, idle) { !stop() && clock.elapsedMs() < elapsedDeadline }
+        for (id in wallets) for ((kind, source, idle) in chains) walk(id, kind, source, idle, order) { !stop() && clock.elapsedMs() < elapsedDeadline }
         return chains.any { (kind, source) ->
             val g = gate(kind, source)
             g.hostWaitLeftMs() <= 0 && wallets.any { id -> known[walletKey(id, kind)].orEmpty().any { open(g, key(id, kind, it)) } }
@@ -78,7 +85,7 @@ class PagedHistoryPass(private val clock: Clock) {
 
     private fun open(g: HostGate, k: String) = !done(k) && g.due(k)
 
-    private suspend fun walk(id: Long, kind: ChainKind, source: PagedHistory, idle: suspend () -> Unit, inTime: () -> Boolean) {
+    private suspend fun walk(id: Long, kind: ChainKind, source: PagedHistory, idle: suspend () -> Unit, order: (ChainKind, Long) -> CoroutineContext?, inTime: () -> Boolean) {
         val g = gate(kind, source)
         val account = source.account(id)
         val previous = if (account == null) accounts.remove(walletKey(id, kind)) else accounts.put(walletKey(id, kind), account)
@@ -104,9 +111,16 @@ class PagedHistoryPass(private val clock: Clock) {
                 while (inTime() && open(g, k) && g.hostWaitLeftMs() <= 0) {
                     idle()
                     if (!inTime()) return
+                    val context = order(kind, id) ?: EmptyCoroutineContext
+                    val turn = context[ReadOrder]
                     val r = try {
-                        withContext(DispatchWindow.page(inTime)) { source.next(id, stream, g::pace) }
+                        turn?.requireActive()
+                        withContext(DispatchWindow.page(inTime) + context) { source.next(id, stream, g::pace).also { turn?.requireActive() } }
                     } catch (_: DispatchWindow.End) {
+                        return
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        if (turn?.current?.invoke() != false) throw e
                         return
                     }
                     when (r) {

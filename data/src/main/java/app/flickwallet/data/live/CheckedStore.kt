@@ -1,20 +1,20 @@
 package app.flickwallet.data.live
 
 import android.database.sqlite.SQLiteDatabase
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import app.flickwallet.data.assembly.SQLiteWriter
 import app.flickwallet.data.store.Table
-import app.flickwallet.data.sync.BatchVerification
+import app.flickwallet.data.sync.BatchMailbox
+import app.flickwallet.data.sync.CommitTurn
+import app.flickwallet.data.sync.Disposition
+import app.flickwallet.data.sync.ReadOrder
+import app.flickwallet.data.sync.commit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import app.flickwallet.data.store.Store
 import app.flickwallet.data.store.WalletRepository
 
-import app.flickwallet.data.sync.BatchMailbox
 class CheckedStore {
-    private val display = Mutex()
-
     private val _times = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val times: StateFlow<Map<Long, Long>> = _times
 
@@ -51,12 +51,25 @@ class CheckedStore {
         seed(store.checkedTimes())
     }
 
-    @JvmSynthetic internal suspend fun accept(credit: BatchVerification.Credit, ms: Long, mailbox: BatchMailbox): Set<Long> {
-        val repos = credit.take().map { (id, target) ->
-            check(target is WalletRepository && id == target.walletId)
-            target
+    private suspend fun record(repo: WalletRepository, ms: Long, turn: CommitTurn?): SQLiteWriter.Effect {
+        val effect = repo.checkStorage.write<SQLiteWriter.Effect>(setOf(Table.WALLET_META), repo.walletId, null, turn) { db ->
+            if (!repo.presentForCheck(db)) Retired else Written.also { persist(db, repo, ms) }
         }
-        return record(repos, ms).also { mailbox.checked(it, ms) }
+        if (effect === Written) publish(setOf(repo.walletId), ms)
+        return effect
+    }
+
+    @JvmSynthetic internal suspend fun commit(order: ReadOrder, repo: WalletRepository, height: Long, ms: Long) =
+        repo.checkStorage.commit(order, repo.walletId, height) { turn -> record(repo, ms, turn) } == Disposition.WRITTEN
+
+    private object Written : SQLiteWriter.Effect {
+        override val disposition = Disposition.WRITTEN
+        override val predecessor: Long? = null
+    }
+
+    private object Retired : SQLiteWriter.Effect {
+        override val disposition = Disposition.RETIRED
+        override val predecessor: Long? = null
     }
 
     private fun persist(db: SQLiteDatabase, repo: WalletRepository, ms: Long) {
@@ -73,16 +86,6 @@ class CheckedStore {
         noteShown(ids)
     }
 
-    private suspend fun record(repos: List<WalletRepository>, ms: Long): Set<Long> = display.withLock {
-        val store = repos.firstOrNull()?.checkStorage ?: return@withLock emptySet()
-        require(repos.all { it.belongsTo(store) })
-        val ids = store.write(setOf(Table.WALLET_META), repos.singleOrNull()?.walletId) { db ->
-            repos.filter { it.presentForCheck(db) }.onEach { persist(db, it, ms) }.map { it.walletId }.toSet()
-        }
-        publish(ids, ms)
-        ids
-    }
-
     fun forget(walletId: Long) {
         _times.update { it - walletId }
         _shown.update { it - walletId }
@@ -95,11 +98,7 @@ class CheckedStore {
 
         const val REFRESH_BOUND_MS = 60_000L
 
-        const val SKIP_REFRESH_MS = 30_000L
-
         fun isFresh(checkedMs: Long?, nowMs: Long): Boolean = !StatusTimes.stale(checkedMs, nowMs)
-
-        fun silentRefreshDue(readMs: Long?, nowMs: Long): Boolean = readMs == null || nowMs - readMs !in 0 until SKIP_REFRESH_MS
 
         private fun query(db: SQLiteDatabase): Map<Long, Long> =
             db.rawQuery(

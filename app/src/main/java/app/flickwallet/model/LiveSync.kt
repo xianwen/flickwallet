@@ -19,15 +19,15 @@ import app.flickwallet.data.store.WalletRepository
 import app.flickwallet.data.sync.PassRegistration
 import app.flickwallet.observation.RefreshView.Mark
 import app.flickwallet.observation.view
+import app.flickwallet.data.sync.EthChainSync
+import app.flickwallet.data.sync.ReadSeat
 import app.flickwallet.data.sync.SyncEngine
 import app.flickwallet.data.sync.SyncWallet
 
 import app.flickwallet.data.chain.ChainRegistry
 import app.flickwallet.data.live.CheckedStore
 import app.flickwallet.data.rpc.Clock
-import app.flickwallet.data.rpc.RpcException
 import app.flickwallet.data.sync.FinalityPass
-import app.flickwallet.data.sync.LeadView
 import app.flickwallet.notify.TxNotifier
 import app.flickwallet.observation.RefreshView
 internal class LiveSync(
@@ -41,10 +41,10 @@ internal class LiveSync(
     private val market: Market,
     private val btcw: BtcWiring,
     private val engineClockOf: () -> Clock,
-    private val clock: () -> Long,
     private val notifierOf: () -> TxNotifier,
     private val loadWallet: suspend () -> Unit,
     private val chainsOf: () -> ChainRegistry,
+    private val seatOf: () -> ReadSeat,
 ) {
     private val reads: EthReads get() = readsOf()
     private val engineClock: Clock get() = engineClockOf()
@@ -67,11 +67,19 @@ internal class LiveSync(
 
     internal val engineOrNull: SyncEngine? get() = _sync
 
+    val eth: EthChainSync get() = ethLazy.value.also { if (!ethMade.value) ethMade.value = true }
+    private val ethLazy = lazy { EthChainSync(sync, { accounts.wallets.list() }, scope, engineClockOf(), seatOf()) }
+    private val ethMade = MutableStateFlow(false)
+    internal val ethQuiet get() = !ethLazy.isInitialized() || ethLazy.value.quiet()
+
+    val ethReads by lazy { readsWhenMade(ethMade, scope) { eth.reads } }
+
     val sync: SyncEngine
         get() = _sync ?: synchronized(syncMade) {
             _sync ?: SyncEngine.create(
                 reads, DebugEndpoints.override(net.defaultEndpoints), dispatchRoot, { id -> accounts.repoFor(id) }, scope,
                 onHole = { id -> history.onHistoryHole(id) },
+                onFinality = { id, e -> history.showFinalityFailure(id, e) },
                 clock = engineClock,
                 checked = checked,
                 busyWallets = { accounts.wallets.withOpenSends() },
@@ -82,11 +90,13 @@ internal class LiveSync(
             }
         }
 
-    @Synchronized
-    internal fun syncWallets() {
-        val list = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && (!it.hidden || it.id == accounts._wallet.value?.id) }
+    private fun readWallets() =
+        accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && (!it.hidden || it.id == accounts._wallet.value?.id) }
             .map { SyncWallet(it.id, it.address!!, it.name, it.accountIndex ?: 0) }
-        chainsOf().setWallets(list, accounts._wallet.value?.id)
+
+    @Synchronized
+    internal fun syncWallets(build: Boolean = true) {
+        chainsOf().setWallets(readWallets(), accounts._wallet.value?.id, build)
         btcw.btcGate.visibleWallet = accounts._wallet.value?.id
     }
 
@@ -112,14 +122,8 @@ internal class LiveSync(
         if (walletWatch?.isActive != true) {
             walletWatch = scope.launch { combine(accounts._walletList, accounts._wallet) { _, _ -> }.collect { syncWallets() } }
         }
-        val due = autoRefreshDue(id)
-        sync.onForeground(
-            read = if (!due) null else ({
-                history.requestCatchUp()
-                flights.requests.automatic(id) { lead -> sync.automatic(id, lead) }.first.done.await()
-            }),
-        )
-        chainsOf().onForeground(skip = ChainKind.ETH)
+        scope.launch { history.requestCatchUp() }
+        chainsOf().onForeground()
         history.startHistory()
     }
 
@@ -141,6 +145,7 @@ internal class LiveSync(
         val id = wallet.id
         val address = wallet.address
         if (!scope.isActive) return null
+        syncWallets()
         val tap = flights.accept(id, timer, refreshBoundMs, chainsOf()) ?: return null
         history.capture(id, address)
         _refresh.update { it.copy(refreshing = it.refreshing + id, ethPending = it.ethPending + id, chainResults = it.chainResults + (id to emptyMap())) }
@@ -154,24 +159,13 @@ internal class LiveSync(
             deliverResults(tap.registered, ::record)
         }
         val terminal = scope.launch {
+            history.resetHistoryEpisode(id)
+            history.restartHistory()
+            history.openCaptured(id, address)
             tap.registered.settle(
-                this@LiveSync, _refresh, priceRead, chainRead, refreshHoldMs, clock,
+                this@LiveSync, _refresh, priceRead, chainRead, refreshHoldMs,
                 checked, { history.awaitNewest(id, address) }, flights.requests, { id in accounts.removedIds },
-                read = { lead ->
-                    history.openCaptured(id, address)
-                    dispatchPass(tap.registered, address, lead)
-                },
-                joined = { flight, started ->
-                    if (started) {
-                        history.resetHistoryEpisode(id)
-                        history.restartHistory()
-                    }
-                    scope.launch {
-                        val error = flight.done.await()
-                        if (error is RpcException.Finality) history.showFinalityFailure(id, error)
-                    }
-                },
-                record = ::record,
+                after = ChainKind.ETH, record = ::record,
             )
         }
         return chainRead to terminal
@@ -182,14 +176,6 @@ internal class LiveSync(
         chainsOf().refreshEach(registered, skip = ChainKind.ETH, onResult = record)
     }
 
-    private val dispatchPass: suspend (ChainRegistry.Registration,
-        String, LeadView) -> Boolean = { registered, address, lead ->
-        val target = accounts._walletList.value.firstOrNull {
-            it.id == registered.walletId && !it.hidden && it.id !in accounts.removedIds
-        }
-        registered.dispatch(address, target?.address?.let { target.id to it }, lead, ::syncWallets)
-    }
-
     @Synchronized internal fun forget(id: Long) {
         flights.forget(id)
         _refresh.update { it.forget(id) }
@@ -198,37 +184,6 @@ internal class LiveSync(
     private val refreshHoldMs: Long = CheckedStore.REFRESH_BOUND_MS
 
     private val refreshBoundMs: Long = CheckedStore.REFRESH_BOUND_MS
-
-    internal fun autoRefreshDue(id: Long?): Boolean =
-        flights.requests.due(id) { walletId ->
-            _sync?.refreshDue(walletId) ?: CheckedStore.silentRefreshDue(
-                checked.times.value[walletId], clock())
-        }
-
-    internal fun shown(id: Long) {
-        syncWallets()
-        val address = accounts.addressOf(id) ?: return
-        flights.requests.show(id, engineClock, { checked.times.value[id] }, {
-            id !in accounts.removedIds && accounts._walletList.value.any { it.id == id && !it.hidden && it.address == address }
-        }, { history.shown(id, address) }) { lead ->
-            syncWallets()
-            sync.automatic(id, lead)
-        }
-    }
-
-    internal fun silentRefresh(id: Long) {
-        PassRegistration.visible(id, accounts._wallet.value?.id) {
-            val address = accounts.addressOf(id) ?: return@visible
-            flights.requests.swipe(id, {
-                val current = accounts._wallet.value
-                current?.id == id && current.address == address && id !in accounts.removedIds
-            }) { lead ->
-                history.requestSwipeCatchUp(id)
-                syncWallets()
-                sync.automatic(id, lead)
-            }
-        }
-    }
 
     suspend fun pendingCheck(): Boolean {
         if (accounts._wallet.value == null) loadWallet()

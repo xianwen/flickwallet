@@ -1,0 +1,3 @@
+- Redesigned PIN pad with larger keys and a clearer set-up flow.
+- Server status is the same everywhere and clears once a server recovers.
+- Ethereum balances and history update more reliably.

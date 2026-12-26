@@ -12,7 +12,7 @@ interface ChainLifecycle {
 
     fun refreshDue(walletId: Long): Boolean
 
-    fun onForeground(read: (suspend () -> Unit)?)
+    fun onForeground()
 
     fun onBackground()
 

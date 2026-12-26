@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.flickwallet.BuildConfig
@@ -101,14 +100,7 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
             AssetsSubtitle.of(sort, under)
         }
     }
-    var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(2_000)
-            tick++
-        }
-    }
-    val health = remember(tick) { model.endpointHealth() }
+    val health by model.endpointStatus.collectAsStateWithLifecycle()
     Screen(pane = "Settings", title = "Settings", onBack = { nav.back() }) {
         SettingsContent(
             assetsValue = assetsValue,

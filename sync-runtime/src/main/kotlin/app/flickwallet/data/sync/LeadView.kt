@@ -8,12 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-import app.flickwallet.time.Clock
 class LeadView private constructor(val walletId: Long) {
-    internal var selected: (() -> Boolean)? = null
-        private set
-    internal var afterPull = false
-        private set
 
     class Answer<T> private constructor() {
         private val value = CompletableDeferred<T>()
@@ -54,41 +49,7 @@ class LeadView private constructor(val walletId: Long) {
             reserved.remove(id)?.complete(Unit)
         }
 
-        @Synchronized fun swipe(id: Long, current: () -> Boolean, read: suspend (LeadView) -> Unit) {
-            if (id in reserved) return
-            val ahead = reserved.values.toList()
-            automatic(id) { lead ->
-                ahead.forEach { it.await() }
-                val eligible = { current() && synchronized(this) { id !in reserved } }
-                lead.selected = eligible
-                lead.afterPull = ahead.isNotEmpty()
-                if (eligible()) read(lead)
-            }
-        }
         fun inFlight(id: Long) = synchronized(flights) { id in flights }
-        fun due(id: Long?, eligible: (Long) -> Boolean) = id != null && !inFlight(id) && eligible(id)
-
-        private val shown = mutableMapOf<Long, kotlinx.coroutines.Job>()
-
-        @Synchronized fun show(id: Long, clock: Clock, last: () -> Long?,
-            member: () -> Boolean, recent: suspend () -> Unit, read: suspend (LeadView) -> Unit) {
-            shown.remove(id)?.cancel()
-            val task = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                launch { if (member()) recent() }
-                val previous = last()
-                val age = previous?.let { clock.nowMs() - it }
-                if (age != null && age in 0 until BatchMailbox.SKIP_REFRESH_MS)
-                    kotlinx.coroutines.delay(BatchMailbox.SKIP_REFRESH_MS - age)
-                while (member() && last() == previous) {
-                    val (flight, started) = automatic(id) { if (member()) read(it) }
-                    if (started) break
-                    flight.done.await()
-                }
-            }
-            shown[id] = task
-            task.invokeOnCompletion { synchronized(this) { shown.remove(id, task) } }
-            task.start()
-        }
 
         fun automatic(id: Long, read: suspend (LeadView) -> Unit): Pair<LeadView, Boolean> {
             val f = synchronized(flights) {

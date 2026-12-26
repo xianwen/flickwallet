@@ -167,5 +167,10 @@ abstract class WorkDriver protected constructor(private val scope: CoroutineScop
         wake.trySend(Unit)
     }
 
+    fun onNetworkBack() {
+        synchronized(lock) { scheduler.onNetworkBack() }
+        wake.trySend(Unit)
+    }
+
     val paused: Boolean get() = synchronized(lock) { scheduler.paused }
 }

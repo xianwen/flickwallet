@@ -3,8 +3,6 @@ package app.flickwallet.data.chain.tron
 import app.flickwallet.data.protocol.TronProtocol
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import app.flickwallet.data.history.FirstResult
 import app.flickwallet.data.history.HistoryFailure
 import app.flickwallet.data.history.PagedHistory
@@ -15,24 +13,14 @@ import app.flickwallet.data.sync.DispatchWindow
 
 import app.flickwallet.data.sync.ReadOrder
 import app.flickwallet.data.net.refusal
-class TronHistorySource(private val sync: TronSync, private val clock: Clock) : PagedHistory {
+class TronHistorySource(internal val sync: TronSync, private val clock: Clock) : PagedHistory {
     override val pauseMs get() = sync.providers.net.historyCaps.pauseMs
 
     override suspend fun streams(walletId: Long): List<String> = STREAMS
     override suspend fun account(walletId: Long) = sync.tronAddress(walletId)
     override suspend fun eligible(walletId: Long): List<String> = if (account(walletId) == null) emptyList() else STREAMS
 
-    override suspend fun next(walletId: Long, stream: String, pace: suspend () -> Unit): FirstResult {
-        val order = sync.authority(walletId)
-        return try {
-            order.requireActive()
-            withContext(order) { read(walletId, stream, pace).also { order.requireActive() } }
-        } catch (e: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            if (order.current()) throw e
-            throw DispatchWindow.End()
-        }
-    }
+    override suspend fun next(walletId: Long, stream: String, pace: suspend () -> Unit): FirstResult = read(walletId, stream, pace)
 
     private suspend fun read(walletId: Long, stream: String, pace: suspend () -> Unit): FirstResult {
         val tron = sync.tronAddress(walletId) ?: return FirstResult.Failed(null, HistoryFailure.Unexpected)

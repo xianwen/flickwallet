@@ -40,6 +40,7 @@ internal class HistoryCoordinator(
     private val clockOf: () -> Clock = { Clock.System },
     private val chainsOf: () -> ChainRegistry,
     private val storeOf: () -> Store,
+    private val syncMade: () -> Unit,
 ) {
     private val sync: SyncEngine get() = syncOf()
 
@@ -106,8 +107,9 @@ internal class HistoryCoordinator(
         val active = accounts._wallet.value?.id
         val chains = chainsOf().pagedStarted()
         if (chains.isEmpty()) return false
+        syncMade()
         val ids = historyQueue().map { it.first }.filter { it !in accounts.removedIds }
-        val runnable = paged.run(chains, ids, deadline, elapsedDeadline) { pass.priority() != null || accounts._wallet.value?.id != active }
+        val runnable = paged.run(chains, ids, deadline, elapsedDeadline, chainsOf()::order) { pass.priority() != null || accounts._wallet.value?.id != active }
         val now = clock.nowMs()
         for (id in ids) {
             val states = chains.mapNotNull { (kind, _) ->

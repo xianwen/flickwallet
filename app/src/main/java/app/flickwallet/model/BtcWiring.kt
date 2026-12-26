@@ -52,7 +52,7 @@ internal class BtcWiring(
         )
     }
 
-    val btcServers = BtcServers()
+    val btcServers = BtcServers(now = { engineClock.nowMs() }, mono = { engineClock.elapsedMs() })
     val btcGate = btcNet.gate()
 
     private val publicIndexer: BtcIndexer by lazy { DebugEndpoints.btcIndexer(btcNet.indexer(btcServers, btcGate)) }

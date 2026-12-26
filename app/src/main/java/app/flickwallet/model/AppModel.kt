@@ -11,7 +11,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -28,6 +31,7 @@ import app.flickwallet.data.eth.EthReads
 import app.flickwallet.data.eth.ScannedAccount
 import app.flickwallet.data.live.PendingJobs
 import app.flickwallet.data.model.EthNetwork
+import app.flickwallet.data.sync.ReadSeat
 import app.flickwallet.data.sync.SyncEngine
 import app.flickwallet.data.snapshot.UiSnapshot
 import app.flickwallet.data.store.Store
@@ -129,6 +133,11 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         }
     }
 
+    private val wallTime: () -> Long = Clock.System::nowMs
+    internal fun sendCheckTime() = wallTime()
+
+    private val engineClock = SessionClock { wallTime() }
+
     private val auth = AuthGate()
     private val device = DeviceState(app)
     private val accounts: AccountSession = AccountSession(app, scope, { prefs }, { store }, coreNetwork, { notifier })
@@ -144,13 +153,13 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     private val keyFill: KeyFill = KeyFill(
         scope, accounts, auth, coreNetwork, { prefs }, { showRecovered(it) },
         onStored = { tronw.keysStored(); solw.keysStored() },
-        refresh = { id -> scope.launch { registry.value.refresh(id, skip = ChainKind.ETH) } },
-        readAll = { scope.launch { registry.value.readAll(skip = ChainKind.ETH) } },
+        refresh = { id -> scope.launch { registry.value.refresh(id) } },
+        readAll = { scope.launch { registry.value.readAll() } },
         noteError = { id, why -> btcw.btcSync.noteError(id, "No Bitcoin key: $why") },
     )
     private val market: Market = Market(scope, { store }, net, { liveSync.sync }, accounts, device._foreground)
-    private val hist: HistoryCoordinator = HistoryCoordinator(scope, net, accounts, { liveSync.sync }, device, { loadWallet() }, { engineClock }, { chains }, { store })
-    private val liveSync: LiveSync = LiveSync(scope, { java.io.File(app.noBackupFilesDir, "sync-dispatch") }, net, accounts, checked, { reads }, hist, market, btcw, { engineClock }, { wallTime() }, { notifier }, { loadWallet() }, { chains })
+    private val hist: HistoryCoordinator = HistoryCoordinator(scope, net, accounts, { liveSync.sync }, device, { loadWallet() }, { engineClock }, { chains }, { store }, { liveSync.syncWallets(build = false) })
+    private val liveSync: LiveSync = LiveSync(scope, { java.io.File(app.noBackupFilesDir, "sync-dispatch") }, net, accounts, checked, { reads }, hist, market, btcw, { engineClock }, { notifier }, { loadWallet() }, { chains }, { ReadSeat.of(database.value) })
 
     private val chainsStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -160,11 +169,11 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
                 tronw.onKeys = {
                     liveSync.syncWallets()
                     hist.tronKeysAvailable()
-                    if (liveSync.liveStarted) r.startedOrNull(ChainKind.TRON)?.lifecycle?.onForeground(null)
+                    if (liveSync.liveStarted) r.startedOrNull(ChainKind.TRON)?.lifecycle?.onForeground()
                 }
                 solw.onKeys = {
                     liveSync.syncWallets()
-                    if (liveSync.liveStarted) r.startedOrNull(ChainKind.SOLANA)?.lifecycle?.onForeground(null)
+                    if (liveSync.liveStarted) r.startedOrNull(ChainKind.SOLANA)?.lifecycle?.onForeground()
                 }
                 tronw.start()
                 solw.start()
@@ -177,7 +186,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         ChainRegistry(
             linkedMapOf(
                 ChainKind.ETH to ChainRegistry.Entry(
-                    lazy { ChainRuntime(ChainKind.ETH, liveSync.sync, keys(ChainKind.ETH), hist.ethHistory, hist.ethOlder) },
+                    lazy { ChainRuntime(ChainKind.ETH, liveSync.eth, keys(ChainKind.ETH), hist.ethHistory, hist.ethOlder) },
                     made = { liveSync.engineOrNull != null },
                 ),
                 ChainKind.BTC to ChainRegistry.Entry(
@@ -209,7 +218,8 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     }
     private val pool: AccountPool = AccountPool(accounts, auth, { liveSync.sync }, hist, { activateNew(it) }, keyFill)
     private val keys: WalletKeys = WalletKeys(scope, accounts, auth, pool, coreNetwork)
-    private val homeState: HomeState = HomeState(scope, net, { prefs }, { store }, accounts, checked, market, liveSync, hist, device, btcw, tronw, solw, keys) { kind -> ServerList.health(serverGroup(kind)) }
+    private val hostHealth = HostHealthHub(scope, engineClock, { registry.value.kinds }, ::serverGroup, ::probe, device._foreground, device._online)
+    private val homeState: HomeState = HomeState(scope, net, { prefs }, { store }, accounts, checked, market, liveSync, hist, device, btcw, tronw, solw, keys, hostHealth)
     private val rows: ActivityRows = ActivityRows(scope, net, accounts, checked, market, liveSync, btcw, tronw, solw, homeState)
     private val sends: SendSessions = SendSessions(this, scope, accounts, liveSync)
     private val onboarding: WalletOnboarding = WalletOnboarding(accounts, auth, btcw, keyFill, hist, { liveSync.sync }, { store }, coreNetwork, { endpoints }, {}, { activateNew(it) })
@@ -331,6 +341,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     fun onForeground() {
         epoch.begin()
+        scope.launch { hostHealth.sample() }
         device._foreground.value = true
         if (firstFrameDone) app.cancelPendingJobs()
         if (firstFrameDone) HistoryJobs.cancel(app)
@@ -391,6 +402,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         device.onNetworkBack = {
             epoch.begin()
             liveSync.onNetworkBack()
+            hostHealth.sample()
         }
         device.watchConnectivity()
     }
@@ -430,11 +442,6 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     internal suspend fun newWalletId(): Long = accounts.newWalletId()
 
-    private val wallTime: () -> Long = Clock.System::nowMs
-    internal fun sendCheckTime() = wallTime()
-
-    private val engineClock = SessionClock { wallTime() }
-
     internal val epoch = Epoch()
 
     val refreshEnds: StateFlow<RefreshStates.End?> get() = liveSync.refreshEnds
@@ -470,8 +477,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     fun readOnScreenOpen() {
         val id = accounts._wallet.value?.id ?: return
         if (!liveSync.liveStarted) return
-        if (liveSync.autoRefreshDue(id)) liveSync.silentRefresh(id)
-        scope.launch { runCatching { chains.refresh(id, manual = false, skip = ChainKind.ETH) } }
+        scope.launch { runCatching { chains.refresh(id, manual = false) } }
     }
 
     fun readListedWallets() {
@@ -479,13 +485,12 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         val ids = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && !it.hidden }.map { it.id }
         scope.launch {
             for (id in ids) {
-                runCatching { if (liveSync.autoRefreshDue(id)) liveSync.sync.automatic(id) }
-                runCatching { chains.refresh(id, manual = false, skip = ChainKind.ETH) }
+                runCatching { chains.refresh(id, manual = false) }
             }
         }
     }
 
-    internal fun tronOrder(id: Long) = tronw.tronSync.auxiliary(id)
+    internal fun tronOrder(id: Long) = tronw.tronSync.authority(id)
     internal fun beginTronFee(id: Long) = tronw.tronSync.beginFee(id)
 
     suspend fun pendingCheck(): Boolean = drain.operation("pending") { liveSync.pendingCheck() }
@@ -589,25 +594,53 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     internal val tronNet: TronNetwork get() = tronw.net
 
-    fun endpointHealth(): EndpointHealth = EndpointHealth.of(serverListInput(), ServerLines.priceGroups(prices.status.value, prices.order))
-    suspend fun probeTronServers() = drain.operation("tron-probe") {
+    fun endpointHealth(): EndpointHealth = endpointHealthOf(serverListInput())
+    private fun endpointHealthOf(input: ServerList.Input) = EndpointHealth.of(input, ServerLines.priceGroups(prices.status.value, prices.order))
+    suspend fun probeTronServers(tron: Boolean = true, solana: Boolean = true) = drain.operation("tron-probe") {
         kotlinx.coroutines.supervisorScope {
-            launch { if (solw.hasKeys) runCatching { solw.client.probeEndpoints() } }
-            tronw.probe()
+            if (solana) launch { if (solw.hasKeys) runCatching { solw.client.probeEndpoints() } }
+            if (tron) tronw.probe()
         }
     }
 
     suspend fun probeEthServers() { drain.operation("eth-probe") { liveSync.engineOrNull?.probeEndpoints() } }
 
-    fun serverListInput(nowMs: Long = Clock.System.nowMs()): ServerList.Input {
-        return ServerList.Input(
-            nowMs = nowMs,
-            online = online.value,
-            chains = registry.value.kinds.map { serverGroup(it) },
-            prices = ServerLines.prices(this.prices.status.value, this.prices.order).map { priceHealth(it) },
-            pricesSavedMs = market.pricesSavedAt.value,
-        )
+    private suspend fun probe(kind: ChainKind) {
+        when (kind) {
+            ChainKind.BTC -> probeBtcServers()
+            ChainKind.ETH -> probeEthServers()
+            ChainKind.TRON -> probeTronServers(solana = false)
+            ChainKind.SOLANA -> probeTronServers(tron = false)
+        }
     }
+
+    suspend fun watchHosts(): Nothing = hostHealth.watch()
+
+    fun serverListInput(nowMs: Long = Clock.System.nowMs()): ServerList.Input {
+        val groups = hostHealth.groups
+        hostHealth.sample()
+        return inputOf(groups.value, nowMs)
+    }
+
+    private fun inputOf(groups: Map<ChainKind, ServerList.ChainGroup>, nowMs: Long) = ServerList.Input(
+        nowMs = nowMs,
+        online = online.value,
+        chains = groups.values.toList(),
+        prices = ServerLines.prices(this.prices.status.value, this.prices.order).map { priceHealth(it) },
+        pricesSavedMs = market.pricesSavedAt.value,
+    )
+
+    val serverList: StateFlow<ServerList.Input> by lazy {
+        kotlinx.coroutines.flow.combine(hostHealth.groups, online, prices.status, market.pricesSavedAt) { g, _, _, _ -> inputOf(g, wallTime()) }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), serverListInput())
+    }
+
+    val endpointStatus: StateFlow<EndpointHealth> by lazy {
+        serverList.map { endpointHealthOf(it) }.distinctUntilChanged()
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), endpointHealth())
+    }
+
+    val hostGroups: StateFlow<Map<ChainKind, ServerList.ChainGroup>> get() = hostHealth.groups
 
     private fun serverGroup(kind: ChainKind): ServerList.ChainGroup = when (kind) {
         ChainKind.BTC -> {
@@ -623,7 +656,9 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         }
         ChainKind.ETH -> rpcGroup(kind, ownRpc(kind)!!, history = hist.hostStates())
         ChainKind.SOLANA -> ServerList.ChainGroup(
-            kind, solw.client.pool.states.map { it.hostState() }, account = solw.hasKeys,
+            kind,
+            if (solw.clientBuilt) solw.client.pool.states.map { it.hostState() } else solw.net.endpoints.map { HostState(it.host) },
+            account = solw.hasKeys,
         )
         ChainKind.TRON -> ServerList.ChainGroup(
             kind,
@@ -844,7 +879,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     fun backfillTronFee(hash: String) {
         val id = accounts._wallet.value?.id ?: return
         val tron = tronSyncOrNull ?: return
-        val order = tronw.tronSync.auxiliary(id)
+        val order = tronw.tronSync.authority(id)
         scope.launch(kotlinx.coroutines.Dispatchers.IO + order) { runCatching { tron.backfillFee(id, hash) } }
     }
     suspend fun tronSentByWallet(rowId: Long): Boolean = drain.operation("tron-detail") {
@@ -934,7 +969,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         val e = accounts._walletList.value.firstOrNull { it.id == id && it.address != null } ?: return
         setActive(e, accounts._wallet.value?.id)
         runCatching { notifier.clearWallet(id) }
-        scope.launch { chains.refresh(id, manual = false, skip = ChainKind.ETH) }
+        scope.launch { chains.refresh(id, manual = false) }
         scope.launch(Dispatchers.Main) { runCatching { activityList.scrollToItem(0) } }
     }
 
@@ -959,7 +994,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
                 if (!device.online.value) return@launch
                 hist.requestSwipeCatchUp(info.id)
                 if (accounts._wallet.value !== info) return@launch
-                if (readNow || liveSync.autoRefreshDue(info.id)) liveSync.silentRefresh(info.id)
+                scope.launch { runCatching { chains.refresh(info.id, manual = readNow) } }
                 hist.restartHistory()
             }
         }.invokeOnCompletion {
@@ -976,8 +1011,9 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         val switching = switchWork.get()
         val refreshing = liveSync.refreshActive.value
         val jobs = liveSync.engineOrNull?.activeJobKinds().orEmpty() - "history"
-        return if (switching == 0 && refreshing.isEmpty() && jobs.isEmpty()) null
-        else "switch work $switching, refreshing $refreshing, engine jobs $jobs"
+        val tickets = !liveSync.ethQuiet
+        return if (switching == 0 && refreshing.isEmpty() && jobs.isEmpty() && !tickets) null
+        else "switch work $switching, refreshing $refreshing, engine jobs $jobs, eth tickets $tickets"
     }
 
     suspend fun allCounterparties(): List<Counterparty> = accounts.allCounterparties()
@@ -1039,8 +1075,9 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
             groups.show(id)
             accounts.wallets.listAt().let { (at, list) -> accounts.publishList(list, at) }
         }
-        liveSync.shown(id)
-        scope.launch { chains.refresh(id, skip = ChainKind.ETH) }
+        liveSync.syncWallets()
+        accounts.addressOf(id)?.let { address -> scope.launch { hist.shown(id, address) } }
+        scope.launch { chains.refresh(id) }
     }
 
     suspend fun renameAccount(id: Long, name: String): WalletRules.NameCheck = accounts.renameAccount(id, name)

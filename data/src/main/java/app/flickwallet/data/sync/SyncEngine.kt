@@ -8,6 +8,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -44,14 +45,15 @@ import app.flickwallet.data.send.SendService
 class SyncEngine(
     val reads: EthReads,
     pool: EndpointPool,
-    private val repoFor: (Long) -> WalletRepository,
-    private val scope: CoroutineScope,
-    private val clock: Clock = Clock.System,
-    private val checked: CheckedStore = CheckedStore(),
+    internal val repoFor: (Long) -> WalletRepository,
+    internal val scope: CoroutineScope,
+    internal val clock: Clock = Clock.System,
+    internal val checked: CheckedStore = CheckedStore(),
     private val wsFactory: ((List<JsonValue>) -> WsSession)? = null,
     random: Random = Random.Default,
     reserve: Double = P0_RESERVE,
     private val onHole: suspend (Long) -> Unit = {},
+    internal val onFinality: (Long, RpcException.Finality) -> Unit = { _, _ -> },
     private val closeDelayMs: Long = 5_000,
     private val bgEveryMs: Long = BG_EVERY_MS,
     private val bgWindowMs: Long = BG_WINDOW_MS,
@@ -59,7 +61,15 @@ class SyncEngine(
     private val busyWallets: (suspend () -> Set<Long>)? = null,
     private val refreshTimeoutMs: Long = REFRESH_TIMEOUT_MS,
 ) : ChainLifecycle {
-    private fun lastGoodRead(id: Long): Long? = checked.times.value[id] ?: _checkedMs.value[id]
+    @Volatile internal var chain: EthChainSync? = null
+        private set
+
+    internal fun bind(owner: EthChainSync) {
+        check(chain == null)
+        chain = owner
+    }
+
+    internal val asked = java.util.concurrent.ConcurrentHashMap<ReadOrder, Long>()
 
     private val pendingSink = PendingApplier(reads, repoFor, clock, dropPolicy, onUntimed = ::requestBlockTimes)
     private val provider = RegisteredRpc(pool)
@@ -99,10 +109,6 @@ class SyncEngine(
 
     override val state: StateFlow<LiveState> = _state
 
-    private val _checkedMs = MutableStateFlow<Map<Long, Long>>(emptyMap())
-
-    val checkedMs: StateFlow<Map<Long, Long>> = _checkedMs
-
     private val _wsEndpoint = MutableStateFlow<String?>(null)
     val wsEndpoint: StateFlow<String?> = _wsEndpoint
 
@@ -134,7 +140,6 @@ class SyncEngine(
         ids.forEach(pendingSink::forget)
         ids.forEach(checked::forget)
         backfills.keys.removeAll { it.first in ids }
-        _checkedMs.value = _checkedMs.value - ids
     }
 
     fun walletAddress(walletId: Long): String? = wallets.firstOrNull { it.id == walletId }?.address
@@ -192,13 +197,18 @@ class SyncEngine(
 
     override suspend fun awaitIdle() = writeLock.withLock { }
 
-    override fun refreshDue(walletId: Long) = batches.due(lastGoodRead(walletId))
+    override fun refreshDue(walletId: Long) = chain?.refreshDue(walletId) ?: true
 
-    internal suspend fun registered(id: Long, lead: LeadView) =
-        batches.requested(id, lead, ::runRefresh)
+    @Volatile internal var beforeManualReadForTest: suspend () -> Unit = {}
 
-    suspend fun automatic(id: Long, lead: LeadView? = null) =
-        batches.automatic(id, ::lastGoodRead, lead, ::runRefresh)
+    internal suspend fun read(id: Long) = when {
+        DispatchWindow.manual() -> { beforeManualReadForTest(); batches.pulled(id) { runRefresh() } }
+        !foreground -> backgroundRound()
+        else -> runRefresh()
+    }
+
+    private suspend fun backgroundRound() =
+        batches.background({ roundCost() + 2 }, ::scanLogsAfterJoinedRound) { backgroundRoundBody(it) }
 
     private suspend fun runRefresh() {
         batches.pull(roundCost()) {
@@ -361,15 +371,14 @@ class SyncEngine(
         val call = reads.ethBalanceCall(v.address, Hex.quantity(head.number))
         val result = ws?.request(call) ?: direct.call(call)
         val accepted = balances.push(repo, result, head.number, suppressRise) ?: return HeadWork.ETH_ONLY
-        markChecked(accepted)
+        markChecked(accepted, head.number)
         if (v.id in accepted.ids && wallets.size == 1) riseHeld = false
         return HeadWork.ETH_ONLY
     }
 
     private fun stale(): Boolean {
-        val now = clock.nowMs()
-        val c = _checkedMs.value
-        return wallets.any { w -> (c[w.id] ?: Long.MIN_VALUE / 2) <= now - STALE_MS }
+        val box = chain?.mailbox ?: return true
+        return wallets.any { box.due(it.id, STALE_MS) }
     }
 
     private suspend fun checkReorg(head: Head): Boolean {
@@ -506,7 +515,7 @@ class SyncEngine(
                 }
             }
             val credit = d.finish()
-            markChecked(credit)
+            markChecked(credit, d.block ?: 0)
             fillOwedBlockTimes()
             d.block?.let { lastHead = it to clock.nowMs() }
             finalityError?.let { throw it }
@@ -514,16 +523,21 @@ class SyncEngine(
         }
     }
 
-    private suspend fun markChecked(credit: BatchVerification.Credit) {
+    private suspend fun markChecked(credit: BatchVerification.Credit, block: Long) {
         val now = clock.nowMs()
-        val ids = try {
-            checked.accept(credit, now, batches)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return
+        val box = chain?.mailbox
+        for ((id, target) in credit.take()) {
+            val repo = target as WalletRepository
+            check(id == repo.walletId)
+            val waiting = if (box == null) emptyList() else asked.keys.filter { it.belongsTo(box, id, needsBalance = true) }
+            if (waiting.count { asked.computeIfPresent(it) { _, _ -> block } != null } > 0) continue
+            try {
+                box?.direct(Target(id, repo.address)) { order -> block.also { checked.commit(order, repo, block, now) } }
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+            } catch (_: Exception) {
+            }
         }
-        _checkedMs.value = _checkedMs.value + ids.associateWith { now }
     }
 
     private fun logLane() = provider.logs
@@ -631,11 +645,7 @@ class SyncEngine(
         return n + ((clock.nowMs() - at) / BLOCK_MS).coerceAtLeast(0)
     }
 
-    override suspend fun runBackgroundOnce(skipRecent: Boolean) {
-        batches.background(skipRecent, ::lastGoodRead, { roundCost() + 2 }, ::scanLogsAfterJoinedRound) {
-            backgroundRoundBody(it)
-        }
-    }
+    override suspend fun runBackgroundOnce(skipRecent: Boolean) = backgroundRound()
 
     private suspend fun scanLogsAfterJoinedRound() {
         batches.joinedPages {
@@ -648,8 +658,8 @@ class SyncEngine(
         }
     }
 
-    override fun onForeground(read: (suspend () -> Unit)?) {
-        lifetime.resume({ if (blockTimesWanted.get()) requestBlockTimes() }, read, ::checkChains)
+    override fun onForeground() {
+        lifetime.resume({ if (blockTimesWanted.get()) requestBlockTimes() }, ::checkChains)
         val factory = wsFactory ?: return
         lifetime.subscribe(
             open = {
@@ -680,7 +690,7 @@ class SyncEngine(
 
     override fun onNetworkBack() {
         provider.onNetworkBack()
-        lifetime.reconnect { automatic(it) }
+        driver.onNetworkBack()
     }
 
     override fun stop() = lifetime.stop { ws?.stop() }
@@ -693,6 +703,7 @@ class SyncEngine(
             repoFor: (Long) -> WalletRepository,
             scope: CoroutineScope,
             onHole: suspend (Long) -> Unit = {},
+            onFinality: (Long, RpcException.Finality) -> Unit = { _, _ -> },
             clock: Clock = Clock.System,
             checked: CheckedStore? = null,
             busyWallets: (suspend () -> Set<Long>)? = null,
@@ -704,6 +715,7 @@ class SyncEngine(
                 checked = checked ?: CheckedStore(),
                 wsFactory = { filters -> WsSession({ engine.rankedEndpoints().map { it.config } }, filters, scope = scope, random = Random.Default) },
                 onHole = onHole,
+                onFinality = onFinality,
                 busyWallets = busyWallets,
             )
             return engine
@@ -721,8 +733,6 @@ class SyncEngine(
         const val STALE_MS = 48_000L
         const val BG_EVERY_MS = 60_000L
         const val BG_WINDOW_MS = 300_000L
-        const val JOIN_FINISHED_MS = BatchMailbox.JOIN_FINISHED_MS
-        const val PERIODIC_FRESH_MS = BatchMailbox.PERIODIC_FRESH_MS
         const val BLOCK_MS = 12_000L
 
         const val BG_REORG_LAG = 2L
@@ -734,7 +744,6 @@ class SyncEngine(
         const val FOLLOW_WINDOWS = 9
         const val REFRESH_TIMEOUT_MS = 20_000L
 
-        const val SKIP_REFRESH_MS = BatchMailbox.SKIP_REFRESH_MS
         const val P0_RESERVE = 6.0
         const val HISTORY_COST = BatchMailbox.HISTORY_COST
 

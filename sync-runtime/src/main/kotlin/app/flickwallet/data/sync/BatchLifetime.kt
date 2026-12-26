@@ -21,7 +21,7 @@ class BatchLifetime internal constructor(
     val inWindow get() = window?.isActive == true
     val polling get() = poll?.isActive == true
 
-    fun resume(prepare: () -> Unit, read: (suspend () -> Unit)?, check: suspend () -> Unit) {
+    fun resume(prepare: () -> Unit, check: suspend () -> Unit) {
         foreground = true
         closing?.cancel()
         closing = null
@@ -30,7 +30,7 @@ class BatchLifetime internal constructor(
         driver.resume()
         driver.start()
         prepare()
-        scope.launch { runCatching { if (read != null) read() else check() } }
+        scope.launch { runCatching { check() } }
     }
 
     fun <S> subscribe(open: () -> S, collect: suspend (S) -> Unit, start: (S) -> Unit) {
@@ -91,11 +91,6 @@ class BatchLifetime internal constructor(
     fun stopPolling() {
         poll?.cancel()
         poll = null
-    }
-
-    fun reconnect(read: suspend (Long) -> Unit) {
-        val id = mailbox.reconnect(foreground) ?: return
-        scope.launch { runCatching { read(id) } }
     }
 
     fun stop(close: () -> Unit) {

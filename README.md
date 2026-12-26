@@ -1,6 +1,6 @@
 # Flick Wallet
 
-A fast, lightweight, self-custody native Android crypto wallet (~6 MB). Free and open source. No ads, no tracking.
+A fast, lightweight, self-custody native Android crypto wallet (~6 MB). Open source. No ads, no tracking.
 
 <p>
   <img src="screenshots/home.png" width="240" alt="Home screen with balances">

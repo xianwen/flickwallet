@@ -1,6 +1,7 @@
 package app.flickwallet.data.sync
 
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import app.flickwallet.data.assembly.ReadInstallation
 import app.flickwallet.data.rpc.Clock
@@ -21,6 +22,8 @@ interface WalletReader {
     fun onNetworkBack()
 
     val pollMs: Long
+
+    val lifecycle: ChainLifecycle? get() = null
 }
 
 class ReadSeat internal constructor(internal val installation: ReadInstallation) {
@@ -47,22 +50,32 @@ abstract class MailboxChain internal constructor(
     val reads get() = mailbox.reads
     val head get() = mailbox.head
     fun backingOff(id: Long) = mailbox.backingOff(id)
+    fun quiet() = mailbox.quiet()
+
+    fun authority(id: Long): CoroutineContext = mailbox.authority(id)
 
     fun fee(id: Long): (String?) -> Unit = mailbox.fee(id)
 
     fun noteError(id: Long, message: String) = mailbox.noteError(id, message)
 
-    final override fun setWallets(list: List<SyncWallet>) = mailbox.wallets(list)
-    final override fun setVisible(walletId: Long?) = mailbox.select(walletId)
+    final override fun setWallets(list: List<SyncWallet>) {
+        mailbox.wallets(list)
+        reader.lifecycle?.setWallets(list)
+    }
+
+    final override fun setVisible(walletId: Long?) {
+        mailbox.select(walletId)
+        reader.lifecycle?.setVisible(walletId)
+    }
     final override fun refreshDue(walletId: Long) = mailbox.refreshDue(walletId)
     final override suspend fun refresh(walletId: Long?, manual: Boolean, onLeadDone: (Boolean) -> Unit) =
         mailbox.refresh(walletId, manual, onLeadDone)
 
-    final override fun onForeground(read: (suspend () -> Unit)?) {
-        require(read == null)
+    final override fun onForeground() {
         mailbox.resume()
         driver.resume()
         driver.start()
+        reader.lifecycle?.onForeground()
         mailbox.foreground(pollMs)
     }
 
@@ -75,6 +88,7 @@ abstract class MailboxChain internal constructor(
     final override fun onBackground() {
         mailbox.background()
         driver.onBackground()
+        reader.lifecycle?.onBackground()
     }
 
     final override suspend fun runBackgroundOnce(skipRecent: Boolean) = mailbox.backgroundPass(skipRecent)
@@ -82,7 +96,11 @@ abstract class MailboxChain internal constructor(
     final override fun stop() {
         mailbox.stop()
         driver.cancelAll()
+        reader.lifecycle?.stop()
     }
 
-    final override suspend fun awaitIdle() = mailbox.awaitIdle()
+    final override suspend fun awaitIdle() {
+        mailbox.awaitIdle()
+        reader.lifecycle?.awaitIdle()
+    }
 }

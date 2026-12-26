@@ -140,32 +140,20 @@ class TapResult<K : Any> private constructor(
     private val settling = java.util.concurrent.atomic.AtomicBoolean()
     private val skipped = java.util.concurrent.atomic.AtomicBoolean()
 
-    suspend fun dispatch(address: String, current: Pair<Long, String>?, read: suspend () -> Unit): Boolean =
-        PassOrder.dispatch(walletId, address, current, read).also { if (!it) skipped.set(true) }
-
     suspend fun <T : RefreshView<T>> settle(
-        lock: Any, marks: MutableStateFlow<T>, prices: Job, chains: Job, holdMs: Long, wall: () -> Long,
+        lock: Any, marks: MutableStateFlow<T>, prices: Job, chains: Job, holdMs: Long,
         shown: StateFlow<Map<Long, Long>>, history: suspend () -> Boolean,
         owns: () -> Boolean, removed: () -> Boolean, retire: () -> Unit,
-        join: suspend () -> Pair<LeadView, Boolean>?, joined: (LeadView, Boolean) -> Unit,
-        companion: (K, Boolean) -> Unit,
+        after: K, companion: (K, Boolean) -> Unit,
     ) {
         check(!settling.get())
         if (!owns()) return
         check(settling.compareAndSet(false, true))
         var visible = false
         try {
-            val work = withTimeoutOrNull(intent.foregroundLeft()) { join() }
-            if (work != null) {
-                val (flight, started) = work
-                check(flight.walletId == walletId)
-                joined(flight, started)
-                val readMs = withTimeoutOrNull(intent.foregroundLeft()) { flight.lead.await() }
-                if (readMs != null) {
-                    val wait = minOf((readMs + holdMs - wall()).coerceIn(0L, holdMs), intent.foregroundLeft())
-                    visible = withTimeoutOrNull(wait) { history() } == true
-                }
-            }
+            val read = withTimeoutOrNull(intent.foregroundLeft()) { reservations[after]?.await() }
+            if (read == ReadResult.SKIPPED) skipped.set(true)
+            if (read == ReadResult.SUCCESS) visible = withTimeoutOrNull(minOf(holdMs, intent.foregroundLeft())) { history() } == true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -186,7 +174,7 @@ class TapResult<K : Any> private constructor(
             }
             synchronized(lock) {
                 if (owns()) {
-                    for ((key, result) in results) if (result != null && result != ReadResult.SKIPPED) companion(key, result == ReadResult.SUCCESS)
+                    for ((key, result) in results) if (key != after && result != null && result != ReadResult.SKIPPED) companion(key, result == ReadResult.SUCCESS)
                     retire()
                     publish(marks, !skip && !removed(), visible)
                 }
@@ -224,12 +212,14 @@ class TapResult<K : Any> private constructor(
     }
 }
 
-class DispatchWindow private constructor(private val open: () -> Boolean) :
+class DispatchWindow private constructor(private val open: () -> Boolean, private val manual: Boolean = false) :
     kotlin.coroutines.AbstractCoroutineContextElement(Key) {
     class End : CancellationException("dispatch window closed")
 
     companion object Key : kotlin.coroutines.CoroutineContext.Key<DispatchWindow> {
-        internal fun read(intent: RefreshIntent?) = DispatchWindow { intent == null || intent.remaining() > 0 }
+        internal fun read(intent: RefreshIntent?, manual: Boolean) = DispatchWindow({ intent == null || intent.remaining() > 0 }, manual)
+
+        suspend fun manual() = currentCoroutineContext()[Key]?.manual == true
         fun page(inTime: () -> Boolean) = DispatchWindow(inTime)
         suspend fun check() {
             val context = currentCoroutineContext()
@@ -335,12 +325,9 @@ class ReadMailbox private constructor(
         var automatic: Ticket? = null
         var latest = 0L
         var recovery: Ticket? = null
-        var shown = 0L
-        var served = 0L
     }
 
     private class Ticket(val id: Long, val slot: Slot, var generation: Long, val priority: Priority, val intent: RefreshIntent?) {
-        val shown = slot.shown
         val answer = CompletableDeferred<ReadResult>()
         lateinit var owner: Job
         @Volatile var started = false
@@ -372,37 +359,6 @@ class ReadMailbox private constructor(
         publishWallets(reads.value.filterKeys { it in slots })
         members = next.keys
         next.forEach { (id, address) -> slots.getOrPut(id) { Slot(address) } }
-    }
-
-    @Synchronized internal fun show(target: Target, revision: Long) {
-        require(revision > 0)
-        val slot = slots[target.id] ?: return
-        if (slot.address == target.address && revision > slot.shown) slot.shown = revision
-    }
-
-    @Synchronized internal fun residuals(): Map<Long, Long> = slots.entries
-        .filter { (_, slot) -> slot.served < slot.shown }
-        .associate { (id, slot) -> id to slot.shown }
-
-    internal suspend fun readShown() {
-        val targets = synchronized(this) {
-            slots.filterValues { it.served < it.shown }.toList().sortedBy { it.first != visible }
-        }
-        for ((id, slot) in targets) {
-            val ticket = synchronized(this) {
-                if (stopped || !scope.isActive || slots[id] !== slot || slot.served >= slot.shown ||
-                    active.any { it.slot === slot && it.shown == slot.shown } || backingOff(id) || !due(id, reader.visibleMs)) null
-                else register(id, slot, if (id == visible) Priority.VISIBLE else Priority.BACKGROUND, null,
-                    reads.value[id] ?: ChainReadState())
-            } ?: continue
-            ticket.owner.start()
-            ticket.answer.await()
-        }
-    }
-
-    @Synchronized private fun served(ticket: Ticket) {
-        val slot = ticket.slot
-        if (slots[ticket.id] === slot && ticket.shown == slot.shown) slot.served = ticket.shown
     }
 
     private fun publishWallets(next: Map<Long, ChainReadState>) {
@@ -590,13 +546,8 @@ class ReadMailbox private constructor(
             current = { synchronized(this) { t in active && slots[t.id] === t.slot } && parent?.current() != false },
             claim = { synchronized(this) { t in active && slots[t.id] === t.slot && t.slot.saved <= t.generation } },
             publish = { action -> synchronized(this) { if (slots[t.id] === t.slot) action() } },
-            keptNewer = { served(t) },
-            didSave = {
-                synchronized(this) {
-                    t.slot.saved = t.generation
-                    served(t)
-                }
-            },
+            keptNewer = {},
+            didSave = { synchronized(this) { t.slot.saved = t.generation } },
         )
 
     private fun completed(order: ReadOrder, tip: Long?): Answer = when {
@@ -615,7 +566,7 @@ class ReadMailbox private constructor(
             val wallet = reader.resolve(t.id) ?: return Answer(ReadResult.SKIPPED)
             if (!wallet.available()) return Answer(ReadResult.FAILED, reader.noKeyError)
             if (t.intent?.remaining() == 0L) return Answer(ReadResult.TIMEOUT, "timeout")
-            val tip = withContext(order + DispatchWindow.read(t.intent)) { wallet.read() }
+            val tip = withContext(order + DispatchWindow.read(t.intent, t.priority == Priority.USER)) { wallet.read() }
             completed(order, tip)
         } catch (_: DispatchWindow.End) {
             Answer(ReadResult.TIMEOUT, "timeout", saved = order.committed)

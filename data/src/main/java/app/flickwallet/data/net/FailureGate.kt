@@ -22,6 +22,10 @@ class ResumeGrace(val mono: () -> Long = { Clock.System.monoMs() }, private val 
 
     fun active(): Boolean = mono() < untilMs
 
+    fun resetForTest() {
+        synchronized(this) { untilMs = Long.MIN_VALUE }
+    }
+
     companion object {
         const val GRACE_MS = 30_000L
 

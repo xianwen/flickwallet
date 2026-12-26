@@ -4,12 +4,6 @@ object PassOrder {
     fun matches(id: Long, address: String, current: Pair<Long, String>?) =
         current?.first == id && current.second == address
 
-    suspend fun dispatch(id: Long, address: String, current: Pair<Long, String>?, read: suspend () -> Unit): Boolean {
-        if (current?.first != id || !current.second.equals(address, ignoreCase = true)) return false
-        read()
-        return true
-    }
-
     fun visible(id: Long, selected: Long?, read: () -> Unit) {
         if (id != selected) return
         read()

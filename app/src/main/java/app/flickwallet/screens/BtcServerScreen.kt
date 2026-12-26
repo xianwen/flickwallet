@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import app.flickwallet.core.ChainKind
 import app.flickwallet.model.AppModel
 import app.flickwallet.model.BtcServerSetup
 import app.flickwallet.model.BtcServerSetup.Outcome
@@ -128,7 +129,8 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
     LaunchedEffect(s == null, unreadable) { if (s == null && !unreadable) editing = true }
     val showUnreadable = s == null && unreadable && !editing && ask == null && connectingTo == null
     val stoppedSha = changed.takeIf { s?.on == true }
-    val ownStatus = s?.let { model.btcServers.status()[it.host] }
+    val hosts by model.hostGroups.collectAsStateWithLifecycle()
+    val ownStatus = s?.let { o -> hosts[ChainKind.BTC]?.own?.health?.takeIf { it.host == o.host } }
     val down = s?.on == true && stoppedSha == null && ownStatus?.state == HostState.State.DOWN
     val fs = LocalConfiguration.current.fontScale
     val imeBottom = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)

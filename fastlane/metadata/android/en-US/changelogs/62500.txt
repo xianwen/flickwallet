@@ -1,0 +1,4 @@
+- Ethereum history now comes from Routescan, which needs no API key, and falls back to other history hosts if it is down.
+- Bitcoin, Ethereum, Solana and Tron now show the same status and handle a refused server the same way.
+- A saved own server now shows its http:// and port right away.
+- Receive shows one "Testnet" label instead of several.

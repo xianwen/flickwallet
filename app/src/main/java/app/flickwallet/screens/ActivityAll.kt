@@ -130,6 +130,9 @@ object ActivityFilterText {
     const val FILTER_ON = "Filter on"
     const val CLEAR_ASSET = "Clear asset filter"
     const val CLEAR_TIME = "Clear time filter"
+    const val NETWORK = "Network"
+    const val ALL_NETWORKS = "All networks"
+    const val CLEAR_NETWORK = "Clear network filter"
 
     const val MAX_QUERY = 256
 }
@@ -138,6 +141,7 @@ object ActivityFilterTags {
     const val BAR = "activity-filter-bar"
     const val ASSET_CHIP = "activity-asset-chip"
     const val TIME_CHIP = "activity-time-chip"
+    const val NETWORK_CHIP = "activity-network-chip"
     const val FIELD = "activity-search-field"
     const val EMPTY = "activity-no-match"
     const val ROW = "activity-row"
@@ -155,7 +159,7 @@ private fun lineIcon(name: String, stroke: Float, vararg paths: String): ImageVe
 
 private val SearchIcon: ImageVector = lineIcon("search", 1.8f, "M10.5 4 A6.5 6.5 0 1 1 10.49 4 Z", "M15.5 15.5 L20 20")
 
-private val StackIcon: ImageVector = lineIcon("stack", 1.8f, "M12 4 L20 8 L12 12 L4 8 Z", "M4 12 L12 16 L20 12", "M4 16 L12 20 L20 16")
+internal val StackIcon: ImageVector = lineIcon("stack", 1.8f, "M12 4 L20 8 L12 12 L4 8 Z", "M4 12 L12 16 L20 12", "M4 16 L12 20 L20 16")
 
 @Composable
 fun ActivityScreen(nav: Nav, model: AppModel) {
@@ -356,7 +360,7 @@ private fun FilterBar(
 }
 
 @Composable
-private fun FilterChip(label: String, said: String, on: Boolean, clearSaid: String, onOpen: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FilterChip(label: String, said: String, on: Boolean, clearSaid: String, onOpen: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) {
     val c = colors
     val fill = if (on) c.mutedBg else Color.White.copy(alpha = 0.05f)
     val edge = if (on) c.accentText else c.line

@@ -10,15 +10,20 @@ import app.flickwallet.core.ChainKind
 import app.flickwallet.core.FlickCore
 import app.flickwallet.core.Network
 import app.flickwallet.data.model.AssetId
+import app.flickwallet.R
 
-enum class AddressKind(val chain: ChainKind, val network: String, private val article: String) {
-    BITCOIN(ChainKind.BTC, "Bitcoin", "a"),
-    ETHEREUM(ChainKind.ETH, "Ethereum", "an"),
-    SOLANA(ChainKind.SOLANA, "Solana", "a"),
-    TRON(ChainKind.TRON, "Tron", "a"),
+enum class AddressKind(
+    val chain: ChainKind,
+    val network: String,
+    internal val cantGo: Int,
+    internal val needs: Int,
+    internal val noneOn: Int,
+) {
+    BITCOIN(ChainKind.BTC, "Bitcoin", R.string.send_cant_go_btc, R.string.send_needs_btc, R.string.send_none_on_btc),
+    ETHEREUM(ChainKind.ETH, "Ethereum", R.string.send_cant_go_eth, R.string.send_needs_eth, R.string.send_none_on_eth),
+    SOLANA(ChainKind.SOLANA, "Solana", R.string.send_cant_go_sol, R.string.send_needs_sol, R.string.send_none_on_sol),
+    TRON(ChainKind.TRON, "Tron", R.string.send_cant_go_tron, R.string.send_needs_tron, R.string.send_none_on_tron),
     ;
-
-    val withArticle: String get() = "$article $network address"
 
     companion object {
         fun of(chain: ChainKind): AddressKind = entries.first { it.chain == chain }
@@ -40,8 +45,8 @@ data class SendRow(val asset: AssetId, val spendable: BigInteger) {
 }
 
 object SendPick {
-    const val NOT_ADDRESS = "Not a Bitcoin, Ethereum, Tron or Solana address."
-    const val ADDRESS = "Address"
+    val NOT_ADDRESS: String get() = AppText(R.string.send_not_address)
+    val ADDRESS: String get() = AppText(R.string.send_address)
 
     fun linkAddress(t: String): String = t.trim().let { if (it.lowercase().startsWith("bitcoin:")) it.substring(8).substringBefore('?') else it }
 
@@ -74,34 +79,38 @@ object SendPick {
 
     fun placeholder(asset: AssetId?): String = when (asset?.chain) {
         null -> ADDRESS
-        ChainKind.ETH -> "Ethereum address"
-        ChainKind.BTC -> "Bitcoin address"
-        ChainKind.SOLANA -> "Solana address"
-        ChainKind.TRON -> "Tron address"
+        ChainKind.ETH -> AppText(R.string.send_address_eth)
+        ChainKind.BTC -> AppText(R.string.send_address_btc)
+        ChainKind.SOLANA -> AppText(R.string.send_address_sol)
+        ChainKind.TRON -> AppText(R.string.send_address_tron)
     }
 
-    fun cantGo(asset: AssetId, kind: AddressKind): String = "${asset.symbol} can't go to ${kind.withArticle}."
+    fun cantGo(asset: AssetId, kind: AddressKind): String = AppText(kind.cantGo, asset.symbol)
 
     fun refused(kind: AddressKind, asset: AssetId): String =
-        if (asset.chain == ChainKind.SOLANA) cantGo(asset, kind) else "${asset.symbol} needs ${AddressKind.of(asset.chain).withArticle}."
+        if (asset.chain == ChainKind.SOLANA) cantGo(asset, kind) else AppText(AddressKind.of(asset.chain).needs, asset.symbol)
+
+    fun noneOn(asset: AssetId, kind: AddressKind): String = AppText(kind.noneOn, asset.symbol)
 
     fun nothingToSend(assets: List<AssetId>): String {
-        if (assets == listOf(AssetId.BTC)) return "No Bitcoin to send."
+        if (assets == listOf(AssetId.BTC)) return AppText(R.string.send_no_bitcoin)
         val s = assets.map { it.symbol }.distinct()
-        val words = if (s.size <= 1) s.joinToString() else s.dropLast(1).joinToString(", ") + " or " + s.last()
-        return "No $words to send."
+        val words = if (s.size <= 1) s.joinToString() else AppText(R.string.send_list_or, s.dropLast(1).joinToString(", "), s.last())
+        return AppText(R.string.send_nothing_to_send, words)
     }
 
+    private fun listed(kind: AddressKind?, rows: List<SendRow>): AddressKind? = kind?.takeIf { k -> rows.any { fits(k, it.asset) } }
+
     fun shown(rows: List<SendRow>, listKind: AddressKind?): List<SendRow> =
-        if (listKind == null) rows else rows.filter { fits(listKind, it.asset) }
+        listed(listKind, rows)?.let { k -> rows.filter { fits(k, it.asset) } } ?: rows
 
-    fun selectable(row: SendRow, kind: AddressKind?): Boolean = row.sendable && (kind == null || fits(kind, row.asset))
+    fun selectable(row: SendRow, kind: AddressKind?, rows: List<SendRow>): Boolean =
+        row.sendable && listed(kind, rows).let { it == null || fits(it, row.asset) }
 
-    fun afterAddress(c: AddressClass, asset: AssetId?, fixed: Boolean, rows: List<SendRow>): Outcome {
+    fun afterAddress(c: AddressClass, asset: AssetId?, fixed: Boolean, rows: List<SendRow>, scope: AssetId? = null): Outcome {
         if (c !is AddressClass.Valid || fixed) return Outcome(asset, null, false)
-        if (asset != null) {
-            return if (fits(c.kind, asset)) Outcome(asset, null, true) else Outcome(null, cantGo(asset, c.kind), false)
-        }
+        if (asset != null && fits(c.kind, asset)) return Outcome(asset, null, true)
+        if (asset != null && scope == null) return Outcome(null, cantGo(asset, c.kind), false)
         val fit = rows.filter { fits(c.kind, it.asset) }
         val only = fit.singleOrNull()?.takeIf { it.sendable }
         return Outcome(only?.asset, null, only != null)
@@ -111,7 +120,7 @@ object SendPick {
 
     data class Message(val text: String, val error: Boolean)
 
-    fun message(c: AddressClass, asset: AssetId?, fixed: Boolean, rows: List<SendRow>, line: String?, chainError: String?): Message? = when (c) {
+    fun message(c: AddressClass, asset: AssetId?, fixed: Boolean, rows: List<SendRow>, line: String?, chainError: String?, scope: AssetId? = null): Message? = when (c) {
         AddressClass.Empty -> null
         AddressClass.NotAddress, is AddressClass.Typo ->
             if (asset != null) (chainError ?: wrongFor(c, asset))?.let { Message(it, true) } else Message(typoText(c) ?: NOT_ADDRESS, true)
@@ -121,7 +130,12 @@ object SendPick {
             line != null -> Message(line, false)
             else -> {
                 val fit = rows.filter { fits(c.kind, it.asset) }
-                if (fit.isNotEmpty() && fit.none { it.sendable }) Message(nothingToSend(fit.map { it.asset }), false) else null
+                when {
+                    fit.isEmpty() && scope != null -> Message(cantGo(scope, c.kind), true)
+                    fit.isEmpty() || fit.any { it.sendable } -> null
+                    scope != null -> Message(noneOn(scope, c.kind), false)
+                    else -> Message(nothingToSend(fit.map { it.asset }), false)
+                }
             }
         }
     }
@@ -144,6 +158,7 @@ class SendPicker(
     initialAsset: AssetId?,
     initialTo: String?,
     val walletId: Long?,
+    val scope: AssetId? = null,
 ) {
     var toText by mutableStateOf("")
         private set
@@ -198,7 +213,7 @@ class SendPicker(
             is AddressClass.Valid -> listKind = c.kind
             else -> Unit
         }
-        val o = SendPick.afterAddress(c, asset, fixed != null, rows)
+        val o = SendPick.afterAddress(c, asset, fixed != null, rows, scope)
         asset = o.asset
         line = o.line
         if (o.focusAmount && focus) focusAmount++
@@ -207,7 +222,7 @@ class SendPicker(
     fun choose(a: AssetId): Boolean {
         if (fixed != null) return false
         val row = rows.firstOrNull { it.asset == a } ?: return false
-        if (!SendPick.selectable(row, (addr as? AddressClass.Valid)?.kind)) return false
+        if (!SendPick.selectable(row, (addr as? AddressClass.Valid)?.kind, rows)) return false
         asset = a
         line = null
         if (addr is AddressClass.Valid) focusAmount++
@@ -223,7 +238,7 @@ class SendPicker(
     fun canChange(): Boolean {
         if (fixed != null) return false
         val kind = (addr as? AddressClass.Valid)?.kind
-        return rows.count { SendPick.selectable(it, kind) && it.asset != asset } > 0
+        return rows.count { SendPick.selectable(it, kind, rows) && it.asset != asset } > 0
     }
 
     val address: String? get() = (addr as? AddressClass.Valid)?.takeIf { v -> asset?.let { SendPick.fits(v.kind, it) } ?: true }?.normalized

@@ -54,12 +54,14 @@ private val MARKS: Map<String, Pair<Int, Int?>> = mapOf(
     "ETH" to (R.drawable.coin_eth to null),
     "BTC" to (R.drawable.coin_btc to null),
     "SOL" to (R.drawable.coin_sol to null),
+    "TRX" to (R.drawable.coin_trx to null),
+    "USDC" to (R.drawable.coin_usdc to null),
+    "USDT" to (R.drawable.coin_usdt to null),
+    "USDC@ETH" to (R.drawable.coin_usdc to R.drawable.net_eth),
+    "USDT@ETH" to (R.drawable.coin_usdt to R.drawable.net_eth),
+    USDT_TRON to (R.drawable.coin_usdt to R.drawable.net_tron),
     "USDC@SOLANA" to (R.drawable.coin_usdc to R.drawable.coin_sol),
     "USDT@SOLANA" to (R.drawable.coin_usdt to R.drawable.coin_sol),
-    "TRX" to (R.drawable.coin_trx to null),
-    "USDC" to (R.drawable.coin_usdc to R.drawable.net_eth),
-    "USDT" to (R.drawable.coin_usdt to R.drawable.net_eth),
-    USDT_TRON to (R.drawable.coin_usdt to R.drawable.net_tron),
 )
 
 val COIN_KEYS: Set<String> get() = MARKS.keys

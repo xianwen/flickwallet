@@ -35,6 +35,9 @@ internal class AccountPool(
             accounts.groups.addFromPool(groupId, id, System.currentTimeMillis())
         } catch (_: android.database.sqlite.SQLiteConstraintException) {
             return@withContext AppModel.AccountAdd.Duplicate(accounts._walletList.value.firstOrNull { it.groupId == groupId }?.name ?: "")
+        } catch (e: android.database.SQLException) {
+            android.util.Log.w("FlickAccounts", "add account: not stored (${e.javaClass.simpleName})")
+            return@withContext AppModel.AccountAdd.Failed("Couldn't add an account.")
         } ?: return@withContext AppModel.AccountAdd.NeedsAuth
         opened(id, e, activate)
     }
@@ -45,8 +48,42 @@ internal class AccountPool(
             accounts.groups.addFromPool(r.groupId, id, System.currentTimeMillis(), name = r.name, index = r.index, position = r.position)
         } catch (_: android.database.sqlite.SQLiteConstraintException) {
             null
+        } catch (e: android.database.SQLException) {
+            android.util.Log.w("FlickAccounts", "restore account: not stored (${e.javaClass.simpleName})")
+            null
         } ?: return@withContext AppModel.AccountAdd.Failed("Couldn't restore ${r.name}.")
         opened(id, e, r.wasActive)
+    }
+
+    suspend fun addIndex(groupId: Long, index: Int): Long? = withContext(Dispatchers.IO) {
+        val id = accounts.newWalletId()
+        val e = try {
+            accounts.groups.addFromPool(groupId, id, System.currentTimeMillis(), index = index, contiguous = true)
+        } catch (_: android.database.sqlite.SQLiteConstraintException) {
+            null
+        } catch (e: android.database.SQLException) {
+            android.util.Log.w("FlickAccounts", "import scan add: not stored (${e.javaClass.simpleName})")
+            null
+        } ?: return@withContext null
+        (opened(id, e, activate = false) as? AppModel.AccountAdd.Added)?.id
+    }
+
+    suspend fun storeIndexes(groupId: Long, indexes: List<Int>): List<WalletEntry>? = withContext(Dispatchers.IO) {
+        if (indexes.isEmpty()) return@withContext emptyList()
+        val added = indexes.map { it to accounts.newWalletId() }
+        accounts.groups.addAllFromPool(groupId, added, System.currentTimeMillis())
+    }
+
+    suspend fun openStored(entries: List<WalletEntry>) {
+        for (e in entries) {
+            try {
+                opened(e.id, e, activate = false)
+            } catch (x: kotlinx.coroutines.CancellationException) {
+                throw x
+            } catch (x: Exception) {
+                android.util.Log.w("FlickImport", "import: account stored, open step failed (${x.javaClass.simpleName})")
+            }
+        }
     }
 
     private suspend fun opened(id: Long, e: WalletEntry, activate: Boolean): AppModel.AccountAdd {

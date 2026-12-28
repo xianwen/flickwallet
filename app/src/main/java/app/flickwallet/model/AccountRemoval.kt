@@ -35,6 +35,7 @@ internal class AccountRemoval(
     private val endpointsOf: () -> Endpoints,
     private val clearLastRemoved: () -> Unit,
     private val setActive: (WalletEntry, Long?) -> Unit,
+    private val onRemoving: (Long) -> Unit = {},
 ) {
     private val prefs: SharedPreferences get() = prefsOf()
     private val store: Store get() = storeOf()
@@ -116,6 +117,7 @@ internal class AccountRemoval(
         if (id !in accounts.groups.removableIds()) return AppModel.AccountRemove.NotRemovable
         val wasActive = accounts._wallet.value?.id == id
         val next = if (wasActive) WalletSheet.switchTarget(list, id, ActiveWallet.previous(prefs)) ?: return AppModel.AccountRemove.NotRemovable else null
+        onRemoving(groupId)
         accounts.markRemoved(listOf(id))
         if (next != null) {
             sends.endSend()
@@ -139,6 +141,13 @@ internal class AccountRemoval(
             return AppModel.AccountRemove.NotRemovable
         }
         withContext(Dispatchers.IO) {
+            try {
+                accounts.groups.markScanned(groupId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("FlickImport", "remove: owed import scan not cleared (${e.javaClass.simpleName})")
+            }
             hist.dropBackfill(id)
             homeState.forgetHome(id)
             rows.forget(id)

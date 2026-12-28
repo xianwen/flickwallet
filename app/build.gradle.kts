@@ -138,6 +138,7 @@ android {
     }
 
     androidResources {
+        localeFilters += listOf("en", "es", "pt-rBR")
         ignoreAssetsPatterns += "!PublicSuffixDatabase.list"
     }
 }
@@ -183,6 +184,10 @@ dependencies {
 }
 
 val hostLibDir = project(":core-rust").layout.buildDirectory.dir("rust/host")
+val appTestForks: Int = providers.gradleProperty("flick.appTestForks").orNull.let { raw ->
+    if (raw == null) 2 else raw.trim().toIntOrNull()?.takeIf { it > 0 }
+        ?: throw GradleException("-Pflick.appTestForks must be a positive integer, got '$raw'")
+}
 tasks.withType<Test>().configureEach {
     (System.getenv("FLICK_CI") ?: System.getenv("CI"))?.let { systemProperty("flick.ci", it) }
     dependsOn(":core-rust:uniffiBindings")
@@ -190,7 +195,7 @@ tasks.withType<Test>().configureEach {
     inputs.dir(hostLibDir).withPropertyName("rustHostLib").withPathSensitivity(PathSensitivity.NONE)
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Djna.library.path=${dir.get()}") })
     maxHeapSize = "2g"
-    maxParallelForks = 2
+    maxParallelForks = appTestForks
 }
 
 val dependencyAllowList = listOf(
@@ -220,7 +225,7 @@ abstract class CheckDependencies : DefaultTask() {
         check(unresolved.get().isEmpty()) { "Unresolved dependencies:\n  " + unresolved.get().joinToString("\n  ") }
         val patterns = allowList.get().map(::Regex)
         val bad = artifacts.get().filter { a -> patterns.none { it.matches(a) } }
-        check(bad.isEmpty()) { "Not on the dependency allow-list (D128):\n  " + bad.joinToString("\n  ") }
+        check(bad.isEmpty()) { "Not on the dependency allow-list:\n  " + bad.joinToString("\n  ") }
         logger.lifecycle("$name: ${artifacts.get().size} artifacts, all allowed")
     }
 }
@@ -231,7 +236,7 @@ abstract class CheckManifest : DefaultTask() {
     @TaskAction
     fun check() {
         val text = manifest.get().asFile.readText()
-        check("<provider" !in text) { "The merged manifest declares a <provider> (D138)" }
+        check("<provider" !in text) { "The merged manifest declares a <provider>" }
         logger.lifecycle("checkManifest: no <provider> in the merged manifest")
     }
 }

@@ -393,6 +393,31 @@ internal object Schema {
                 SELECT id, COALESCE(address, ''), 'hist_recheck', '1' FROM wallets""",
             "DELETE FROM wallet_meta WHERE key = 'hist_resolved_to'",
         ),
+        listOf(
+            "ALTER TABLE wallet_group ADD COLUMN backup_owed INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE wallet_group ADD COLUMN backup_reminded INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE wallet_group ADD COLUMN scan_owed INTEGER NOT NULL DEFAULT 0",
+        ),
+        listOf(
+            """UPDATE wallets SET name = (
+                WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM n WHERE k < 10000)
+                SELECT 'Account ' || k FROM n WHERE NOT EXISTS (
+                    SELECT 1 FROM wallets o WHERE o.id != wallets.id
+                        AND (o.group_id = wallets.group_id
+                            OR (wallets.group_id IS NULL AND o.group_id IS NULL AND o.phrase_id = wallets.phrase_id COLLATE NOCASE))
+                        AND LOWER(TRIM(o.name)) = 'account ' || k)
+                ORDER BY k LIMIT 1)
+            WHERE account_index = 0
+                AND (name IS NULL OR name = '' OR (name GLOB 'Wallet [0-9]*' AND SUBSTR(name, 8) NOT GLOB '*[^0-9]*'))""",
+        ),
+        listOf(
+            """UPDATE wallet_group SET position = (
+                WITH a AS (
+                    SELECT g.id, COALESCE((SELECT MIN(COALESCE(w.position, w.id)) FROM wallets w WHERE w.group_id = g.id AND w.address IS NOT NULL), g.position) AS at
+                    FROM wallet_group g
+                )
+                SELECT r.n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY at, id) AS n FROM a) r WHERE r.id = wallet_group.id)""",
+        ),
     )
 
     val VERSION: Int get() = MIGRATIONS.size

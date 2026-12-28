@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,13 +32,18 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
     companion object {
         private val MAX_SAT: BigInteger = BigInteger.valueOf(2_100_000_000_000_000L)
 
-        const val NO_SERVER = "No Bitcoin server answers. Try again."
+        val NO_SERVER: String get() = AppText(R.string.btc_no_server)
     }
 
-    enum class Tier(val target: Int, val label: String, val time: String, val timeSpoken: String) {
-        SLOW(6, "Slow", "~1 hour", "about 1 hour"),
-        NORMAL(3, "Normal", "~30 min", "about 30 minutes"),
-        FAST(1, "Fast", "~10 min", "about 10 minutes"),
+    enum class Tier(val target: Int, private val labelId: Int, private val timeId: Int, private val spokenId: Int) {
+        SLOW(6, R.string.speed_slow, R.string.wait_1_hour, R.string.wait_1_hour_spoken),
+        NORMAL(3, R.string.speed_normal, R.string.wait_30_min, R.string.wait_30_min_spoken),
+        FAST(1, R.string.speed_fast, R.string.wait_10_min, R.string.wait_10_min_spoken),
+        ;
+
+        val label: String get() = AppText(labelId)
+        val time: String get() = AppText(timeId)
+        val timeSpoken: String get() = AppText(spokenId)
     }
 
     override val asset: AssetId get() = AssetId.BTC
@@ -61,7 +67,7 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
             result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             result
                 .onSuccess { spendable = it }
-                .onFailure { loadError = if (model.online.value) NO_SERVER else "Offline. Try again." }
+                .onFailure { loadError = if (model.online.value) NO_SERVER else AppText(R.string.load_offline) }
             val failure = result.exceptionOrNull()
             if (failure == null) fee(null) else if (model.online.value) fee(failure.message ?: failure.javaClass.simpleName)
             replan()
@@ -170,8 +176,8 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
             if (recipient == null || amount == null || rate(tier) == null) return null
             val r = held(tier, isMax) as? PlanResult.Refused ?: return null
             return when (val e = r.cause) {
-                is CoreFailure.InsufficientFunds -> "Not enough BTC for this amount and the fee."
-                is CoreFailure.AmountTooSmall -> "This amount is too small to send on Bitcoin."
+                is CoreFailure.InsufficientFunds -> AppText(R.string.btc_not_enough)
+                is CoreFailure.AmountTooSmall -> AppText(R.string.btc_too_small)
                 else -> e?.message ?: r.reason
             }
         }

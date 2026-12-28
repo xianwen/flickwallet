@@ -67,8 +67,8 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.flickwallet.data.format.AssetDisplay
+import app.flickwallet.data.format.forAsset
 import app.flickwallet.data.format.AssetLine
-import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.store.AssetSort
 import app.flickwallet.model.AppModel
@@ -96,7 +96,7 @@ fun AssetsScreen(nav: Nav, model: AppModel) {
     Screen(pane = "Assets", title = "Assets", onBack = { nav.back() }) {
         val pref = prefOrNull
         if (rows != null && pref != null) {
-            AssetsBody(rows, pref, display, update = { model.updateAssetSort(it) }, cycle = { a -> model.setDisplay(a, (display[a] ?: AssetDisplay.default(a)).next()) })
+            AssetsBody(rows, pref, display, update = { model.updateAssetSort(it) }, cycle = { a -> model.setDisplay(a, display.forAsset(a).next()) })
         }
         NavBarSpace()
     }
@@ -179,20 +179,8 @@ internal fun AssetsBody(
     val write by rememberUpdatedState(update)
     val start: (AssetId) -> Unit = { a -> before.value = now; work = now; dragId = a; dragY.floatValue = 0f }
     val drag: (AssetId, Float) -> Unit = { a, dy ->
-        dragY.floatValue += dy
-        var w = work ?: now
-        while (true) {
-            val i = w.indexOf(a)
-            val next = (i + 1 until w.size).firstOrNull { w[it] !in pinned }?.let { w[it] }
-            val prev = (i - 1 downTo 0).firstOrNull { w[it] !in pinned }?.let { w[it] }
-            val nextH = next?.let { heights[it] } ?: 0
-            val prevH = prev?.let { heights[it] } ?: 0
-            if (next != null && nextH > 0 && dragY.floatValue > nextH / 2f) {
-                w = AssetSort.move(w, a, 1, pinned); dragY.floatValue -= nextH
-            } else if (prev != null && prevH > 0 && dragY.floatValue < -prevH / 2f) {
-                w = AssetSort.move(w, a, -1, pinned); dragY.floatValue += prevH
-            } else break
-        }
+        val (w, y) = DragReorder.settle(work ?: now, a, dragY.floatValue + dy, { heights[it] ?: 0 }, { it !in pinned }) { l, k, by -> AssetSort.move(l, k, by, pinned) }
+        dragY.floatValue = y
         work = w
     }
     val cancel: () -> Unit = {
@@ -237,7 +225,7 @@ internal fun AssetsBody(
                         val lifted = dragId == a
                         val movable = a !in pref.hidden
                         AssetSettingsRow(
-                            line, display[a] ?: AssetDisplay.default(a), AssetState.look(pref, line, seen[a]),
+                            line, display.forAsset(a), AssetState.look(pref, line, seen[a]),
                             chip = chip, plain = !movable, grip = movable,
                             first = movables.firstOrNull()?.asset == a, last = movables.lastOrNull()?.asset == a,
                             modifier = Modifier.onSizeChanged { heights[a] = it.height }
@@ -272,7 +260,7 @@ internal fun AssetsBody(
                             androidx.compose.runtime.key(line.asset) {
                                 val a = line.asset
                                 AssetSettingsRow(
-                                    line, display[a] ?: AssetDisplay.default(a), AssetState.look(pref, line, seen[a], grouped = a in pref.hidden),
+                                    line, display.forAsset(a), AssetState.look(pref, line, seen[a], grouped = a in pref.hidden),
                                     chip = chip, plain = a in pref.hidden, grip = false, first = true, last = true,
                                     modifier = Modifier, gripInput = Modifier, onMove = {},
                                     autoOnHome = autoOnHome(a),
@@ -319,7 +307,7 @@ private fun AssetSettingsRow(
 ) {
     val a = line.asset
     val v = display.value(line)
-    val name = fullName(line)
+    val name = line.name
     val actions = if (!grip) emptyList() else buildList {
         if (!first) add(CustomAccessibilityAction("Move up") { onMove(-1); true })
         if (!last) add(CustomAccessibilityAction("Move down") { onMove(1); true })
@@ -331,7 +319,7 @@ private fun AssetSettingsRow(
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().height(maxOf(ROW_H, chip.size.height + 10.dp)).padding(start = ROW_LEAD), verticalAlignment = Alignment.CenterVertically) {
-                    CoinIcon(HomeFormat.coin(a), markAlpha = if (look.dim) 0.45f else 1f)
+                    CoinIcon(RowFace.TOKEN.coin(a), markAlpha = if (look.dim) 0.45f else 1f)
                     Spacer(Modifier.width(NAME_GAP))
                     Column(
                         Modifier.weight(1f).testTag(AssetTags.body(a)).clearAndSetSemantics {
@@ -340,7 +328,6 @@ private fun AssetSettingsRow(
                         },
                     ) {
                         Txt(line.name, T.body, ink, maxLines = 1)
-                        HomeFormat.network(a)?.let { Txt(it, T.meta, colors.ink2, maxLines = 1) }
                     }
                     if (!chip.stacked) {
                         Spacer(Modifier.width(CHIP_GAP))
@@ -439,8 +426,8 @@ internal fun chipBox(room: Float, widest: (sp: Float) -> Float): Pair<Float, Flo
 private fun chipSpec(rows: List<AssetLine>, display: Map<AssetId, AssetDisplay>, width: Dp): ChipSpec {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val values = rows.map { (display[it.asset] ?: AssetDisplay.default(it.asset)).value(it) }.distinct()
-    val names = rows.flatMap { listOf(it.name to T.body) + listOfNotNull(HomeFormat.network(it.asset)?.let { n -> n to T.meta }) }.distinct()
+    val values = rows.map { display.forAsset(it.asset).value(it) }.distinct()
+    val names = rows.map { it.name to T.body }.distinct()
     return remember(values, names, width, density) {
         with(density) {
             fun w(text: String, style: TextStyle) = measurer.measure(text, style, maxLines = 1).size.width.toDp().value

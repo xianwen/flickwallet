@@ -27,15 +27,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.flickwallet.model.AppModel
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
+import app.flickwallet.screens.AddWalletScreen
 import app.flickwallet.screens.BackupScreen
 import app.flickwallet.screens.CheckPhraseScreen
 import app.flickwallet.screens.HomeScreen
-import app.flickwallet.screens.ImportScanScreen
 import app.flickwallet.screens.ImportScreen
+import app.flickwallet.screens.ImportConfirmScreen
 import app.flickwallet.screens.LockScreen
 import app.flickwallet.screens.NotYetScreen
 import app.flickwallet.screens.PhraseViewScreen
-import app.flickwallet.screens.PickAccountScreen
 import app.flickwallet.screens.SettingsScreen
 import app.flickwallet.screens.WelcomeScreen
 import app.flickwallet.ui.FlickTheme
@@ -53,9 +53,7 @@ import app.flickwallet.nav.NavHost
 import app.flickwallet.nav.rememberLast
 import app.flickwallet.nav.secureFlag
 import app.flickwallet.notify.TxNotifier
-import app.flickwallet.screens.AccountRenameScreen
 import app.flickwallet.screens.ActivityScreen
-import app.flickwallet.screens.AddWalletScreen
 import app.flickwallet.screens.AssetScreen
 import app.flickwallet.screens.AssetsScreen
 import app.flickwallet.screens.BtcServerScreen
@@ -178,6 +176,14 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
             if (locked) nav.settle()
             onLockChange()
         }
+        val importStep by model.importStep.collectAsStateWithLifecycle()
+        val importTop = (nav.top as? Route.Import)?.rekey == false
+        LaunchedEffect(importStep, importTop) {
+            if (!importTop && importStep is app.flickwallet.model.WalletOnboarding.ImportStep.Opened && model.takeImportOpened() != null) {
+                model.clearImportPastedClip()
+                nav.reset(Route.Home)
+            }
+        }
         BackHandler(enabled = !locked && nav.stack.size > 1) { nav.back() }
         val migrating by model.migrating.collectAsStateWithLifecycle()
         if (migrating) {
@@ -199,15 +205,14 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
         NavHost(nav, onIdle) { top ->
             val leaving = LocalLeaving.current
             when (top) {
-                Route.Welcome -> WelcomeScreen(nav, model)
-                is Route.SetPin -> SetPinRoute(nav, model, top.purpose)
-                Route.Backup -> BackupScreen(nav, model)
-                Route.CheckPhrase -> CheckPhraseScreen(nav, model, this@MainActivity)
+                Route.Welcome -> WelcomeScreen(nav, model, this@MainActivity)
+                is Route.SetPin -> SetPinRoute(nav, model, top.purpose, this@MainActivity)
+                is Route.Backup -> BackupScreen(nav, model, top.end)
+                is Route.CheckPhrase -> CheckPhraseScreen(nav, model, top.end)
                 is Route.Import if top.rekey -> RekeyScreen(nav, model, this@MainActivity)
-                is Route.Import -> ImportScreen(nav, model, this@MainActivity, top.rekey)
-                Route.ImportScan -> ImportScanScreen(nav, model)
-                Route.PickAccount -> PickAccountScreen(nav, model)
-                Route.Home -> HomeScreen(nav, model, startup?.snapshot)
+                is Route.Import -> ImportScreen(nav, model, this@MainActivity)
+                Route.ImportConfirm -> ImportConfirmScreen(nav, model)
+                Route.Home -> HomeScreen(nav, model, startup?.snapshot, this@MainActivity)
                 Route.Receive if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, "Receive")
                 is Route.Send if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, "Send")
                 Route.Receive -> ReceiveListScreen(nav, model)
@@ -222,7 +227,7 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 is Route.Send -> {
                     if (leaving && model.sendPicker == null) return@NavHost
                     val picker = remember(top) { model.pickerFor(top) }
-                    if (!leaving && (top.to != null || top.amount != null)) SideEffect { nav.replaceTop(Route.Send(top.asset, fixed = top.fixed)) }
+                    if (!leaving && (top.to != null || top.amount != null)) SideEffect { nav.replaceTop(top.copy(to = null, amount = null)) }
                     SendScreen(nav, model, picker, this@MainActivity, prefillAmount = top.amount)
                 }
                 Route.Review -> rememberLast(model.send)?.let { ReviewScreen(nav, it, this@MainActivity) }
@@ -267,10 +272,9 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 Route.Endpoints -> ServersScreen(nav, model)
                 is Route.OwnEndpoint -> RpcServerScreen(nav, model, top.chain)
                 Route.OwnBtcServer -> BtcServerScreen(nav, model)
-                Route.AddWallet -> AddWalletScreen(nav, model, this@MainActivity)
                 is Route.Rename -> RenameScreen(nav, model, top.groupId)
-                is Route.RenameAccount -> AccountRenameScreen(nav, model, top.id)
                 Route.EditAccounts -> EditAccountsScreen(nav, model, this@MainActivity)
+                Route.AddWallet -> AddWalletScreen(nav, model, this@MainActivity)
                 else -> NotYetScreen(nav, "Flick Wallet")
             }
         }

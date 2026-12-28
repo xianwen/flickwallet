@@ -1,0 +1,31 @@
+name: cargo-audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: RustSec advisories
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-audit
+        working-directory: ${{ runner.temp }}
+        run: cargo install --locked cargo-audit@0.23.0
+
+      - name: cargo audit
+        working-directory: ${{ runner.temp }}
+        run: cargo audit --file "$GITHUB_WORKSPACE/rust/core/Cargo.lock"

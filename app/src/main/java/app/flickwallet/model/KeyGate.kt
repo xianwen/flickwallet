@@ -46,7 +46,7 @@ enum class PadKind {
     OLD_PIN,
 }
 
-class PadRequest(val kind: PadKind, val title: String, val line: String? = null, val bar: String? = null, val pinOnly: Boolean = false) {
+class PadRequest(val kind: PadKind, val title: String, val line: String? = null, val bar: String? = null, val pinOnly: Boolean = false, val send: SendText.Target? = null) {
     internal val result = CompletableDeferred<VaultKey?>()
 
     @Volatile var oldVault: String? = null
@@ -108,8 +108,8 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
 
     fun openSeed(key: VaultKey, accountId: Long): WalletSecret = vault.openSeed(key, vaultIdOf(accountId))
 
-    suspend fun unlock(title: String, line: String? = null, kind: PadKind = PadKind.ACTION, bar: String? = null): VaultKey? =
-        request(PadRequest(kind, title, line, bar))
+    suspend fun unlock(title: String, line: String? = null, kind: PadKind = PadKind.ACTION, bar: String? = null, send: SendText.Target? = null): VaultKey? =
+        request(PadRequest(kind, title, line, bar, send = send))
 
     suspend fun unlockByPin(title: String): VaultKey? = request(PadRequest(PadKind.ACTION, title, pinOnly = true))
 

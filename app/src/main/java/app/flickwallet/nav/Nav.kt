@@ -14,18 +14,21 @@ sealed interface Route {
     data class SetPin(val purpose: SetPinPurpose) : Route { override val secure = true }
 
     enum class SetPinPurpose { CREATE, IMPORT, MIGRATE, CHANGE }
-    data object Backup : Route { override val secure = true }
-    data object CheckPhrase : Route { override val secure = true }
+
+    enum class BackupEnd { HOME, RECEIVE }
+
+    data class Backup(val end: BackupEnd) : Route { override val secure = true }
+
+    data class CheckPhrase(val end: BackupEnd) : Route { override val secure = true }
     data class Import(val rekey: Boolean = false) : Route { override val secure = true }
-    data object ImportScan : Route
-    data object PickAccount : Route
+    data object ImportConfirm : Route
     data object Lock : Route { override val secure = true }
     data object Home : Route
     data class Asset(val asset: AssetId) : Route
     data object Activity : Route
     data class TxDetail(val id: Long) : Route
     data object Receive : Route
-    data class Send(val asset: AssetId? = null, val to: String? = null, val amount: String? = null, val fixed: Boolean = false) : Route {
+    data class Send(val asset: AssetId? = null, val to: String? = null, val amount: String? = null, val fixed: Boolean = false, val token: AssetId? = null) : Route {
         internal var entry = Any()
     }
     data object Review : Route { override val secure = true }
@@ -40,10 +43,9 @@ sealed interface Route {
     data class OwnEndpoint(val chain: ChainKind) : Route
     data object OwnBtcServer : Route
 
-    data object AddWallet : Route
     data class Rename(val groupId: Long) : Route
-    data class RenameAccount(val id: Long) : Route
     data object EditAccounts : Route
+    data object AddWallet : Route
 }
 
 class Nav(start: Route) {
@@ -151,8 +153,7 @@ enum class Motion(val ms: Int) {
     CUT(0), NONE(0), GROW(250), SHRINK(150), AXIS_FORWARD(250), AXIS_BACK(200), FADE_IN(200), FADE_BACK(150);
 
     companion object {
-        private val CUT_ROUTES = setOf(Route.Backup, Route.CheckPhrase)
-        private fun cuts(r: Route) = r in CUT_ROUTES || r is Route.PhraseView || r is Route.Import || r == Route.Lock || r is Route.SetPin
+        private fun cuts(r: Route) = r is Route.Backup || r is Route.CheckPhrase || r is Route.PhraseView || r is Route.Import || r == Route.Lock || r is Route.SetPin
 
         fun of(op: NavOp, from: Route, to: Route): Motion = when {
             cuts(from) || cuts(to) -> CUT

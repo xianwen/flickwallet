@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -52,11 +53,13 @@ import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
+import app.flickwallet.ui.DarkColors
 
 object DockTags {
     const val SEND = "home-send"
     const val RECEIVE = "home-receive"
     const val SNACK = "home-snack"
+    const val SNACK_ACTION = "home-snack-action"
     const val FADE = "home-pill-fade"
 }
 
@@ -114,6 +117,7 @@ internal fun HomeDock(
     onReceive: () -> Unit,
     snack: String?,
     onSnack: () -> Unit,
+    snackAction: SnackAction? = null,
     prompt: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -137,7 +141,7 @@ internal fun HomeDock(
                 Pill("Send", Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND, if (sendEnabled) onSend else onSendOff, offReason = sendReason.takeIf { !sendEnabled })
                 Pill("Receive", Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE, onReceive, enabled = receiveEnabled)
             },
-            { if (snack != null) HomeSnack(snack, onSnack) },
+            { if (snack != null) HomeSnack(snack, onSnack, snackAction) },
             { if (prompt != null) prompt() },
         ),
         modifier = modifier,
@@ -237,14 +241,25 @@ private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, o
 }
 
 @Composable
-private fun HomeSnack(text: String, onTap: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = Shapes.homeAxis).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+private fun HomeSnack(text: String, onTap: () -> Unit, action: SnackAction? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Shapes.homeAxis).heightIn(min = if (action != null) 52.dp else 48.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.snackBg).border(1.dp, Color(0x4D6B7782), RoundedCornerShape(12.dp))
             .testTag(DockTags.SNACK)
             .clickable(onClick = onTap)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        contentAlignment = Alignment.CenterStart,
-    ) { Txt(text, T.uiRegular, colors.snackInk) }
+            .padding(start = 16.dp, end = if (action != null) 4.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Txt(text, T.uiRegular, colors.snackInk, Modifier.weight(1f).padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        if (action != null) {
+            Box(
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = action.onClick).testTag(DockTags.SNACK_ACTION)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Txt(action.label, T.ui.copy(fontWeight = FontWeight.SemiBold), DarkColors.accentText) }
+        }
+    }
 }
+
+internal class SnackAction(val label: String, val onClick: () -> Unit)

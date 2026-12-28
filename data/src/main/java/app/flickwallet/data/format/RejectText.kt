@@ -1,9 +1,9 @@
 package app.flickwallet.data.format
 
 object RejectText {
-    private enum class Kind { FEE, NONCE, FUNDS, OTHER }
+    enum class Kind { FEE, NONCE, FUNDS, OTHER }
 
-    private fun kind(message: String?): Kind {
+    fun kind(message: String?): Kind {
         val m = message?.lowercase() ?: return Kind.OTHER
         return when {
             "base fee" in m || "fee too low" in m || "underpriced" in m -> Kind.FEE

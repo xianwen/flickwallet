@@ -1,33 +1,35 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
+
 object SpeedUpText {
-    const val STUCK_ROW = "Taking longer than usual"
-    fun stuckStatus(time: String) = "Taking longer than usual. Waiting since $time."
-    fun stuckRepeatStatus(time: String) = "Taking longer than usual. Sped up at $time."
-    const val SPEED_UP_LINE = "Speed up replaces it with a higher fee."
-    const val SPEED_UP = "Speed up"
-    const val BEHIND_STATUS = "Waits for your earlier send."
-    const val SPED_UP_LABEL = "Sped up"
-    const val SPEED_UP_LABEL = "Speed up"
-    const val NOT_NEEDED = "Not needed"
-    const val OLD_FEE = "Old fee"
-    const val NEW_FEE = "New fee"
-    const val REPLACE_NOTE = "This replaces your earlier send. You pay for only one of them."
-    fun bigFontLine(fee: String) = "Replaces your earlier send. New fee $fee"
-    const val OVER_LIMIT = "The new fee is above Flick Wallet's safety limit. Your send keeps waiting."
-    const val NO_ETH = "Not enough ETH to speed up. Your send keeps waiting."
-    const val NO_FEE = "Couldn't get a fee from Ethereum."
-    const val NOT_PENDING = "This send can't be sped up now."
-    const val LOADING_REASON = "Getting the new fee."
-    const val ALREADY_THROUGH = "Your send already went through. Nothing to speed up."
-    const val CHECKING = "Checking if your send went through."
-    const val BACK_TO_DETAILS = "Back to details"
-    const val RESULT_SPED = "Sped up"
-    const val RESULT_NOTHING = "Nothing to speed up"
-    const val RESULT_NOTHING_NOTE = "Your earlier send went through. This one cost nothing."
-    const val RESULT_NOTHING_CHECKING = "Checking which send went through."
-    const val RESULT_REFUSED = "Not sped up"
-    fun resultRefusedNote(reason: String) = "Ethereum refused the speed up: $reason. Your send is still waiting."
-    const val RESULT_STOPPED_NOTE = "Your phone stopped the speed up. Your send is still waiting."
-    const val PANE = "Review. Speed up"
+    val STUCK_ROW: String get() = AppText(R.string.speedup_stuck_row)
+    fun stuckStatus(time: String) = AppText(R.string.speedup_stuck_status, time)
+    fun stuckRepeatStatus(time: String) = AppText(R.string.speedup_stuck_repeat_status, time)
+    val SPEED_UP_LINE: String get() = AppText(R.string.speedup_speed_up_line)
+    val SPEED_UP: String get() = AppText(R.string.speedup_speed_up)
+    val BEHIND_STATUS: String get() = AppText(R.string.speedup_behind_status)
+    val SPED_UP_LABEL: String get() = AppText(R.string.speedup_sped_up_label)
+    val SPEED_UP_LABEL: String get() = AppText(R.string.speedup_speed_up_label)
+    val NOT_NEEDED: String get() = AppText(R.string.speedup_not_needed)
+    val OLD_FEE: String get() = AppText(R.string.speedup_old_fee)
+    val NEW_FEE: String get() = AppText(R.string.speedup_new_fee)
+    val REPLACE_NOTE: String get() = AppText(R.string.speedup_replace_note)
+    fun bigFontLine(fee: String) = AppText(R.string.speedup_big_font_line, fee)
+    val OVER_LIMIT: String get() = AppText(R.string.speedup_over_limit)
+    val NO_ETH: String get() = AppText(R.string.speedup_no_eth)
+    val NO_FEE: String get() = AppText(R.string.speedup_no_fee)
+    val NOT_PENDING: String get() = AppText(R.string.speedup_not_pending)
+    val LOADING_REASON: String get() = AppText(R.string.speedup_loading_reason)
+    val ALREADY_THROUGH: String get() = AppText(R.string.speedup_already_through)
+    val CHECKING: String get() = AppText(R.string.speedup_checking)
+    val BACK_TO_DETAILS: String get() = AppText(R.string.speedup_back_to_details)
+    val RESULT_SPED: String get() = AppText(R.string.speedup_result_sped)
+    val RESULT_NOTHING: String get() = AppText(R.string.speedup_result_nothing)
+    val RESULT_NOTHING_NOTE: String get() = AppText(R.string.speedup_result_nothing_note)
+    val RESULT_NOTHING_CHECKING: String get() = AppText(R.string.speedup_result_nothing_checking)
+    val RESULT_REFUSED: String get() = AppText(R.string.speedup_result_refused)
+    fun resultRefusedNote(reason: String) = AppText(R.string.speedup_result_refused_note, reason)
+    val RESULT_STOPPED_NOTE: String get() = AppText(R.string.speedup_result_stopped_note)
+    val PANE: String get() = AppText(R.string.speedup_pane)
 }

@@ -1,5 +1,8 @@
 package app.flickwallet.screens
 
+import app.flickwallet.model.SendWords
+import androidx.compose.ui.res.stringResource
+import app.flickwallet.R
 import java.math.BigInteger
 import android.app.Activity
 import android.content.ClipboardManager
@@ -59,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.format.AssetDisplay
+import app.flickwallet.data.format.forAsset
 import app.flickwallet.data.format.AssetLine
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.format.Money
@@ -113,7 +117,7 @@ object SendTags {
 }
 
 @Composable
-internal fun sendLines(model: AppModel): List<AssetLine> {
+internal fun sendLines(model: AppModel, scope: AssetId? = null): List<AssetLine> {
     val home by model.home.collectAsStateWithLifecycle()
     val pref by model.assetSort.collectAsStateWithLifecycle()
     val wallet by model.wallet.collectAsStateWithLifecycle()
@@ -123,8 +127,8 @@ internal fun sendLines(model: AppModel): List<AssetLine> {
     val entry = list.firstOrNull { it.id == wallet?.id }
     val h = home?.takeIf { it.walletId == wallet?.id } ?: return emptyList()
     val hidden = (pref ?: h.pref).hidden
-    return h.view.rows.filter { l ->
-        l.asset !in hidden && when (l.asset.chain) {
+    return h.view.assets.filter { l ->
+        l.asset.token !in hidden && (scope == null || l.asset.token == scope) && when (l.asset.chain) {
             ChainKind.BTC -> entry?.btcXpub != null
             ChainKind.SOLANA -> sol != null
             ChainKind.TRON -> tron != null
@@ -187,7 +191,7 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
         androidx.compose.runtime.withFrameNanos { }
         android.os.Trace.endAsyncSection("tap:send", 0)
     }
-    val lines = sendLines(model)
+    val lines = sendLines(model, p.scope)
     val display by model.display.collectAsStateWithLifecycle()
     val list by model.walletList.collectAsStateWithLifecycle()
     val wallet by model.wallet.collectAsStateWithLifecycle()
@@ -213,8 +217,8 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
     )
     val chip = status.chip
     Screen(
-        pane = "Send",
-        title = "Send",
+        pane = stringResource(R.string.send_title),
+        title = stringResource(R.string.send_title),
         gradient = true,
         actions = { if (testnet != null) { TestnetPill(TESTNET_PILL); Spacer(Modifier.width(12.dp)) } },
         chip = status.chipView,
@@ -226,7 +230,7 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
             val ui = form?.ui
             status.bottom()
             PrimaryButton(
-                "Review", {
+                stringResource(R.string.send_review), {
                     if (ui?.review == Route.Review) android.os.Trace.beginAsyncSection("tap:review", 0)
                     if (ui != null) nav.push(ui.review)
                 },
@@ -238,11 +242,11 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
         Section {
             if (list.size >= 2) wallet?.let { Txt(it.name, T.uiRegular, colors.ink2); Gap(8.dp) }
             val c = p.addr
-            val msg = SendPick.message(c, asset, p.fixed != null, rows, p.line, form?.chainError)
+            val msg = SendPick.message(c, asset, p.fixed != null, rows, p.line, form?.chainError, p.scope)
                 ?: form?.extraMessage
             Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Txt("To", T.uiRegular, colors.ink2, Modifier.weight(1f))
-                val verdict = form?.ownName?.let { "Your wallet, $it" } ?: SendPick.verdict(c, asset)
+                Txt(stringResource(R.string.label_to), T.uiRegular, colors.ink2, Modifier.weight(1f))
+                val verdict = form?.ownName?.let { stringResource(R.string.send_your_wallet, it) } ?: SendPick.verdict(c, asset)
                 if (verdict != null && msg?.error != true && form?.hideVerdict != true) {
                     Icon(Icons.Check, colors.accentText, 18.dp)
                     Spacer(Modifier.width(6.dp))
@@ -260,18 +264,18 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
         }
         if (asset == null) {
             Gap(8.dp)
-            AssetList(lines, rows, p, display)
+            AssetList(lines, rows, p, display, if (p.scope != null) RowFace.NETWORK else RowFace.ASSET)
         } else {
             Section {
                 Gap(12.dp)
                 val line = lines.firstOrNull { it.asset == asset }
-                ChosenAsset(asset, line, display[asset] ?: AssetDisplay.default(asset), p.canChange()) { p.reopen() }
+                ChosenAsset(asset, line, display.forAsset(asset), p.canChange()) { p.reopen() }
             }
             form?.ui?.let { ui ->
                 Section {
                     Column(Modifier.fillMaxWidth().bringIntoViewRequester(groupView).testTag(SendTags.AMOUNT_GROUP)) {
                         Gap(20.dp)
-                        Txt("Amount", T.uiRegular, colors.ink2)
+                        Txt(stringResource(R.string.label_amount), T.uiRegular, colors.ink2)
                         Gap(8.dp)
                         AmountGroup(ui, amountFocus, amtFocus, hideFee = chip != null) { amtFocus = it; if (it) amountHad[0] = true }
                     }
@@ -285,6 +289,7 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
 private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focused: Boolean, onFocus: (Boolean) -> Unit, activity: Activity) {
     val valid = p.addr is AddressClass.Valid
     val error = errorText != null
+    val recipientLabel = stringResource(R.string.send_recipient)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).sendBox(focused, error, colors)
             .testTag(SendTags.ADDRESS_BOX)
@@ -296,7 +301,7 @@ private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focus
             FlickTextField(
                 p.toText, { p.setTo(it) },
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { onFocus(it.isFocused) }.semantics {
-                    contentDescription = "Recipient"
+                    contentDescription = recipientLabel
                     if (errorText != null) error(errorText)
                 },
                 textStyle = T.body.copy(color = colors.ink),
@@ -314,7 +319,7 @@ private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focus
             }
         } else {
             Spacer(Modifier.width(8.dp))
-            IconButton(Icons.Close, "Clear recipient", { p.setTo("") })
+            IconButton(Icons.Close, stringResource(R.string.send_clear_recipient), { p.setTo("") })
         }
     }
 }
@@ -340,13 +345,13 @@ private fun PastePill(onClick: () -> Unit) {
         ) {
             Icon(Icons.Paste, colors.accentText, 16.dp)
             Spacer(Modifier.width(6.dp))
-            Txt("Paste", T.ui.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), colors.ink)
+            Txt(stringResource(R.string.action_paste), T.ui.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), colors.ink)
         }
     }
 }
 
 @Composable
-private fun AssetList(lines: List<AssetLine>, rows: List<SendRow>, p: SendPicker, display: Map<AssetId, AssetDisplay>) {
+private fun AssetList(lines: List<AssetLine>, rows: List<SendRow>, p: SendPicker, display: Map<AssetId, AssetDisplay>, face: RowFace) {
     val kind = (p.addr as? AddressClass.Valid)?.kind
     val shown = SendPick.shown(rows, p.listKind).map { it.asset }.toSet()
     Column(Modifier.fillMaxWidth()) {
@@ -359,7 +364,7 @@ private fun AssetList(lines: List<AssetLine>, rows: List<SendRow>, p: SendPicker
                 ) {
                     val row = rows.first { it.asset == l.asset }
                     Box(Modifier.testTag(SendTags.row(l.asset))) {
-                        AssetRow(l, display[l.asset] ?: AssetDisplay.default(l.asset), enabled = SendPick.selectable(row, kind)) { p.choose(l.asset) }
+                        AssetRow(l, display.forAsset(l.asset), face, enabled = SendPick.selectable(row, kind, rows)) { p.choose(l.asset) }
                     }
                 }
             }
@@ -371,9 +376,10 @@ private fun AssetList(lines: List<AssetLine>, rows: List<SendRow>, p: SendPicker
 private fun ChosenAsset(asset: AssetId, line: AssetLine?, display: AssetDisplay, chevron: Boolean, onTap: () -> Unit) {
     val name = line?.name ?: HomeFormat.name(asset)
     val v = line?.let { display.value(it) }
+    val changeLabel = stringResource(R.string.send_change_asset)
     Row(
         Modifier.testTag(SendTags.ASSET_BOX).fillMaxWidth().heightIn(min = 56.dp).sendBox(false, false, colors)
-            .then(if (chevron) Modifier.clickable(role = Role.Button, onClickLabel = "Change asset", onClick = onTap) else Modifier)
+            .then(if (chevron) Modifier.clickable(role = Role.Button, onClickLabel = changeLabel, onClick = onTap) else Modifier)
             .clearAndSetSemantics {
                 contentDescription = buildString {
                     append(HomeFormat.fullName(asset))
@@ -402,6 +408,7 @@ private fun ChosenAsset(asset: AssetId, line: AssetLine?, display: AssetDisplay,
 @Composable
 private fun AmountGroup(ui: AmountUi, focus: FocusRequester, focused: Boolean, hideFee: Boolean = false, onFocus: (Boolean) -> Unit) {
     val bad = ui.error != null || ui.over != null
+    val amountLabel = stringResource(R.string.send_amount_in, if (HomeFormat.network(ui.asset) != null) HomeFormat.fullName(ui.asset) else ui.asset.symbol)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).sendBox(focused, bad, colors).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -410,7 +417,7 @@ private fun AmountGroup(ui: AmountUi, focus: FocusRequester, focused: Boolean, h
             FlickTextField(
                 ui.text, ui.onText,
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).widthIn(min = 48.dp).focusRequester(focus).onFocusChanged { onFocus(it.isFocused) }.semantics {
-                    contentDescription = "Amount in ${if (HomeFormat.network(ui.asset) != null) HomeFormat.fullName(ui.asset) else ui.asset.symbol}"
+                    contentDescription = amountLabel
                     (ui.error ?: ui.overSpoken)?.let { error(it) }
                 },
                 textStyle = T.input.copy(color = colors.ink),
@@ -436,7 +443,7 @@ private fun AmountGroup(ui: AmountUi, focus: FocusRequester, focused: Boolean, h
                 ui.usd != null -> Txt(ui.usd, T.uiRegular, colors.ink2, Modifier.speaksAmount(ui.usd))
             }
         }
-        EndLink("Max", ui.onMax, enabled = ui.maxEnabled)
+        EndLink(stringResource(R.string.send_max), ui.onMax, enabled = ui.maxEnabled)
     }
     Box(Modifier.testTag(SendTags.FEE_LINE).fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
         when (val f = if (hideFee) FeeSlot.None else ui.fee) {
@@ -452,7 +459,7 @@ private fun AmountGroup(ui: AmountUi, focus: FocusRequester, focused: Boolean, h
                         }
                     }
                 }
-                f.retry?.let { EndLink("Try again", it) }
+                f.retry?.let { EndLink(stringResource(R.string.action_try_again), it) }
             }
         }
     }
@@ -494,8 +501,8 @@ private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: Str
     val reviewReason = when {
         f.recipient == null || token != null || f.amount == null || f.overBalance -> null
         quote is QuoteResult.FeeOverLimit -> SendText.FEE_OVER_LIMIT
-        quote is QuoteResult.WouldFail && quote.message.endsWith("is not on this network") -> "${quote.message}."
-        quote is QuoteResult.WouldFail -> "Would fail. Check the amount."
+        quote is QuoteResult.WouldFail && quote.message.endsWith("is not on this network") -> SendWords.of(quote.message)!!
+        quote is QuoteResult.WouldFail -> stringResource(R.string.send_would_fail)
         else -> null
     }
     val o = f.option
@@ -504,25 +511,25 @@ private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: Str
         f.recipient == null || feeSuppressed -> FeeSlot.None
         reviewReason != null -> FeeSlot.Line(reviewReason)
         o != null && !f.showsNoEthForFee -> FeeSlot.Line(f.feeLine(o))
-        o == null && f.quoting -> FeeSlot.Loading("Getting the fee")
+        o == null && f.quoting -> FeeSlot.Loading(stringResource(R.string.send_getting_fee))
         else -> FeeSlot.None
     }
     val own = f.ownWallet
-    val extra = if (p.address != null && token != null) SendPick.Message("${token.symbol} contract. Funds sent here are lost.", true) else null
+    val extra = if (p.address != null && token != null) SendPick.Message(stringResource(R.string.send_token_contract, token.symbol), true) else null
     val warns = if (p.address == null || token != null) emptyList() else listOfNotNull(
         SendText.SELF_SEND.takeIf { f.isOwnAddress },
-        "Contract address. Check it accepts ${f.asset.symbol}.".takeIf { f.okQuote?.recipientIsContract == true },
+        stringResource(R.string.send_contract_check, f.asset.symbol).takeIf { f.okQuote?.recipientIsContract == true },
     )
     val ui = AmountUi(
         asset = f.asset,
         text = f.amountText, onText = f::setAmount,
         error = when (val parsed = f.parsed) {
             is Money.Parsed.Invalid -> INVALID_AMOUNT
-            is Money.Parsed.TooPrecise -> "Max ${parsed.maxDigits} decimals"
+            is Money.Parsed.TooPrecise -> stringResource(R.string.send_max_decimals, parsed.maxDigits)
             else -> null
         },
-        over = if (f.overBalance) "Not enough ${f.asset.symbol}" else null,
-        overSpoken = if (f.overBalance) "Not enough ${f.asset.symbol}" else null,
+        over = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
+        overSpoken = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
         usd = f.amount?.let { a -> f.usd(a, f.asset)?.let { Money.usd(it) } },
         maxEnabled = f.spendable.signum() > 0,
         onMax = { f.max() },
@@ -560,7 +567,7 @@ private fun btcForm(model: AppModel, p: SendPicker, prefill: String?): ChainForm
     val loading = f.loadError == null && f.spendable == null && f.recipient != null
     val reviewReason = when {
         f.loadError != null -> null
-        loading -> "Getting coins and fees"
+        loading -> stringResource(R.string.send_getting_coins_fees)
         else -> f.planError
     }
     val over = f.spendable != null && f.overBalance
@@ -569,16 +576,16 @@ private fun btcForm(model: AppModel, p: SendPicker, prefill: String?): ChainForm
         text = f.amountText, onText = f::setAmount,
         error = when (f.parsed) {
             is Money.Parsed.Invalid -> INVALID_AMOUNT
-            is Money.Parsed.TooPrecise -> "Max 8 decimals"
+            is Money.Parsed.TooPrecise -> stringResource(R.string.send_max_decimals, 8)
             else -> null
         },
-        over = if (over) "Not enough BTC" else null,
-        overSpoken = if (over) "Not enough BTC" else null,
+        over = if (over) stringResource(R.string.send_not_enough, "BTC") else null,
+        overSpoken = if (over) stringResource(R.string.send_not_enough, "BTC") else null,
         usd = f.amount?.let { a -> f.usd(a)?.let { Money.usd(it) } },
         maxEnabled = f.spendable != null && f.recipient != null && f.balance.signum() > 0,
         onMax = { f.max() },
         fee = when {
-            loading -> FeeSlot.Loading("Getting coins and fees")
+            loading -> FeeSlot.Loading(stringResource(R.string.send_getting_coins_fees))
             f.loadError != null -> FeeSlot.None
             f.planError != null -> FeeSlot.Line(f.planError!!)
             else -> FeeSlot.None
@@ -598,9 +605,9 @@ private fun tronForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: St
     val loading = f.loadError == null && f.inputs == null && f.recipient != null
     val toSelf = p.address != null && f.isOwnAddress
     val reviewReason = when {
-        toSelf -> TronRefusal.TO_SELF
+        toSelf -> stringResource(R.string.send_own_cant_send)
         f.loadError != null -> null
-        loading -> "Getting fees"
+        loading -> stringResource(R.string.send_getting_fees)
         else -> f.planError
     }
     val plan = f.sendPlan()
@@ -612,16 +619,16 @@ private fun tronForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: St
         text = f.amountText, onText = f::setAmount,
         error = when (f.parsed) {
             is Money.Parsed.Invalid -> INVALID_AMOUNT
-            is Money.Parsed.TooPrecise -> "Max 6 decimals"
+            is Money.Parsed.TooPrecise -> stringResource(R.string.send_max_decimals, 6)
             else -> null
         },
-        over = if (f.overBalance) "Not enough ${f.asset.symbol}" else null,
-        overSpoken = if (f.overBalance) "Not enough ${f.asset.symbol}" else null,
+        over = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
+        overSpoken = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
         usd = if (model.net.showUsd) f.amount?.let { a -> UsdPrices.forSend(saved?.prices, f.asset, PricePair.TRX_USD, trxAnswer)?.let { Money.usdValue(a, f.asset, it) }?.let { Money.usd(it) } } else null,
         maxEnabled = f.inputs != null && f.recipient != null && f.balance.signum() > 0,
         onMax = { f.max() },
         fee = when {
-            loading -> FeeSlot.Loading("Getting fees")
+            loading -> FeeSlot.Loading(stringResource(R.string.send_getting_fees))
             toSelf -> FeeSlot.None
             f.loadError != null -> FeeSlot.None
             f.planError != null -> FeeSlot.Line(f.planError!!)
@@ -635,7 +642,7 @@ private fun tronForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: St
     )
     return ChainForm(
         ui, chainError = f.recipientError,
-        extraMessage = SendPick.Message(TronRefusal.TO_SELF, error = true).takeIf { toSelf },
+        extraMessage = SendPick.Message(stringResource(R.string.send_own_cant_send), error = true).takeIf { toSelf },
         hideVerdict = toSelf,
         ownName = f.ownWallet?.name?.takeIf { p.address != null && !f.isOwnAddress },
         reload = { f.load() },
@@ -664,26 +671,26 @@ private fun solanaForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: 
     val usd by model.amountUsd.collectAsStateWithLifecycle()
     val plan = f.sendPlan()
     val own = p.address != null && f.isOwnAddress
-    val error = if (own) "Your own address. Can't send." else f.planError?.takeUnless { f.unreachable }
-    val over = if (asset != AssetId.SOL && f.overBalance) "Not enough ${asset.symbol}" else null
+    val error = if (own) stringResource(R.string.send_own_cant_send) else f.planError?.takeUnless { f.unreachable }
+    val over = if (asset != AssetId.SOL && f.overBalance) stringResource(R.string.send_not_enough, asset.symbol) else null
     fun cost(units: BigInteger) = FeeModel.display(units,
         FeeAsset.SOL, FeePrices { usd.prices.answer(it.pair) }, true).text
-    val setup = f.setupCost?.let { "Account setup ${cost(it)}" }
+    val setup = f.setupCost?.let { stringResource(R.string.send_account_setup_cost, cost(it)) }
     val ui = AmountUi(
         asset, f.amountText, f::setAmount,
         error = when (f.parsed) {
             is Money.Parsed.Invalid -> INVALID_AMOUNT
-            is Money.Parsed.TooPrecise -> "Max ${asset.decimals} decimals"
+            is Money.Parsed.TooPrecise -> stringResource(R.string.send_max_decimals, asset.decimals)
             else -> null
         },
         over = over, overSpoken = over,
         usd = f.amount?.let { usd.usdValue(it, asset)?.let(Money::usd) },
         maxEnabled = !own && f.recipient != null && f.balance.signum() > 0, onMax = f::max,
         fee = when {
-            f.loading -> FeeSlot.Loading("Getting fees")
+            f.loading -> FeeSlot.Loading(stringResource(R.string.send_getting_fees))
             own || f.unreachable -> FeeSlot.None
             error != null -> FeeSlot.Line(error, second = setup, retry = f.retry)
-            plan != null -> FeeSlot.Line("Fee about ${cost(plan.fee)}", second = setup)
+            plan != null -> FeeSlot.Line(stringResource(R.string.fee_about, cost(plan.fee)), second = setup)
             else -> FeeSlot.None
         },
         canReview = f.canReview && p.address != null, reviewReason = error, review = Route.ChainReview,

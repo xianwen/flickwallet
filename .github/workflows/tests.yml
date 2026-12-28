@@ -1,0 +1,61 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust unit tests
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup component add clippy
+          rustc --version
+
+      - name: cargo test
+        working-directory: rust/core
+        run: cargo test --locked
+
+      - name: cargo clippy
+        working-directory: rust/core
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  apk:
+    name: Release APK and build checks
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/android-build-setup
+
+      - name: Build the unsigned release APK and run the build checks
+        run: ./gradlew --no-daemon --console=plain :app:assembleRelease :app:buildChecks -Pflick.unsigned=true
+
+      - name: APK digest
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"

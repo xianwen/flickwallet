@@ -1,5 +1,6 @@
 package app.flickwallet.observation
 
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -12,6 +13,7 @@ interface RefreshView<T : RefreshView<T>> {
     fun ended(wallet: Long, ok: Boolean): T
 }
 
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
 fun <S, T> StateFlow<S>.view(select: (S) -> T): StateFlow<T> = object : StateFlow<T> {
     override val value get() = select(this@view.value)
     override val replayCache get() = listOf(value)

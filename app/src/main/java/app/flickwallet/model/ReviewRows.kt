@@ -7,8 +7,8 @@ import app.flickwallet.ui.spokenAmount
 
 import app.flickwallet.data.format.AmountUsd
 object ReviewRows {
-    const val ESTIMATED_FEE = "Estimated fee"
-    const val MAX_FEE = "Max fee"
+    val ESTIMATED_FEE: String get() = AppText(app.flickwallet.R.string.fee_estimated)
+    val MAX_FEE: String get() = AppText(app.flickwallet.R.string.fee_max)
 
     data class Row(val label: String, val value: String, val spokenValue: String, val usd: String? = null)
 
@@ -23,11 +23,11 @@ object ReviewRows {
         return changes.map { row(it, usd) }
     }
 
-    fun label(a: AssetId): String = "${a.symbol} left"
+    fun label(a: AssetId): String = AppText(app.flickwallet.R.string.review_left, a.symbol)
 
     private fun row(c: Change, usd: (BigInteger, AssetId) -> java.math.BigDecimal?): Row {
         val left = c.balance?.let { (it - c.amount - c.fee).max(BigInteger.ZERO) }
         val value = left?.let { Money.amountWithUnit(it, c.asset) } ?: AmountUsd.DASH
-        return Row(label(c.asset), value, if (left == null) "not known yet" else spokenAmount(value), left?.let { usd(it, c.asset) }?.let(Money::usd))
+        return Row(label(c.asset), value, if (left == null) AppText(app.flickwallet.R.string.review_left_unknown_spoken) else spokenAmount(value), left?.let { usd(it, c.asset) }?.let(Money::usd))
     }
 }

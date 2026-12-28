@@ -1,0 +1,44 @@
+name: Android build setup
+description: JDK 17, Android SDK 37.2 with build-tools 36.0.0 and NDK 27.3.13750724, the Rust toolchain from rust-toolchain.toml, cargo-ndk 4.1.2, and the Rust crates from Cargo.lock.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - name: Android SDK packages
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$sdkmanager" --licenses > /dev/null || true
+        "$sdkmanager" --install 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;27.3.13750724' platform-tools > /dev/null
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+        echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+    - name: Rust toolchain and cargo-ndk
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install
+        rustc --version
+        cargo install --locked cargo-ndk@4.1.2
+        cargo ndk --version
+
+    - name: Gradle settings and Rust crates
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$HOME/.gradle"
+        printf '%s\n' org.gradle.daemon=false org.gradle.workers.max=3 \
+          'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8' \
+          kotlin.compiler.execution.strategy=in-process > "$HOME/.gradle/gradle.properties"
+        for _ in 1 2 3; do
+          if (cd rust/core && cargo fetch --locked); then exit 0; fi
+          sleep 20
+        done
+        echo "::error::cargo fetch failed"
+        exit 1

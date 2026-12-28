@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.*
 import java.math.BigInteger
 import kotlinx.coroutines.*
@@ -99,7 +100,7 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
                 when (val q = result.second) {
                     is PlanResult.Refused -> {
                         setupCost = q.setupCost
-                        loadError = q.reason
+                        loadError = SendWords.of(q.reason)
                         if (q.retryable) retry = { load(max) }
                     }
                     is PlanResult.Ok -> {
@@ -115,7 +116,7 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
             catch (e: Exception) {
                 if (model.online.value) fee(e.message ?: e.javaClass.simpleName)
                 unreachable = true
-                loadError = "Fee unavailable."
+                loadError = AppText(R.string.sol_fee_unavailable)
                 loading = false
                 delay(LOAD_RETRY_MS)
                 if (phase == null) load(max)

@@ -56,11 +56,11 @@ abstract class CargoNdkBuild : CargoTask() {
     fun build() {
         val ndk = sdkDir.get().asFile.resolve("ndk/${ndkVersion.get()}")
         check(ndk.resolve("source.properties").isFile) {
-            "NDK ${ndkVersion.get()} is not installed at $ndk (D520: the Rust core is built with the " +
+            "NDK ${ndkVersion.get()} is not installed at $ndk (the Rust core is built with the " +
                 "toolchain image's NDK). Install it: sdkmanager \"ndk;${ndkVersion.get()}\""
         }
         for (name in listOf("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")) {
-            check(System.getenv(name).isNullOrEmpty()) { "$name is set; unset it (D520: it would drop the path remap)" }
+            check(System.getenv(name).isNullOrEmpty()) { "$name is set; unset it (it would drop the path remap)" }
         }
         val triples = mapOf("arm64-v8a" to "AARCH64_LINUX_ANDROID", "x86_64" to "X86_64_LINUX_ANDROID")
         val home = File(cargoHome.get()).absolutePath

@@ -1,0 +1,5 @@
+- Spanish and Brazilian Portuguese, following the phone's language (some screens are still in English).
+- USDT and USDC show as one line, with Send and Receive by network.
+- Add wallet in Settings > Wallets and Edit accounts, rename accounts and wallets, and drag wallets into a new order.
+- New About section in Settings. The daily update check is always on.
+- New design for Create and Import Wallet. Import checks your first five accounts and lists the ones in use before you tap Done.

@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -144,7 +145,7 @@ sealed class ChainSendFlow<P : SendPlan>(
 
     protected abstract fun refreshAfterSend()
 
-    @Volatile private var padLine: String? = null
+    @Volatile private var padLine: SendText.Target? = null
 
     private fun pipeline(): SendPipeline<P> = model.sendPipeline(
         adapter(), entry.id, { padLine }, { keyInvalidated = true },
@@ -173,8 +174,8 @@ sealed class ChainSendFlow<P : SendPlan>(
         val pipeline = pipeline()
         var stored: SignOutcome.Stored<P>? = null
         try {
-            padLine = SendText.padLine(r.amount, r.asset, r.to)
-            when (val o = pipeline.sign(r, "Send ${amountLabel(r.amount, r.asset)}")) {
+            padLine = SendText.target(r.amount, r.asset, r.to)
+            when (val o = pipeline.sign(r, AppText(R.string.review_send_amount, amountLabel(r.amount, r.asset)))) {
                 is SignOutcome.Stored -> stored = o
                 is SignOutcome.NothingSent -> {
                     sendError = SendText.nothingSent(o.why, o.error)
@@ -196,7 +197,7 @@ sealed class ChainSendFlow<P : SendPlan>(
             phase = try {
                 when (pipeline.broadcast(st)) {
                     is BroadcastResult.Accepted -> Phase.Sent(st.signed.id)
-                    is BroadcastResult.Rejected -> Phase.Failed("Rejected. Nothing sent.")
+                    is BroadcastResult.Rejected -> Phase.Failed(AppText(R.string.outcome_rejected_nothing_sent))
                     BroadcastResult.NoAnswer -> Phase.Failed(SendText.STILL_SENDING)
                 }
             } catch (e: CoreFailure) {
@@ -204,7 +205,7 @@ sealed class ChainSendFlow<P : SendPlan>(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Phase.Failed(e.message ?: "Not sent.")
+                Phase.Failed(e.message ?: AppText(R.string.outcome_not_sent_dot))
             }
             refreshAfterSend()
         }
@@ -239,7 +240,7 @@ sealed class ChainSendFlow<P : SendPlan>(
 internal fun <P : SendPlan> AppModel.sendPipeline(
     adapter: SendAdapter<P>,
     walletId: Long,
-    padLine: () -> String?,
+    padLine: () -> SendText.Target?,
     onInvalidated: () -> Unit,
     session: SessionGuard<P>,
     afterSign: (WalletSecret) -> Unit,
@@ -255,7 +256,7 @@ internal fun <P : SendPlan> AppModel.sendPipeline(
             markKeyInvalidated()
         }
     },
-    authorize = { title -> gate.unlock(title, padLine(), PadKind.SEND, bar = "Send") },
+    authorize = { title -> padLine().let { t -> gate.unlock(title, t?.let(SendText::padLine), PadKind.SEND, bar = AppText(R.string.send_title), send = t) } },
     session = session,
     network = coreNetwork,
     signer = signerDispatcher,

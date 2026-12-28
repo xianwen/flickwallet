@@ -8,6 +8,17 @@ import app.flickwallet.ui.AddressForm
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.Dir
 import app.flickwallet.ui.CoinIcon
+import app.flickwallet.ui.Icon
+import app.flickwallet.ui.OptionSheet
+import app.flickwallet.ui.SheetOption
+import app.flickwallet.ui.LocalCoinRing
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import app.flickwallet.model.ActivityFilter
+import app.flickwallet.model.ActivityFilters
+import app.flickwallet.model.AddressKind
+import app.flickwallet.model.SendPick
+import app.flickwallet.data.format.forAsset
 import app.flickwallet.ui.SheetHandle
 import app.flickwallet.ui.RoundAction
 import app.flickwallet.ui.RowDivider
@@ -393,37 +404,51 @@ internal fun AssetBalance(v: AssetDisplay.Value) {
 private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     val pull = LocalPull.current
     val asTab = asset == null
+    val token = asset?.token
     val home by model.home.collectAsStateWithLifecycle()
-    val list = if (asset == null) {
+    val list = if (token == null) {
         val all by model.activityAll.collectAsStateWithLifecycle()
         val active by model.wallet.collectAsStateWithLifecycle()
         all?.takeIf { it.first == active?.id }?.second ?: androidx.compose.runtime.remember(active?.id) { model.lastRowsOf(null) }
     } else {
-        androidx.compose.runtime.remember(asset) { model.assetRows(asset) }.collectAsStateWithLifecycle(androidx.compose.runtime.remember(asset) { model.lastRowsOf(asset) }).value
+        androidx.compose.runtime.remember(token) { model.assetRows(token) }.collectAsStateWithLifecycle(androidx.compose.runtime.remember(token) { model.lastRowsOf(token) }).value
     }
-    var expanded by androidx.compose.runtime.saveable.rememberSaveable(model.wallet.value?.id, asset, stateSaver = ExpandedSaver) {
+    val line = token?.let { t -> home?.view?.rows?.firstOrNull { it.asset == t } }
+    val networks = line?.parts?.map { it.asset } ?: listOfNotNull(token)
+    var networkName by androidx.compose.runtime.saveable.rememberSaveable(model.wallet.value?.id, token) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val network = networkName?.let(AssetId::stored)?.takeIf { it in networks }
+    val scope = network?.let { listOf(it) } ?: networks
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(model.wallet.value?.id, token, stateSaver = ExpandedSaver) {
         androidx.compose.runtime.mutableStateOf(emptySet<String>())
     }
-    val items = androidx.compose.runtime.remember(list.items, expanded) { ActivityItems.flatten(list.items, expanded) }
+    val listItems = if (network == null) list.items else androidx.compose.runtime.remember(list, network) {
+        ActivityItems.filtered(list.rows, list.hidden, ActivityFilter(asset = network), System.currentTimeMillis())
+    }
+    val items = androidx.compose.runtime.remember(listItems, expanded) { ActivityItems.flatten(listItems, expanded) }
     val form = addressForm(
         androidx.compose.runtime.remember(items) { items.mapNotNull { (it as? ActivityItem.Tx)?.row } },
         LocalConfiguration.current.screenWidthDp.dp - Shapes.gutter * 2 - 52.dp, AddressFormMemo.ASSET,
     )
-    val line = asset?.let { a -> home?.view?.rows?.firstOrNull { it.asset == a } }
     val display by model.display.collectAsStateWithLifecycle()
-    val chipScope = asset?.let { setOf(it.chain) }
+    val chipScope = token?.let { networks.map { it.chain }.toSet() }
     val (screenStatus, chip) = rememberScreenChip(model, chipScope)
     var statusSheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var networkSheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) { model.readOnScreenOpen() }
-    val sendChip = asset?.let { StatusChips.chip(screenStatus, null, ChipPlace.SEND, it.chain) }
+    val sendFixed = line?.parts?.let { parts -> (parts.filter { it.spendable.signum() > 0 }.singleOrNull() ?: parts.singleOrNull())?.asset } ?: token?.takeIf { !it.shared }
+    val sendChip = token?.let {
+        if (sendFixed != null) StatusChips.chip(screenStatus, null, ChipPlace.SEND, sendFixed.chain) else StatusChips.chip(screenStatus, null, ChipPlace.SEND_PICKER)
+    }
     val reason = homeSendReason(home?.sendReason, sendChip)
     val openReceive = rememberReceiveSheet(nav, model)
     val history by model.history.collectAsStateWithLifecycle()
     val running by model.historyRunning.collectAsStateWithLifecycle()
     val loading = HistoryText.of(history, running, System.currentTimeMillis())
     val online by model.online.collectAsStateWithLifecycle()
-    val slot = HistoryText.slot(!list.isEmpty, if (asset == null) screenStatus?.chains else screenStatus?.let { s -> listOfNotNull(s.of(asset.chain)) })
-    val title = asset?.let(HomeFormat::fullName) ?: "Activity"
+    val hasRows = if (network == null) !list.isEmpty else listItems.isNotEmpty()
+    val slot = HistoryText.slot(hasRows, if (token == null) screenStatus?.chains else screenStatus?.let { s -> scope.mapNotNull { s.of(it.chain) } })
+    val empty = if (token != null && network != null) SendPick.noneOn(token, AddressKind.of(network.chain)) else HistoryText.EMPTY
+    val title = token?.let(HomeFormat::name) ?: "Activity"
     if (statusSheet) ScreenStatusSheet(model, chipScope, chip, fromSend = false, onClose = { statusSheet = false }, onServers = {
         statusSheet = false
         nav.push(Route.Endpoints)
@@ -431,18 +456,19 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
         statusSheet = false
         pull()
     })
+    if (networkSheet) NetworkSheet(networks, network, { networkName = it?.name }) { networkSheet = false }
     Screen(
-        pane = asset?.symbol ?: "Activity", title = title, onBack = { nav.back() }, scroll = false, gradient = true, listFade = true,
+        pane = token?.symbol ?: "Activity", title = title, onBack = { nav.back() }, scroll = false, gradient = true, listFade = true,
         chip = chip?.let { c -> { StatusChipView(c, { statusSheet = true }) } },
     ) {
         ScreenRefreshAnnouncer(model, chipScope)
         val sheetBg = if (asTab) Modifier else Modifier.background(colors.sunk)
         PullRefreshBox(refreshing = home?.refreshing == true, onRefresh = { pull() }, Modifier.fillMaxSize(), enabled = home != null, busyDisc = false) {
         LazyColumn(Modifier.fillMaxSize(), state = if (asTab) model.activityList else androidx.compose.foundation.lazy.rememberLazyListState()) {
-            if (asset != null) item(key = "head", contentType = "head") {
+            if (token != null) item(key = "head", contentType = "head") {
                 Section {
                     if (line != null) {
-                        AssetBalance((display[line.asset] ?: AssetDisplay.default(line.asset)).detail(line))
+                        AssetBalance(display.forAsset(line.asset).detail(line))
                         val pending = line.inFlightUnits.removePrefix(", ")
                         if (pending.isNotEmpty()) Txt(pending, T.body, colors.warn, Modifier.speaksAmount(pending))
                     }
@@ -452,9 +478,19 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally)) {
-                    RoundAction("Send", Icons.ArrowUpRight, { nav.push(Route.Send(asset, fixed = true)) }, primary = true, enabled = reason == null, disabledReason = reason, iconSize = 12.dp)
-                    RoundAction("Receive", Icons.ArrowDownLeft, { openReceive(asset.chain) }, iconSize = 12.dp,
+                    RoundAction("Send", Icons.ArrowUpRight, {
+                        nav.push(if (sendFixed != null) Route.Send(sendFixed, fixed = true) else Route.Send(token = token))
+                    }, primary = true, enabled = reason == null, disabledReason = reason, iconSize = 12.dp)
+                    RoundAction("Receive", Icons.ArrowDownLeft, { openReceive(networks) }, iconSize = 12.dp,
                         enabled = !SendReasons.receiveOff(reason), disabledReason = reason?.takeIf { SendReasons.receiveOff(it) })
+                }
+                if (line != null && line.networks.isNotEmpty()) {
+                    Gap(8.dp)
+                    androidx.compose.runtime.CompositionLocalProvider(LocalCoinRing provides colors.page) {
+                        line.networks.forEach { part ->
+                            AssetRow(part, display.forAsset(part.asset), RowFace.NETWORK, onClick = null)
+                        }
+                    }
                 }
             }
             item(key = "sheet-top", contentType = "sheet-top") {
@@ -462,7 +498,16 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
                     Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)).then(sheetBg),
                 ) {
                     if (!asTab) SheetHandle() else Spacer(Modifier.height(8.dp))
-                    if (asset != null) Heading("Activity", T.title, Modifier.padding(horizontal = Shapes.gutter, vertical = 8.dp))
+                    if (token != null) Row(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter), verticalAlignment = Alignment.CenterVertically) {
+                        Heading("Activity", T.title, Modifier.weight(1f).padding(vertical = 8.dp))
+                        if (networks.size > 1) FilterChip(
+                            label = network?.let { ActivityFilters.network(it) } ?: ActivityFilterText.ALL_NETWORKS,
+                            said = "${ActivityFilterText.NETWORK}: ${network?.let { ActivityFilters.network(it) } ?: ActivityFilterText.ALL_NETWORKS}",
+                            on = network != null, clearSaid = ActivityFilterText.CLEAR_NETWORK,
+                            onOpen = { networkSheet = true }, onClear = { networkName = null },
+                            modifier = Modifier.testTag(ActivityFilterTags.NETWORK_CHIP),
+                        )
+                    }
                     val slotModifier = Modifier.fillMaxWidth().heightIn(min = SLOT_HEIGHT).testTag(ActivityTags.STATE).padding(horizontal = Shapes.gutter, vertical = 12.dp)
                     when (slot) {
                         HistoryText.Slot.LOADING -> Row(
@@ -470,7 +515,7 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
                             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
                         ) { LoadingArc() }
                         HistoryText.Slot.EMPTY -> Row(slotModifier, verticalAlignment = Alignment.CenterVertically) {
-                            Txt(HistoryText.EMPTY, T.body, colors.ink2)
+                            Txt(empty, T.body, colors.ink2)
                         }
                         HistoryText.Slot.UNAVAILABLE -> Row(slotModifier, verticalAlignment = Alignment.CenterVertically) {
                             UnavailableLine({ pull() }, online = online)
@@ -482,11 +527,31 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
             activityItems(items, expanded, { k -> expanded = if (k in expanded) expanded - k else expanded + k }, form) { id -> nav.push(Route.TxDetail(id)) }
             item(key = "sheet-end", contentType = "sheet-end") {
                 Column(Modifier.fillMaxWidth().then(sheetBg).padding(bottom = 24.dp)) {
-                    if (asset?.chain.let { it == null || it == ChainKind.ETH } && HistoryText.footer(!list.isEmpty, history, loading, model.historyOn)) HistoryLoading(loading, online)
+                    if ((token == null || scope.any { it.chain == ChainKind.ETH }) && HistoryText.footer(hasRows, history, loading, model.historyOn)) HistoryLoading(loading, online)
                 }
                 NavBarSpace()
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun NetworkSheet(networks: List<AssetId>, chosen: AssetId?, onPick: (AssetId?) -> Unit, onClose: () -> Unit) {
+    OptionSheet(ActivityFilterText.NETWORK, onClose = onClose) { close ->
+        SheetOption(
+            selected = chosen == null,
+            onClick = { onPick(null); close() },
+            said = ActivityFilterText.ALL_NETWORKS,
+            lead = { Box(Modifier.size(32.dp).clip(CircleShape).background(colors.mutedBg), contentAlignment = Alignment.Center) { Icon(StackIcon, colors.ink, 18.dp) } },
+        ) { Txt(ActivityFilterText.ALL_NETWORKS, T.body, colors.ink) }
+        networks.forEach { a ->
+            SheetOption(
+                selected = chosen == a,
+                onClick = { onPick(a); close() },
+                said = HomeFormat.fullName(a),
+                lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp, ring = colors.raised) },
+            ) { Txt(ActivityFilters.network(a), T.body, colors.ink, maxLines = 1) }
         }
     }
 }
@@ -596,7 +661,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     )
     val body = DetailBody(
         title = title,
-        coin = t.asset.symbol,
+        coin = HomeFormat.coin(t.asset),
         dir = dir,
         amount = if (unsent != null) detailAmount(t) else signedAmount(out, t),
         unit = t.asset.symbol,

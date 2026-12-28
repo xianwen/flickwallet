@@ -1,0 +1,4 @@
+- Flick Wallet is now available in Spanish and Brazilian Portuguese.
+- Flick Wallet checks once a day for a new version.
+- Redesigned Create Wallet and Import Wallet flow.
+- Rename accounts and wallets in place.

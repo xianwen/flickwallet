@@ -1,5 +1,9 @@
 package app.flickwallet.screens
 
+import app.flickwallet.model.WalletLabels
+import androidx.compose.ui.res.stringResource
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import android.app.Activity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,7 +90,7 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
     val amt = spec.amount
     val phase = f.phase
     val reviewed = f.sendPlan()
-    val label = "Send ${f.amountLabel(amt)}"
+    val label = stringResource(R.string.review_send_amount, f.amountLabel(amt))
     val la = f.lookAlike?.let { m -> ReviewLookAlike(to, m, f.ownAddress, f.sentTo, f.chain) { a -> f.walletAt(a)?.name } }
     var armed by remember { mutableStateOf(false) }
     val leave = {
@@ -95,8 +99,8 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
     }
     val status = rememberSendStatus(model, f.chain, onRefresh = { f.reload() }, shown = phase == null, read = f)
     ReviewFrame(
-        pane = "Review",
-        title = if (phase is ChainSendFlow.Phase.Sent) "Sent" else "Review",
+        pane = stringResource(R.string.review_title),
+        title = stringResource(if (phase is ChainSendFlow.Phase.Sent) R.string.outcome_sent else R.string.review_title),
         status = status,
         signing = { phase is ChainSendFlow.Phase.Signing },
         onBack = { if (phase != null) leave() else nav.back() },
@@ -107,7 +111,7 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
             when (phase) {
                 is ChainSendFlow.Phase.Sent, is ChainSendFlow.Phase.Failed -> {
                     (phase as? ChainSendFlow.Phase.Failed)?.let { Txt(it.message, T.uiRegular, colors.danger); Gap(8.dp) }
-                    ButtonPair("View activity", { leave(); model.openActivity(nav) }, "Done", { leave() })
+                    ButtonPair(stringResource(R.string.outcome_view_activity), { leave(); model.openActivity(nav) }, stringResource(R.string.action_done), { leave() })
                 }
                 else -> if (status.unavailable != null) {
                     PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, round = true, unavailable = status.unavailable, onUnavailable = status.blocked)
@@ -128,22 +132,22 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
             val usd = @Composable { spec.usd?.let { u -> Txt(u, T.body, colors.ink2, Modifier.speaksAmount(u)) } }
             if (spec.usdFirst) usd()
             when (phase) {
-                ChainSendFlow.Phase.Signing -> { Gap(8.dp); Txt("Sending", T.body, colors.ink2) }
-                is ChainSendFlow.Phase.Sent -> { Gap(8.dp); Txt("Sent, pending", T.body, colors.accentText) }
+                ChainSendFlow.Phase.Signing -> { Gap(8.dp); Txt(stringResource(R.string.outcome_sending), T.body, colors.ink2) }
+                is ChainSendFlow.Phase.Sent -> { Gap(8.dp); Txt(stringResource(R.string.outcome_sent_pending), T.body, colors.accentText) }
                 else -> {}
             }
             if (!spec.usdFirst) usd()
             Gap(24.dp)
             LookAlikeNote(la)
-            ReviewToLabel("To, ${spec.chainName} address", if (la == null && !f.isOwnAddress) f.ownWallet?.name else null)
+            ReviewToLabel(stringResource(R.string.review_to_address, spec.chainName), if (la == null && !f.isOwnAddress) f.ownWallet?.name else null)
             Gap(8.dp)
             AddressBlock(to, bright = la == null, highlight = la?.groups.orEmpty().toSet())
             ReviewToNotes(la, f.isOwnAddress, known = to in f.sentTo || f.ownWallet != null)
         }
         Gap(16.dp)
         Card(rowPad = 16.dp) {
-            if (model.walletList.value.size >= 2) LabelValue("From", f.entry.name, centered = true)
-            LabelValue("Network", DetailRows.network(f.chain, model.coreNetwork), centered = true)
+            if (model.walletList.value.size >= 2) LabelValue(stringResource(R.string.label_from), WalletLabels.withWallet(f.entry, model.groupsNow.value), centered = true)
+            LabelValue(stringResource(R.string.label_network), DetailRows.network(f.chain, model.coreNetwork), centered = true)
             spec.cardRows.forEach { r ->
                 if (r.value == null) LabelValue(r.label, AmountUsd.DASH, centered = true)
                 else LabelValue(r.label, r.value, valueSuffix = r.suffix, suffixSpoken = r.suffixSpoken, spoken = r.spoken, live = true, centered = true,
@@ -174,7 +178,7 @@ private fun btcReviewSpec(f: BtcSendFlow): ReviewSpec? {
         chainName = "Bitcoin",
         fee = {
             Gap(20.dp)
-            Section { Txt("Fee", T.title, colors.ink, Modifier.semantics { heading() }) }
+            Section { Txt(stringResource(R.string.label_fee), T.title, colors.ink, Modifier.semantics { heading() }) }
             Gap(8.dp)
             FeeTierCard(
                 SendText.TRANSACTION_FEE,
@@ -252,9 +256,9 @@ private fun solanaReviewSpec(f: SolanaSendFlow, model: AppModel): ReviewSpec? {
     }
     return ReviewSpec(
         amount = amt, usd = usd.usdValue(amt, f.asset)?.let(Money::usd), usdFirst = true, chainName = "Solana",
-        cardRows = if (p == null) listOf(ReviewRow("Fee", null)) else buildList {
-            add(row("Fee", p.fee))
-            if (p.rent.signum() > 0) add(row("Account setup", p.rent))
+        cardRows = if (p == null) listOf(ReviewRow(stringResource(R.string.label_fee), null)) else buildList {
+            add(row(AppText(R.string.label_fee), p.fee))
+            if (p.rent.signum() > 0) add(row(AppText(R.string.send_account_setup), p.rent))
         },
         leftAfter = p?.let {
             ReviewRows.leftAfter(f.asset, f.balance, amt, AssetId.SOL, f.sol, p.cost) { units, asset ->

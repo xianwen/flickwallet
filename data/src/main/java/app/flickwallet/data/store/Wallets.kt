@@ -20,6 +20,7 @@ data class WalletEntry(
     val groupId: Long? = null,
     val hidden: Boolean = false,
     val keyMismatch: Boolean = false,
+    val groupPosition: Long? = null,
 )
 
 data class WalletTotals(val balances: Map<AssetId, BalanceRow>, val inFlight: List<TxRow>)
@@ -43,13 +44,17 @@ class Wallets(private val store: Store) {
     suspend fun all(): List<WalletEntry> = store.read(::readAll)
 
     private fun readAll(db: SQLiteDatabase): List<WalletEntry> =
-        db.rawQuery("SELECT id, name, address, account_index, phrase_id, position, btc_xpub, btc_address, group_id, hidden, key_mismatch FROM wallets ORDER BY position, id", null).use { c ->
+        db.rawQuery(
+            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position " +
+                "FROM wallets w LEFT JOIN wallet_group g ON g.id = w.group_id ORDER BY w.position, w.id",
+            null,
+        ).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     add(
                         WalletEntry(
                             id = c.getLong(0),
-                            name = if (c.isNull(1)) "Wallet ${c.getLong(0)}" else c.getString(1),
+                            name = if (c.isNull(1)) WalletRules.defaultAccountName(if (c.isNull(3)) null else c.getInt(3)) else c.getString(1),
                             address = if (c.isNull(2)) null else c.getString(2),
                             accountIndex = if (c.isNull(3)) null else c.getInt(3),
                             phraseId = if (c.isNull(4)) null else c.getString(4),
@@ -59,6 +64,7 @@ class Wallets(private val store: Store) {
                             groupId = if (c.isNull(8)) null else c.getLong(8),
                             hidden = c.getInt(9) != 0,
                             keyMismatch = c.getInt(10) != 0,
+                            groupPosition = if (c.isNull(11)) null else c.getLong(11),
                         ),
                     )
                 }
@@ -287,10 +293,12 @@ object WalletRules {
         return List(size.coerceAtLeast(0)) { nextAccountIndex(taken, funded).also { taken += it } }
     }
 
-    fun poolAccountName(index: Int, existingOnPhone: Collection<String>): String {
-        val taken = existingOnPhone.map { it.trim().lowercase() }.toSet()
+    fun poolAccountName(index: Int, existingInWallet: Collection<String>): String {
+        val taken = existingInWallet.map { it.trim().lowercase() }.toSet()
         return generateSequence(index + 1) { it + 1 }.map { "Account $it" }.first { it.lowercase() !in taken }
     }
+
+    fun defaultAccountName(accountIndex: Int?): String = "Account ${(accountIndex ?: 0) + 1}"
 
     private val WALLET_N = Regex("^Wallet (\\d+)$", RegexOption.IGNORE_CASE)
 

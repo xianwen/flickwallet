@@ -171,42 +171,59 @@ internal fun SortDropdown(mode: AssetSort.Mode, onPick: (AssetSort.Mode) -> Unit
     }
 }
 
+enum class RowFace {
+    ASSET, TOKEN, NETWORK;
+
+    fun coin(a: AssetId): String = if (this == TOKEN) HomeFormat.token(a) else HomeFormat.coin(a)
+
+    fun name(a: AssetId): String = when (this) {
+        NETWORK -> HomeFormat.network(a) ?: HomeFormat.name(a)
+        ASSET, TOKEN -> HomeFormat.name(a)
+    }
+
+    fun network(a: AssetId): String? = if (this == ASSET) HomeFormat.network(a) else null
+
+    fun said(a: AssetId): String = if (this == TOKEN) HomeFormat.name(a) else HomeFormat.fullName(a)
+}
+
 @Composable
-fun AssetRow(line: AssetLine, display: AssetDisplay, enabled: Boolean = true, onClick: () -> Unit) {
+fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASSET, enabled: Boolean = true, onClick: (() -> Unit)?) {
     val stack = LocalConfiguration.current.fontScale >= 1.5f
     val v = display.value(line)
     val note = line.inFlight.removePrefix(", ")
+    val name = face.name(line.asset)
+    val network = face.network(line.asset)
     val said = buildString {
-        append(fullName(line)).append(", ")
+        append(face.said(line.asset)).append(", ")
         append(spokenValue(v))
         if (note.isNotEmpty()) append(". ").append(spokenAmount(note))
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .then(if (enabled) Modifier else Modifier.alpha(0.45f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .clearAndSetSemantics {
                 contentDescription = said
-                role = Role.Button
+                if (onClick != null) role = Role.Button
                 if (!enabled) disabled()
             }
             .padding(horizontal = if (LocalInCard.current) Shapes.cardPad else Shapes.gutter, vertical = 8.dp),
         verticalAlignment = if (stack) Alignment.Top else Alignment.CenterVertically,
     ) {
-        CoinIcon(HomeFormat.coin(line.asset))
+        CoinIcon(face.coin(line.asset))
         Spacer(Modifier.width(12.dp))
         if (stack) {
             Column(Modifier.weight(1f)) {
-                AssetName(line.name, HomeFormat.network(line.asset))
+                AssetName(name, network)
                 if (note.isNotEmpty()) Txt(note, T.meta, colors.warn)
                 Value(v, TextAlign.Start, home = true)
             }
         } else {
             NameAndValue(
-                line.name,
+                name,
                 name = {
                     Column {
-                        AssetName(line.name, HomeFormat.network(line.asset))
+                        AssetName(name, network)
                         if (note.isNotEmpty()) Txt(note, T.meta, colors.warn)
                     }
                 },
@@ -216,8 +233,6 @@ fun AssetRow(line: AssetLine, display: AssetDisplay, enabled: Boolean = true, on
         }
     }
 }
-
-internal fun fullName(line: AssetLine) = HomeFormat.network(line.asset)?.let { "${line.name} on $it" } ?: line.name
 
 @Composable
 internal fun NameAndValue(nameText: String, name: @Composable () -> Unit, value: @Composable () -> Unit, modifier: Modifier = Modifier) {

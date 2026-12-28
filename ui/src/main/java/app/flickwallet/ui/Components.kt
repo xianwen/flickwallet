@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,7 +59,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -151,6 +151,7 @@ fun Screen(
     moreHint: Boolean = false,
     listFade: Boolean = false,
     chip: (@Composable () -> Unit)? = null,
+    scrollState: androidx.compose.foundation.ScrollState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val back = onSystemBack ?: onBack
@@ -171,13 +172,13 @@ fun Screen(
             )
             Spacer(Modifier.height(8.dp))
         }
-        val scrollState = rememberScrollState()
-        val more by remember { androidx.compose.runtime.derivedStateOf { moreHint && scroll && scrollState.canScrollForward } }
+        val scrolled = scrollState ?: rememberScrollState()
+        val more by remember { androidx.compose.runtime.derivedStateOf { moreHint && scroll && scrolled.canScrollForward } }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Column(
                 Modifier.fillMaxSize()
                     .then(if (bottom != null) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)
-                    .then(if (scroll) Modifier.verticalScroll(scrollState) else Modifier),
+                    .then(if (scroll) Modifier.verticalScroll(scrolled) else Modifier),
             ) {
                 content()
                 if (scroll) NavBarSpace()
@@ -249,6 +250,7 @@ private fun TopBar(back: @Composable () -> Unit, title: @Composable () -> Unit, 
 
 @Composable
 internal fun NavBarFade(modifier: Modifier = Modifier) {
+    if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) return
     val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val page = colors.page
     Box(
@@ -288,9 +290,18 @@ fun PrimaryButton(
     unavailable: String? = null,
     onUnavailable: (() -> Unit)? = null,
 ) {
-    val bg = if (danger) colors.dangerSoft else colors.accent
-    val fg = if (danger) colors.danger else Color.White
-    ButtonBox(text, onClick, modifier, enabled, bg, fg, null, icon, disabledReason, if (enabled) 1f else 0.38f, iconSize = iconSize, round = round, unavailable = unavailable, onUnavailable = onUnavailable)
+    val bg = when {
+        !enabled -> colors.sunk
+        danger -> colors.dangerSoft
+        else -> colors.accent
+    }
+    val fg = when {
+        !enabled -> colors.ink3
+        danger -> colors.danger
+        else -> Color.White
+    }
+    val rim = if (enabled) null else BorderStroke(1.dp, colors.line)
+    ButtonBox(text, onClick, modifier, enabled, bg, fg, rim, icon, disabledReason, iconSize = iconSize, round = round, unavailable = unavailable, onUnavailable = onUnavailable)
 }
 
 @Composable
@@ -323,7 +334,6 @@ private fun ButtonBox(
     border: BorderStroke?,
     icon: ImageVector?,
     disabledReason: String?,
-    alpha: Float = 1f,
     onClickLabel: String? = null,
     iconSize: Dp = 20.dp,
     round: Boolean = false,
@@ -333,7 +343,7 @@ private fun ButtonBox(
     val shape = RoundedCornerShape(if (round) Shapes.pill else Shapes.button)
     val blocked = !enabled && unavailable != null && onUnavailable != null
     Row(
-        modifier.heightIn(min = 52.dp).androidx_alpha(alpha).clip(shape).background(bg).then(if (border != null) Modifier.border(border, shape) else Modifier)
+        modifier.heightIn(min = 52.dp).clip(shape).background(bg).then(if (border != null) Modifier.border(border, shape) else Modifier)
             .clickable(enabled = enabled || blocked, onClickLabel = onClickLabel, role = Role.Button, onClick = if (blocked) onUnavailable!! else onClick)
             .semantics {
                 if (blocked) stateDescription = "unavailable, $unavailable"
@@ -350,8 +360,6 @@ private fun ButtonBox(
         Txt(text, T.ui.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center), fg)
     }
 }
-
-private fun Modifier.androidx_alpha(a: Float) = if (a < 1f) this.then(Modifier.alpha(a)) else this
 
 @Composable
 fun LinkButton(text: String, onClick: () -> Unit, color: Color = colors.accentText, enabled: Boolean = true, modifier: Modifier = Modifier) {
@@ -608,11 +616,12 @@ private fun RowTileBox(tone: TileTone, mark: String, content: @Composable (Color
 }
 
 @Composable
-fun NavRow(title: String, value: String? = null, onClick: () -> Unit, titleColor: Color = colors.ink, chevron: Boolean = true, sub: String? = null, valueColor: Color = colors.ink2, leading: (@Composable () -> Unit)? = null) {
+fun NavRow(title: String, value: String? = null, onClick: (() -> Unit)?, titleColor: Color = colors.ink, chevron: Boolean = true, sub: String? = null, valueColor: Color = colors.ink2, leading: (@Composable () -> Unit)? = null, modifier: Modifier = Modifier) {
     val inCard = LocalInCard.current
     val stack = androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= 1.5f
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth().then(modifier).heightIn(min = 56.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) { })
             .padding(horizontal = if (inCard) LocalCardPad.current else Shapes.gutter, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1015,6 +1024,7 @@ fun Sheet(
     centred: Boolean = false,
     titleLead: (@Composable () -> Unit)? = null,
     titleContent: (@Composable RowScope.() -> Unit)? = null,
+    plain: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -1135,14 +1145,19 @@ fun Sheet(
                         if (centred) SheetGrip(Modifier.padding(top = 8.dp))
                         else Box(Modifier.padding(top = 10.dp).width(36.dp).height(4.dp).clip(CircleShape).background(colors.handle))
                     }
-                } else if (centred) {
-                    Box(Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.TopCenter) { SheetGrip(Modifier.padding(top = 8.dp)) }
+                } else if (centred || plain) {
+                    Box(Modifier.fillMaxWidth().height(if (plain) 12.dp else 20.dp), contentAlignment = Alignment.TopCenter) { SheetGrip(Modifier.padding(top = 8.dp)) }
                 } else {
                     Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
                         Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(colors.handle))
                     }
                 }
-                if (centred) {
+                if (plain) {
+                    Heading(
+                        title, T.title.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                        Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = Shapes.gutter, top = 6.dp),
+                    )
+                } else if (centred) {
                     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Txt(
                             title, T.bodyMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),

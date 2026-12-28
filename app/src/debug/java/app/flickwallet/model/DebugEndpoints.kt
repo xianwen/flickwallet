@@ -72,4 +72,12 @@ object DebugEndpoints {
 
     fun priceRoutes(default: Map<PricePair, List<PriceSource>>): Map<PricePair, List<PriceSource>> =
         priceRoutesForTest ?: if (rpcUrl != null) emptyMap() else default
+
+    @Volatile var updateLatestForTest: (suspend () -> String)? = null
+
+    suspend fun updateLatest(default: suspend () -> String): String {
+        updateLatestForTest?.let { return it() }
+        if (rpcUrl != null || android.os.Build.FINGERPRINT == "robolectric") throw java.io.IOException("no update feed in tests")
+        return default()
+    }
 }

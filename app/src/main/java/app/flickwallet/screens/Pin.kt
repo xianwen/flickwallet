@@ -1,5 +1,8 @@
 package app.flickwallet.screens
 
+import androidx.compose.ui.res.stringResource
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipboardManager
@@ -123,40 +126,40 @@ import app.flickwallet.model.KeyGate
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
 object PinText {
-    const val SET = "Set PIN"
-    const val CONFIRM = "Confirm PIN"
-    const val WEAK = "Too easy to guess"
-    const val MISMATCH = "PINs don't match"
-    const val ENTER = "Enter PIN"
+    val SET: String get() = AppText(R.string.pin_set)
+    val CONFIRM: String get() = AppText(R.string.pin_confirm)
+    val WEAK: String get() = AppText(R.string.pin_weak)
+    val MISMATCH: String get() = AppText(R.string.pin_mismatch)
+    val ENTER: String get() = AppText(R.string.pin_enter)
 
-    const val ENTER_OLD = "Enter old PIN"
-    const val WRONG = "Wrong PIN"
-    const val WRONG_LAST_FREE = "Wrong PIN. 1 try before a wait"
-    const val FORGOT = "Forgot PIN?"
-    const val CHECK = "Check your PIN"
-    const val SKIP = "Skip"
-    const val STORAGE = "Can't check PIN. Free up storage."
-    const val UNUSABLE = "Can't check PIN"
-    const val UNLOCK_TITLE = "Unlock Flick Wallet"
-    const val USE_PIN = "Use Flick PIN"
-    const val PHRASE = "Enter your phrase"
-    const val USE_OLD = "Use old PIN"
+    val ENTER_OLD: String get() = AppText(R.string.pin_enter_old)
+    val WRONG: String get() = AppText(R.string.pin_wrong)
+    val WRONG_LAST_FREE: String get() = AppText(R.string.pin_wrong_last_free)
+    val FORGOT: String get() = AppText(R.string.pin_forgot)
+    val CHECK: String get() = AppText(R.string.pin_check)
+    val SKIP: String get() = AppText(R.string.pin_skip)
+    val STORAGE: String get() = AppText(R.string.pin_storage)
+    val UNUSABLE: String get() = AppText(R.string.pin_unusable)
+    val UNLOCK_TITLE: String get() = AppText(R.string.pin_unlock_title)
+    val USE_PIN: String get() = AppText(R.string.pin_use_pin)
+    val PHRASE: String get() = AppText(R.string.phrase_enter)
+    val USE_OLD: String get() = AppText(R.string.pin_use_old)
 
-    const val NOT_RESET = "PIN not reset. Try Forgot PIN again."
+    val NOT_RESET: String get() = AppText(R.string.pin_not_reset)
 
     fun wait(ms: Long): String {
         val s = (ms + 999) / 1000
-        if (s < 3600) return "Try again in ${s / 60}:${"%02d".format(s % 60)}"
-        return "Try again in ${(s + 3599) / 3600} h"
+        if (s < 3600) return AppText(R.string.pin_wait_minutes, s / 60, s % 60)
+        return AppText(R.string.pin_wait_hours, (s + 3599) / 3600)
     }
 
     fun wrong(count: Int): String = if (count == PinLimiter.FREE - 1) WRONG_LAST_FREE else WRONG
 
     fun sheetTitle(req: PadRequest): Pair<String, String?> {
         if (req.kind == PadKind.UNLOCK) return UNLOCK_TITLE to null
-        val line = req.line
-        if (req.kind == PadKind.SEND && line != null && " to " in line) {
-            return "Send ${line.substringBefore(" to ")}" to "to ${line.substringAfter(" to ")}"
+        val send = req.send
+        if (req.kind == PadKind.SEND && send != null) {
+            return AppText(R.string.review_send_amount, send.amount) to AppText(R.string.send_sheet_to, send.ending)
         }
         return req.title to null
     }
@@ -229,8 +232,9 @@ private fun Dots(entered: Int, error: Boolean, shaking: Boolean, shakeX: Float) 
         pulse.animateTo(1.25f, tween(60, easing = FastOutSlowInEasing))
         pulse.animateTo(1f, tween(60, easing = FastOutSlowInEasing))
     }
+    val dotsSaid = stringResource(R.string.pin_dots_spoken, entered)
     Row(
-        Modifier.testTag(PinTags.DOTS).clearAndSetSemantics { contentDescription = "$entered of 6 entered" }
+        Modifier.testTag(PinTags.DOTS).clearAndSetSemantics { contentDescription = dotsSaid }
             .graphicsLayer { translationX = shakeX.dp.toPx() },
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -247,12 +251,13 @@ private fun Dots(entered: Int, error: Boolean, shaking: Boolean, shakeX: Float) 
 }
 
 @Composable
-private fun StepDots(step: Int) {
+internal fun StepDots(step: Int, of: Int = 2) {
+    val said = stringResource(R.string.pin_step_spoken, step, of)
     Row(
-        Modifier.height(8.dp).clearAndSetSemantics { contentDescription = "Step $step of 2" },
+        Modifier.height(8.dp).clearAndSetSemantics { contentDescription = said },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        for (s in 1..2) {
+        for (s in 1..of) {
             val look = if (s == step) Modifier.background(colors.accentText) else Modifier.border(1.5.dp, colors.ink3, CircleShape)
             Box(Modifier.size(8.dp).clip(CircleShape).then(look))
         }
@@ -272,6 +277,7 @@ private fun KeyCell(
     clearAll: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val clearAllLabel = stringResource(R.string.pin_clear_all)
     Box(
         Modifier.size(size.cellWidth, if (bottomRow) size.bottomCellHeight else size.cellHeight)
             .testTag(tag)
@@ -281,7 +287,7 @@ private fun KeyCell(
                 role = Role.Button
                 if (enabled) {
                     onClick { onClick(); true }
-                    if (clearAll != null) customActions = listOf(CustomAccessibilityAction("Clear all") { clearAll(); true })
+                    if (clearAll != null) customActions = listOf(CustomAccessibilityAction(clearAllLabel) { clearAll(); true })
                 } else {
                     disabled()
                 }
@@ -333,7 +339,7 @@ internal fun PinPad(
     links: List<Pair<String, () -> Unit>> = emptyList(),
     digitsOn: Boolean = true,
     onFingerprint: (() -> Unit)? = null,
-    fingerprintLabel: String = "Fingerprint",
+    fingerprintLabel: String = stringResource(R.string.pin_fingerprint),
     lockCircle: Boolean = false,
     step: Int? = null,
     topTitle: String? = null,
@@ -452,7 +458,7 @@ internal fun PinPad(
                         }
                         DigitKey(0, bottomRow = true)
                         KeyCell(
-                            size, true, "Delete", PinTags.BACKSPACE, canDelete, ::delete,
+                            size, true, stringResource(R.string.pin_delete), PinTags.BACKSPACE, canDelete, ::delete,
                             Modifier.onTouchDown(::delete, ::clearAll), fill = false, clearAll = ::clearAll,
                         ) { Icon(Icons.Backspace, if (canDelete) colors.ink else colors.ink3, 28.dp) }
                     }
@@ -774,12 +780,13 @@ internal fun PhraseEntry(
     var pasted by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val n = field.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
-    val counter = if (n <= 12) "$n of 12 words" else if (n <= 24) "$n of 24 words" else "$n words"
+    val phraseLabel = stringResource(R.string.recovery_phrase)
+    val counter = stringResource(if (n <= 12) R.string.phrase_count_of_12 else if (n <= 24) R.string.phrase_count_of_24 else R.string.phrase_count, n)
     Screen(
         pane = heading,
         onBack = onBack,
         bottom = {
-            PrimaryButton("Continue", {
+            PrimaryButton(stringResource(R.string.action_continue), {
                 busy = true
                 scope.launch {
                     error = onSubmit(field.text)
@@ -801,7 +808,7 @@ internal fun PhraseEntry(
                     field,
                     { field = it; error = null },
                     Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics {
-                        contentDescription = "Recovery phrase"
+                        contentDescription = phraseLabel
                         error?.let { error(it) }
                     },
                     textStyle = T.body.copy(color = colors.ink),
@@ -815,7 +822,7 @@ internal fun PhraseEntry(
             Gap(12.dp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt(counter, T.uiRegular, colors.ink2, Modifier.weight(1f))
-                SecondaryButton("Paste", {
+                SecondaryButton(stringResource(R.string.action_paste), {
                     val cm = activity.getSystemService(ClipboardManager::class.java)
                     val text = cm.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString() ?: ""
                     field = TextFieldValue(text, TextRange(text.length))
@@ -839,7 +846,7 @@ internal fun PhraseEntry(
 }
 
 @Composable
-internal fun SetPinRoute(nav: Nav, model: AppModel, purpose: Route.SetPinPurpose) {
+internal fun SetPinRoute(nav: Nav, model: AppModel, purpose: Route.SetPinPurpose, activity: Activity) {
     val owner = LocalLifecycleOwner.current
     val view = LocalView.current
     if (purpose == Route.SetPinPurpose.CHANGE) {
@@ -855,12 +862,30 @@ internal fun SetPinRoute(nav: Nav, model: AppModel, purpose: Route.SetPinPurpose
         }
     }
     when (purpose) {
-        Route.SetPinPurpose.CREATE, Route.SetPinPurpose.IMPORT -> SetPinSteps(
+        Route.SetPinPurpose.CREATE -> SetPinSteps(
+            onBack = { model.dropPendingPin(); nav.back() },
+            onDone = { pin ->
+                model.holdPin(pin)
+                when (val r = model.createNow(activity)) {
+                    AppModel.SaveResult.Ok -> {
+                        PinHaptics.confirm(view)
+                        nav.reset(Route.Home)
+                        null
+                    }
+                    AppModel.SaveResult.Cancelled -> {
+                        nav.back()
+                        null
+                    }
+                    is AppModel.SaveResult.Failed -> r.message
+                }
+            },
+        )
+        Route.SetPinPurpose.IMPORT -> SetPinSteps(
             onBack = { model.dropPendingPin(); nav.back() },
             onDone = { pin ->
                 model.holdPin(pin)
                 PinHaptics.confirm(view)
-                nav.replaceTop(if (purpose == Route.SetPinPurpose.CREATE) Route.Backup else Route.Import())
+                nav.replaceTop(Route.Import())
                 null
             },
         )
@@ -930,17 +955,17 @@ internal fun UpdateScreen(model: AppModel, activity: Activity) {
         return
     }
     Screen(
-        pane = "Locked",
+        pane = stringResource(R.string.locked_pane),
         scroll = false,
         gradient = true,
         onSystemBack = { activity.finish() },
-        bottom = { PrimaryButton(if (started) "Continue" else "Unlock", { prompts() }, Modifier.fillMaxWidth()) },
+        bottom = { PrimaryButton(stringResource(if (started) R.string.action_continue else R.string.locked_unlock), { prompts() }, Modifier.fillMaxWidth()) },
     ) {
         Spacer(Modifier.weight(1f))
         Section {
             Box(Modifier.size(72.dp).clip(CircleShape).background(colors.mutedBg), contentAlignment = Alignment.Center) { Icon(Icons.Lock, colors.ink) }
             Gap(16.dp)
-            Heading("Flick Wallet")
+            Heading(stringResource(R.string.app_name))
             Gap(32.dp)
         }
     }
@@ -952,7 +977,7 @@ internal fun RekeyScreen(nav: Nav, model: AppModel, activity: Activity) {
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val stranded by model.stranded.collectAsStateWithLifecycle()
     PhraseEntry(
-        heading = "Enter ${wallet?.name ?: "your"}'s phrase".replace("your's", "your"),
+        heading = wallet?.name?.let { stringResource(R.string.phrase_enter_named, it) } ?: PinText.PHRASE,
         activity = activity,
         onBack = { nav.back() },
         onSubmit = { text -> model.rekey(activity, text).also { if (it == null) nav.back() } },

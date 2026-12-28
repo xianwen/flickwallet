@@ -1,5 +1,8 @@
 package app.flickwallet.screens
 
+import androidx.compose.ui.res.stringResource
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,22 +68,25 @@ import app.flickwallet.ui.shortAddress
 
 import app.flickwallet.Clipboard
 import app.flickwallet.core.ChainKind
+import app.flickwallet.data.format.HomeFormat
+import app.flickwallet.data.model.AssetId
+import app.flickwallet.ui.OptionSheet
 import app.flickwallet.nav.Route
 data class ChainAddress(val chain: ChainKind, val name: String, val symbol: String, val address: String, val forLine: String, val clipLabel: String) {
     val tag: String get() = chain.name.lowercase()
 }
 
-private class ReceiveChain(val chain: ChainKind, val name: String, val symbol: String, val forLine: String, val clipLabel: String)
+private class ReceiveChain(val chain: ChainKind, val name: String, val symbol: String, val forLine: String, val clipLabel: Int)
 
 private val RECEIVE_CHAINS = listOf(
-    ReceiveChain(ChainKind.BTC, "Bitcoin", "BTC", "For BTC", "Bitcoin address"),
-    ReceiveChain(ChainKind.ETH, "Ethereum", "ETH", "For ETH, USDT and USDC on Ethereum", "Ethereum address"),
-    ReceiveChain(ChainKind.TRON, "Tron", "TRX", "For TRX and USDT on Tron", "Tron address"),
-    ReceiveChain(ChainKind.SOLANA, "Solana", "SOL", "For SOL, USDC and USDT on Solana", "Solana address"),
+    ReceiveChain(ChainKind.BTC, "Bitcoin", "BTC", "For BTC", R.string.send_address_btc),
+    ReceiveChain(ChainKind.ETH, "Ethereum", "ETH", "For ETH, USDT and USDC on Ethereum", R.string.send_address_eth),
+    ReceiveChain(ChainKind.TRON, "Tron", "TRX", "For TRX and USDT on Tron", R.string.send_address_tron),
+    ReceiveChain(ChainKind.SOLANA, "Solana", "SOL", "For SOL, USDC and USDT on Solana", R.string.send_address_sol),
 )
 
 fun chainAddresses(byChain: Map<ChainKind, String?>): List<ChainAddress> =
-    RECEIVE_CHAINS.mapNotNull { c -> byChain[c.chain]?.let { ChainAddress(c.chain, c.name, c.symbol, it, c.forLine, c.clipLabel) } }
+    RECEIVE_CHAINS.mapNotNull { c -> byChain[c.chain]?.let { ChainAddress(c.chain, c.name, c.symbol, it, c.forLine, AppText(c.clipLabel)) } }
 
 @Composable
 private fun walletAddresses(model: AppModel, id: Long, eth: String): Map<ChainKind, String?> {
@@ -117,7 +123,7 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
     var sheet by remember { mutableStateOf<ChainKind?>(null) }
     val chains = chainAddresses(walletAddresses(model, w.id, w.address))
     Screen(
-        pane = "Receive", title = "Receive", onBack = { nav.back() }, gradient = true,
+        pane = stringResource(R.string.receive), title = stringResource(R.string.receive), onBack = { nav.back() }, gradient = true,
         actions = { if (testnet != null) { TestnetPill(testnet); Spacer(Modifier.width(12.dp)) } },
     ) {
         if (list.size >= 2) Section { Txt(w.name, T.uiRegular, colors.ink2); Gap(8.dp) }
@@ -128,7 +134,7 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
     }
 }
 
-internal const val TESTNET_PILL = "Testnet"
+internal val TESTNET_PILL: String get() = AppText(R.string.testnet_pill)
 
 internal fun testnetPill(testnetRowValue: String?): String? = testnetRowValue?.let { TESTNET_PILL }
 
@@ -142,17 +148,19 @@ internal fun TestnetPill(text: String, modifier: Modifier = Modifier) {
 private val COPIED_WASH = Brush.horizontalGradient(listOf(Color(0x125CC59F), Color(0x085CC59F)))
 
 @Composable
-private fun ReceiveRow(c: ChainAddress, onQr: () -> Unit) {
+private fun ReceiveRow(c: ChainAddress, coin: String = c.symbol, ring: Color = colors.page, onQr: () -> Unit) {
     val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
     var copies by remember { mutableStateOf(0) }
     LaunchedEffect(copies) { if (copies > 0) { delay(COPIED_MS); copied = false } }
+    val copiedText = stringResource(R.string.receive_copied)
+    val copySaid = stringResource(R.string.receive_copy_ending, c.clipLabel, c.address.takeLast(4))
     val copy = {
         Clipboard.copyPublic(view.context, c.clipLabel, c.address)
         copied = true
         copies++
         @Suppress("DEPRECATION")
-        if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility("Copied")
+        if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility(copiedText)
     }
     val big = LocalConfiguration.current.fontScale >= 1.5f
     Row(
@@ -163,22 +171,22 @@ private fun ReceiveRow(c: ChainAddress, onQr: () -> Unit) {
             Modifier.weight(1f).heightIn(min = 60.dp).testTag(ReceiveTags.row(c.tag))
                 .clickable(role = Role.Button) { copy() }
                 .clearAndSetSemantics {
-                    contentDescription = "Copy ${c.clipLabel}, ending ${c.address.takeLast(4)}"
+                    contentDescription = copySaid
                     role = Role.Button
-                    if (copied) stateDescription = "Copied"
+                    if (copied) stateDescription = copiedText
                     onClick { copy(); true }
                 }
                 .padding(start = Shapes.gutter, top = 6.dp, bottom = 6.dp, end = 12.dp),
             verticalAlignment = if (big) Alignment.Top else Alignment.CenterVertically,
         ) {
-            CoinIcon(c.symbol, ring = colors.page)
+            CoinIcon(coin, ring = ring)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Txt(c.name, T.body, colors.ink, Modifier.weight(1f, fill = false))
                     if (copied) {
                         Spacer(Modifier.width(10.dp))
-                        Txt("Copied", T.uiRegular, colors.accentText, maxLines = 1)
+                        Txt(copiedText, T.uiRegular, colors.accentText, maxLines = 1)
                     }
                 }
                 Txt(shortAddress(c.address).replace("…", "…​"), T.meta, colors.ink2)
@@ -186,10 +194,10 @@ private fun ReceiveRow(c: ChainAddress, onQr: () -> Unit) {
         }
         Row(Modifier.padding(end = 8.dp, top = if (big) 6.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RowAction(
-                if (copied) Icons.Check else Icons.Copy, if (copied) colors.accentText else colors.ink, "Copy ${c.clipLabel}",
-                ReceiveTags.copy(c.tag), state = if (copied) "Copied" else null, onClick = copy,
+                if (copied) Icons.Check else Icons.Copy, if (copied) colors.accentText else colors.ink, stringResource(R.string.receive_copy, c.clipLabel),
+                ReceiveTags.copy(c.tag), state = if (copied) copiedText else null, onClick = copy,
             )
-            RowAction(Icons.Qr, colors.ink, "Show ${c.name} QR code", ReceiveTags.qr(c.tag), onClick = onQr)
+            RowAction(Icons.Qr, colors.ink, stringResource(R.string.receive_show_qr, c.name), ReceiveTags.qr(c.tag), onClick = onQr)
         }
     }
 }
@@ -209,17 +217,33 @@ private fun RowAction(icon: androidx.compose.ui.graphics.vector.ImageVector, tin
 }
 
 @Composable
-fun rememberReceiveSheet(nav: Nav, model: AppModel): (chain: ChainKind) -> Unit {
+fun rememberReceiveSheet(nav: Nav, model: AppModel): (assets: List<AssetId>) -> Unit {
     var open by remember { mutableStateOf<ChainKind?>(null) }
+    var token by remember { mutableStateOf<List<AssetId>>(emptyList()) }
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val w = wallet
     if (w != null) {
-        chainAddresses(walletAddresses(model, w.id, w.address)).firstOrNull { it.chain == open }?.let { c ->
-            ReceiveQrSheet(w.name, c, testnetPill(model.net.testnetRowValue)) { open = null }
+        val chains = chainAddresses(walletAddresses(model, w.id, w.address))
+        val testnet = testnetPill(model.net.testnetRowValue)
+        token.firstOrNull()?.let { first ->
+            OptionSheet(stringResource(R.string.receive_title, first.symbol), onClose = { token = emptyList() }) { close ->
+                token.forEach { a ->
+                    chains.firstOrNull { it.chain == a.chain }?.let { c ->
+                        ReceiveRow(c, HomeFormat.coin(a), colors.raised) { open = c.chain; close() }
+                    }
+                }
+            }
+        }
+        chains.firstOrNull { it.chain == open }?.let { c ->
+            ReceiveQrSheet(w.name, c, testnet) { open = null }
         }
     }
-    return { chain ->
-        if (!model.keysMatch(model.activeId)) nav.push(Route.Receive) else open = chain
+    return { assets ->
+        when {
+            !model.keysMatch(model.activeId) -> nav.push(Route.Receive)
+            assets.map { it.chain }.distinct().size > 1 -> token = assets
+            else -> open = assets.firstOrNull()?.chain
+        }
     }
 }
 
@@ -348,20 +372,22 @@ private fun CopyRow(c: ChainAddress, coin: Int) {
     val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(2_000); copied = false } }
+    val copiedText = stringResource(R.string.receive_copied)
+    val copySaid = stringResource(R.string.receive_copy_ending, c.clipLabel, c.address.takeLast(4))
     val copy = {
         Clipboard.copyPublic(view.context, c.clipLabel, c.address)
         copied = true
         @Suppress("DEPRECATION")
-        if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility("Copied")
+        if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility(copiedText)
     }
     val big = LocalConfiguration.current.fontScale >= 1.5f
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp)
             .clickable(role = Role.Button) { copy() }
             .clearAndSetSemantics {
-                contentDescription = "Copy ${c.clipLabel}, ending ${c.address.takeLast(4)}"
+                contentDescription = copySaid
                 role = Role.Button
-                if (copied) stateDescription = "Copied"
+                if (copied) stateDescription = copiedText
                 onClick { copy(); true }
             }
             .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -374,7 +400,7 @@ private fun CopyRow(c: ChainAddress, coin: Int) {
                 Txt(c.name, T.body)
                 if (copied) {
                     Spacer(Modifier.width(10.dp))
-                    Txt("Copied", T.uiRegular, colors.accentText)
+                    Txt(copiedText, T.uiRegular, colors.accentText)
                 }
             }
             Txt(shortAddress(c.address), T.uiRegular)

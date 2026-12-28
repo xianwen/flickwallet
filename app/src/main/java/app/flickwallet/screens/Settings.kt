@@ -4,12 +4,10 @@ import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.PrimaryButton
 import android.app.Activity
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -19,9 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +41,6 @@ import app.flickwallet.ui.RowTile
 import app.flickwallet.ui.TileTone
 import app.flickwallet.ui.Screen
 import app.flickwallet.ui.Section
-import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
@@ -64,13 +59,14 @@ import app.flickwallet.ui.NavBarSpace
 import app.flickwallet.ui.Sheet
 import app.flickwallet.ui.ToggleRow
 object SettingsTags {
-    const val FOOTER = "settings-footer"
+    const val VERSION = "settings-version"
     const val FINALITY = "settings-finality-sheet"
     const val LOCK_SHEET = "settings-lock-sheet"
     const val ASSETS_CARD = "settings-assets-card"
     const val WALLETS_CARD = "settings-wallets-card"
     const val GENERAL_CARD = "settings-general-card"
     const val ADVANCED_CARD = "settings-advanced-card"
+    const val ABOUT_CARD = "settings-about-card"
 }
 
 @Composable
@@ -101,6 +97,9 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
         }
     }
     val health by model.endpointStatus.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { model.updates.resetManual() }
+    val update by model.updates.state.collectAsStateWithLifecycle()
+    var updateCopied by remember { mutableStateOf(false) }
     Screen(pane = "Settings", title = "Settings", onBack = { nav.back() }) {
         SettingsContent(
             assetsValue = assetsValue,
@@ -110,10 +109,18 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
             notifications = { NotificationsRow(model) },
             onAssets = { nav.push(Route.Assets) },
             onWallet = { id -> nav.push(Route.Wallet(id)) },
+            onAddWallet = { nav.push(Route.AddWallet) },
             onLock = { lockSheet = true },
             onEndpoints = { nav.push(Route.Endpoints) },
-            onFooterLongPress = { if (finality != null) finalitySheet = true },
+            onVersionLongPress = { if (finality != null) finalitySheet = true },
             pinRows = { PinRows(nav, model, activity, lock == LockTimeout.OFF) },
+            updateRows = {
+                UpdateRows(
+                    update, updateCopied,
+                    onCheck = { model.updates.checkNow() },
+                    onOpen = { if (!openSite(activity)) updateCopied = true },
+                )
+            },
         )
         NavBarSpace()
     }
@@ -163,10 +170,12 @@ internal fun SettingsContent(
     notifications: @Composable () -> Unit,
     onAssets: () -> Unit,
     onWallet: (Long) -> Unit,
+    onAddWallet: () -> Unit,
     onLock: () -> Unit,
     onEndpoints: () -> Unit,
-    onFooterLongPress: () -> Unit,
+    onVersionLongPress: () -> Unit,
     pinRows: @Composable () -> Unit = {},
+    updateRows: (@Composable () -> Unit)? = null,
 ) {
     Gap(16.dp)
     Card(tag = SettingsTags.ASSETS_CARD) {
@@ -179,6 +188,7 @@ internal fun SettingsContent(
                 val l = SettingsWallets.letter(name)
                 NavRow(name, onClick = { onWallet(id) }, leading = { if (l != null) RowTile(l) else RowTile(Icons.Wallet) })
             }
+            NavRow("Add wallet", onClick = onAddWallet, leading = { RowTile(Icons.Plus) })
         }
     }
     GroupTitle("General")
@@ -200,19 +210,29 @@ internal fun SettingsContent(
             leading = { RowTile(Icons.Endpoints, tone) },
         )
     }
-    VersionFooter(onLongPress = onFooterLongPress)
+    GroupTitle("About")
+    Card(tag = SettingsTags.ABOUT_CARD) {
+        updateRows?.invoke()
+        VersionRow(onLongPress = onVersionLongPress)
+    }
 }
 
 @Composable
-internal fun VersionFooter(onLongPress: () -> Unit) {
-    val press by androidx.compose.runtime.rememberUpdatedState(onLongPress)
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter).padding(top = 8.dp).heightIn(min = 48.dp)
-            .testTag(SettingsTags.FOOTER)
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { press() }) }
-            .semantics(mergeDescendants = true) { onLongClick("Finality check") { press(); true } },
-        contentAlignment = Alignment.CenterStart,
-    ) { Txt("Flick Wallet ${BuildConfig.VERSION_NAME}", T.uiRegular, colors.ink2) }
+internal fun VersionRow(onLongPress: () -> Unit) {
+    var dialog by remember { mutableStateOf(false) }
+    NavRow(
+        "Version", BuildConfig.VERSION_NAME, onClick = null, chevron = false,
+        leading = { RowTile(Icons.Info) },
+        modifier = Modifier.testTag(SettingsTags.VERSION)
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = "Version info",
+                onLongClickLabel = "Finality check",
+                onLongClick = onLongPress,
+                onClick = { dialog = true },
+            ),
+    )
+    if (dialog) VersionDialog(onDismiss = { dialog = false })
 }
 
 object SettingsWallets {

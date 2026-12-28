@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import androidx.compose.ui.res.stringResource
+import app.flickwallet.R
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
@@ -44,7 +46,7 @@ private fun NothingSentLines(sendError: String?, keyInvalidated: Boolean) {
         Gap(8.dp)
     }
     if (keyInvalidated) {
-        Txt("Enter phrase to send.", T.uiRegular, colors.ink)
+        Txt(stringResource(R.string.review_enter_phrase), T.uiRegular, colors.ink)
         Gap(8.dp)
     }
 }

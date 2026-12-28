@@ -35,10 +35,20 @@ data class AssetLine(
     val sending: Boolean = false,
     val stored: Boolean = true,
     val priceAtMs: Long? = null,
+    val networks: List<AssetLine> = emptyList(),
+    val partial: Boolean = false,
 ) {
-    val underOne: Boolean get() = AssetSort.underOne(read = !unread && stored, zero = spendable.signum() == 0, usd = usdValue, busy = busy)
+    init {
+        require(networks.all { it.networks.isEmpty() }) { "A network line of ${asset.name} has network lines" }
+    }
 
-    val underOneSettled: Boolean get() = AssetSort.underOne(read = !unread && stored, zero = spendable.signum() == 0, usd = usdValue, busy = false)
+    private val read: Boolean get() = !unread && !partial && stored
+
+    val underOne: Boolean get() = AssetSort.underOne(read = read, zero = spendable.signum() == 0, usd = usdValue, busy = busy)
+
+    val underOneSettled: Boolean get() = AssetSort.underOne(read = read, zero = spendable.signum() == 0, usd = usdValue, busy = false)
+
+    val parts: List<AssetLine> get() = networks.ifEmpty { listOf(this) }
 
     val underOneUntilMs: Long get() = when {
         !underOne -> 0L
@@ -53,7 +63,9 @@ data class HomeView(
     val rows: List<AssetLine>,
     val loading: Boolean,
     val allZero: Boolean,
-)
+) {
+    val assets: List<AssetLine> get() = rows.flatMap { it.parts }
+}
 
 object HomeFormat {
     const val PRICE_HIDE_MS = 7L * 24 * 3600 * 1000
@@ -74,11 +86,9 @@ object HomeFormat {
 
     fun fullName(a: AssetId): String = network(a)?.let { "${name(a)} on $it" } ?: name(a)
 
-    fun coin(a: AssetId): String = when (a) {
-        AssetId.USDT_TRON -> "USDT@TRON"
-        AssetId.USDC_SOL, AssetId.USDT_SOL -> a.symbol + "@SOLANA"
-        AssetId.BTC, AssetId.ETH, AssetId.SOL, AssetId.TRX, AssetId.USDT_ETH, AssetId.USDC_ETH -> a.symbol
-    }
+    fun coin(a: AssetId): String = if (a.shared) "${a.symbol}@${a.chain.name}" else a.symbol
+
+    fun token(a: AssetId): String = a.symbol
 
     fun inFlight(activity: List<TxRow>): Map<AssetId, Pair<BigInteger, BigInteger>> =
         activity.filter { it.direction == Direction.OUT && it.logIndex == -1L && it.status.inFlight }
@@ -102,11 +112,18 @@ object HomeFormat {
     ): HomeView {
         val flight = inFlight(activity)
         val answers = UsdPrices.of(prices, nowMs)
-        val values = ArrayList<BigDecimal?>()
-        val rows = assets.map { a ->
-            val bal = balances[a]?.units ?: BigInteger.ZERO
-            val (sending, unseen) = flight[a] ?: (BigInteger.ZERO to BigInteger.ZERO)
-            val spendable = if (a == AssetId.BTC) bal else (bal - sending - unseen).max(BigInteger.ZERO)
+        val zero = BigInteger.ZERO to BigInteger.ZERO
+
+        fun line(a: AssetId, members: List<AssetId>, networks: List<AssetLine> = emptyList()): AssetLine {
+            val read = members.filter { it !in unread }
+            val spendable = read.sumOf { m ->
+                val bal = balances[m]?.units ?: BigInteger.ZERO
+                val (s, u) = flight[m] ?: zero
+                if (m == AssetId.BTC) bal else (bal - s - u).max(BigInteger.ZERO)
+            }
+            val sending = members.sumOf { (flight[it] ?: zero).first }
+            val unseen = members.sumOf { (flight[it] ?: zero).second }
+            val incoming = members.sumOf { receiving[it] ?: BigInteger.ZERO }
             val coinPrice = prices[a.pricePair]?.takeIf { !a.stable && answers.answer(a) != null }
             val oldPrice = if (showUsd && coinPrice != null && nowMs - coinPrice.updatedAtSec * 1000 > OLD_PRICE_MS) {
                 ", price from ${time(coinPrice.updatedAtSec * 1000, nowMs)}"
@@ -116,20 +133,25 @@ object HomeFormat {
             fun pending(amount: (BigInteger) -> String) = buildString {
                 if (sending.signum() > 0) append(", ${amount(sending)} sending")
                 if (unseen.signum() > 0) append(", ${amount(unseen)} no answer yet")
-                receiving[a]?.takeIf { it.signum() > 0 }?.let { append(", ${amount(it)} receiving") }
+                if (incoming.signum() > 0) append(", ${amount(incoming)} receiving")
                 append(oldPrice)
             }
-            val inflight = pending { Money.amount(it, a) }
-            val inflightUnits = pending { Money.detailWithUnit(it, a) }
-            val usdValue = if (a in unread) null else Money.usdValue(spendable, a, answers)
-            values += usdValue
-            val busy = sending.signum() > 0 || unseen.signum() > 0 || (receiving[a]?.signum() ?: 0) > 0
-            AssetLine(
-                a, name(a), Money.amountWithUnit(spendable, a), inflight, if (showUsd && usdValue != null) Money.usd(usdValue) else "", spendable, inflightUnits,
-                unread = a in unread, priced = showUsd, readFailed = a in readFailed, usdValue = usdValue.takeIf { showUsd }, busy = busy, sending = sending.signum() > 0 || unseen.signum() > 0, stored = a in balances,
-                priceAtMs = coinPrice?.let { it.updatedAtSec * 1000 },
+            val allUnread = read.isEmpty()
+            val usdValue = if (allUnread) null else Money.usdValue(spendable, a, answers)
+            return AssetLine(
+                a, name(a), Money.amountWithUnit(spendable, a), pending { Money.amount(it, a) }, if (showUsd && usdValue != null) Money.usd(usdValue) else "", spendable,
+                pending { Money.detailWithUnit(it, a) },
+                unread = allUnread, priced = showUsd, readFailed = members.any { it in readFailed }, usdValue = usdValue.takeIf { showUsd },
+                busy = sending.signum() > 0 || unseen.signum() > 0 || incoming.signum() > 0, sending = sending.signum() > 0 || unseen.signum() > 0,
+                stored = read.all { it in balances }, priceAtMs = coinPrice?.let { it.updatedAtSec * 1000 },
+                networks = networks,
+                partial = !allUnread && read.size < members.size,
             )
         }
+        val rows = assets.groupBy { it.token }.map { (token, members) ->
+            line(token, members, if (token.shared) members.map { line(it, listOf(it)) } else emptyList())
+        }
+        val values = rows.map { it.usdValue }
         val loading = balances.isEmpty()
         val eth = rows.first { it.asset == AssetId.ETH }
         return HomeView(

@@ -59,8 +59,25 @@ object WalletSheet {
     fun order(list: List<WalletEntry>, keep: Long? = null, withHidden: Boolean = false): List<WalletEntry> {
         val usable = list.filter { it.address != null && (withHidden || !it.hidden || it.id == keep) }
         val groupAt = HashMap<Long, Long>()
-        list.forEach { e -> e.groupId?.let { g -> groupAt[g] = minOf(groupAt[g] ?: Long.MAX_VALUE, e.position) } }
+        list.forEach { e -> e.groupId?.let { g -> groupAt[g] = e.groupPosition ?: minOf(groupAt[g] ?: Long.MAX_VALUE, e.position) } }
         return usable.sortedWith(compareBy<WalletEntry>({ e -> e.groupId?.let { groupAt[it] } ?: e.position }, { it.groupId ?: -it.id }, { it.position }, { it.id }))
+    }
+
+    fun walletOrder(items: List<EditItem>): List<Long> = items.filterIsInstance<EditItem.Header>().map { it.groupId }
+
+    fun walletBlocks(items: List<EditItem>): List<Pair<Long?, List<EditItem>>> {
+        val out = ArrayList<Pair<Long?, MutableList<EditItem>>>()
+        for (item in items) {
+            if (item is EditItem.Header || out.isEmpty()) out += ((item as? EditItem.Header)?.groupId) to mutableListOf<EditItem>()
+            out.last().second += item
+        }
+        return out
+    }
+
+    fun <T> arrange(blocks: List<Pair<Long?, T>>, ids: List<Long>): List<Pair<Long?, T>> {
+        val byId = blocks.filter { it.first != null }.associateBy { it.first }
+        val named = ids.mapNotNull { byId[it] }
+        return named + blocks.filter { it !in named }
     }
 
     fun switchTarget(list: List<WalletEntry>, leaving: Long, previous: Long?): WalletEntry? {
@@ -117,12 +134,11 @@ object WalletSheet {
         val ordered = order(list, withHidden = true)
         val rowOf = rows.associateBy { it.id }
         val names = groups.associate { it.id to it.name }
-        val headers = groups.size >= 2
         val out = ArrayList<EditItem>()
         for (g in ordered.map { it.groupId }.distinct()) {
             val members = ordered.filter { it.groupId == g }
             val walletName = g?.let { names[it] } ?: ""
-            if (headers && g != null) out += EditItem.Header(g, walletName)
+            if (g != null) out += EditItem.Header(g, walletName)
             val shownCount = members.count { !it.hidden }
             val last = members.mapNotNull { it.accountIndex }.maxOrNull()
             for (e in members) {

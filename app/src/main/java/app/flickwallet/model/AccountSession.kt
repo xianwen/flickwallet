@@ -243,6 +243,8 @@ internal class AccountSession(
 
     suspend fun renameWallet(groupId: Long, name: String): WalletRules.NameCheck = withContext(Dispatchers.IO) { groups.renameGroup(groupId, name) }
 
+    suspend fun reorderWallets(ids: List<Long>): Boolean = withContext(Dispatchers.IO) { groups.reorderGroups(ids) }
+
     fun keysMatch(id: Long): Boolean = _walletList.value.firstOrNull { it.id == id }?.keyMismatch != true
 
     suspend fun rename(name: String): WalletRules.NameCheck {

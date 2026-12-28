@@ -15,7 +15,7 @@ object AmountUsd {
     ) {
         fun of(units: BigInteger, asset: AssetId): String? {
             if (!showUsd) return null
-            if ((display[asset] ?: AssetDisplay.default(asset)).show == AssetDisplay.Show.TOKEN) return null
+            if (display.forAsset(asset).show == AssetDisplay.Show.TOKEN) return null
             if (!read) return DASH
             return Money.usdValue(units.abs(), asset, prices)?.let(Money::usd) ?: DASH
         }

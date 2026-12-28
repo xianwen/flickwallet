@@ -1,0 +1,3 @@
+- USDT and USDC show as one line, with Send and Receive by network.
+- Add wallet in Settings > Wallets, and drag wallets into a new order.
+- New About section in Settings, with a Version dialog. The daily update check is always on.

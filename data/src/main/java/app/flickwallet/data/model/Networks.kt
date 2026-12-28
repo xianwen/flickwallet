@@ -24,6 +24,12 @@ enum class AssetId(val symbol: String, val decimals: Int, val chain: ChainKind) 
     USDT_SOL("USDT", 6, ChainKind.SOLANA),
     ;
 
+    val token: AssetId get() = entries.first { it.symbol == symbol }
+
+    val members: List<AssetId> get() = entries.filter { it.symbol == symbol }
+
+    val shared: Boolean get() = members.size > 1
+
     companion object {
         private val LEGACY = mapOf("USDT" to USDT_ETH, "USDC" to USDC_ETH)
 

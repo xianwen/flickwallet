@@ -1,0 +1,140 @@
+name: reproduce
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to rebuild and compare, for example v0.6.27
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_CERT_SHA256: 0f7beb1e2b280cbd6be28921c91436197e5e0c8caea8024f66aedd63e943d667
+  PACKAGE: app.flickwallet
+
+jobs:
+  rebuild:
+    name: Rebuild the release and compare it with the published APK
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Check the tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::The tag is not vX.Y.Z"; exit 1; }
+          echo "APK_NAME=flick-wallet-mainnet-$TAG-release-signed.apk" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Check the checkout
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          [ "$TAG" = "v$version" ] || { echo "::error::The tag is not v$version"; exit 1; }
+          echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK, Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;27.3.13750724' platform-tools > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+          rustup toolchain install
+          cargo install --locked cargo-ndk@4.1.2
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir apksigcopier==1.1.1
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' org.gradle.daemon=false org.gradle.workers.max=3 \
+            'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8' \
+            kotlin.compiler.execution.strategy=in-process > "$HOME/.gradle/gradle.properties"
+          for _ in 1 2 3; do
+            if (cd rust/core && cargo fetch --locked); then exit 0; fi
+            sleep 20
+          done
+          echo "::error::cargo fetch failed"
+          exit 1
+
+      - name: Download the published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/official"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/official" \
+            --pattern "$APK_NAME" --pattern "$APK_NAME.sha256"
+          (cd "$RUNNER_TEMP/official" && sha256sum -c "$APK_NAME.sha256")
+
+      - name: Check the published APK's signer
+        run: |
+          set -euo pipefail
+          certs="$(apksigner verify --print-certs "$RUNNER_TEMP/official/$APK_NAME")"
+          digests="$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: *\([0-9a-fA-F]*\).*/\1/p' | tr A-F a-f)"
+          [ -n "$digests" ] || { echo "::error::No signer found"; exit 1; }
+          for d in $digests; do
+            [ "$d" = "$RELEASE_CERT_SHA256" ] || { echo "::error::Signed by $d, not the release certificate"; exit 1; }
+          done
+          pkg="$(aapt2 dump badging "$RUNNER_TEMP/official/$APK_NAME" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [ "$pkg" = "$PACKAGE" ] || { echo "::error::The package is $pkg"; exit 1; }
+
+      - name: Build the unsigned release APK
+        run: ./gradlew --no-daemon --no-build-cache --console=plain :app:assembleRelease -Pflick.unsigned=true
+
+      - name: Copy the official signature and compare
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          "$RUNNER_TEMP/venv/bin/apksigcopier" copy "$RUNNER_TEMP/official/$APK_NAME" "$unsigned" "dist/$APK_NAME"
+          official_sha="$(sha256sum "$RUNNER_TEMP/official/$APK_NAME" | cut -d' ' -f1)"
+          rebuilt_sha="$(sha256sum "dist/$APK_NAME" | cut -d' ' -f1)"
+          unsigned_sha="$(sha256sum "$unsigned" | cut -d' ' -f1)"
+          if cmp "$RUNNER_TEMP/official/$APK_NAME" "dist/$APK_NAME"; then result=match; else result=MISMATCH; fi
+          {
+            echo "## Rebuild of $TAG"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Result | $result |"
+            echo "| Commit | \`$COMMIT\` |"
+            echo "| Published APK SHA-256 | \`$official_sha\` |"
+            echo "| Rebuilt APK with the copied signature, SHA-256 | \`$rebuilt_sha\` |"
+            echo "| Rebuilt unsigned APK SHA-256 | \`$unsigned_sha\` |"
+            echo "| Signing certificate SHA-256 | \`$RELEASE_CERT_SHA256\` |"
+            echo "| Runner | \`$ImageOS $ImageVersion\` |"
+            echo "| JDK | \`$(java -version 2>&1 | head -1)\` |"
+            echo "| Rust | \`$(rustc --version)\` |"
+            echo "| cargo-ndk | \`$(cargo ndk --version | head -1)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$result" = match ] || { echo "::error::The rebuilt APK differs from the published APK"; exit 1; }
+          cp "$unsigned" "dist/app-release-unsigned-$TAG.apk"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/${{ env.APK_NAME }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuild-${{ env.TAG }}
+          path: dist/

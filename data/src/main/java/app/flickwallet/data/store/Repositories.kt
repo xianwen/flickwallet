@@ -161,7 +161,7 @@ class WalletRepository(
         if (db.update("wallets", values, "id = $walletId", null) == 0) {
             values.put("id", walletId)
             values.put("position", walletId)
-            if (name == null) values.put("name", "Wallet $walletId")
+            if (name == null) values.put("name", WalletRules.defaultAccountName(accountIndex))
             db.insertOrThrow("wallets", null, values)
             db.execSQL(
                 "INSERT OR REPLACE INTO meta (key, value) SELECT 'next_wallet_id', CAST(MAX(COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'next_wallet_id'), 1), ?) AS TEXT)",

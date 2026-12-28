@@ -70,7 +70,7 @@ data class RowUi(
             val known = t.shownAt(info?.earliestMs)
             val inFlight = out && (t.status == TxStatus.SIGNED || t.status == TxStatus.PENDING || t.status == TxStatus.UNSEEN)
             val group = if (inFlight) PENDING else t.knownAt?.let { HomeFormat.group(it, now) } ?: PENDING
-            val p = RowParts(t, t.asset.symbol, own, amount, usd, known, group, if (group == PENDING) null else t.knownAt, who.orEmpty(), address)
+            val p = RowParts(t, own, amount, usd, known, group, if (group == PENDING) null else t.knownAt, who.orEmpty(), address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
                 p.row(verb, whoLine, status, tone, struck, dir, time)
@@ -105,7 +105,7 @@ data class RowUi(
             val amount = if (out && rejected) value else (if (out) "−" else "+") + value
             val pending = t.status == TxStatus.SIGNED || t.status == TxStatus.PENDING || t.status == TxStatus.UNSEEN
             val address = t.counterparty.takeIf { own == null && many == null && it != BtcLedger.DATA_OUTPUT }
-            val p = RowParts.of(t, t.asset.symbol, own, amount, usd, pending, now, who.orEmpty(), address)
+            val p = RowParts.of(t, own, amount, usd, pending, now, who.orEmpty(), address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
                 p.row(verb, whoLine, status, tone, struck, dir, time)
@@ -134,7 +134,7 @@ data class RowUi(
             val ended = t.status == TxStatus.REJECTED || t.status == TxStatus.EXPIRED
             val amount = if (Money.isLess(t.amount, t.asset) || (out && ended)) value else (if (out) "−" else "+") + value
             val pending = t.status.inFlight
-            val p = RowParts.of(t, HomeFormat.coin(t.asset), own, amount, usd, pending, now, who, address)
+            val p = RowParts.of(t, own, amount, usd, pending, now, who, address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
                 p.row(verb, whoLine, status, tone, struck, dir, time)
@@ -158,7 +158,6 @@ data class RowUi(
 
 private class RowParts(
     val t: TxRow,
-    val symbol: String,
     val own: String?,
     val amount: String,
     usd: AmountUsd.Inputs,
@@ -168,6 +167,7 @@ private class RowParts(
     val shown: String,
     val address: String?,
 ) {
+    val symbol = HomeFormat.coin(t.asset)
     val dollars = usd.of(t.amount, t.asset)
     val clock = known?.let { HomeFormat.clock(it) } ?: ""
     val since = if (known == null) "" else "since $clock"
@@ -179,10 +179,10 @@ private class RowParts(
         )
 
     companion object {
-        fun of(t: TxRow, symbol: String, own: String?, amount: String, usd: AmountUsd.Inputs, pending: Boolean, now: Long, shown: String, address: String?): RowParts {
+        fun of(t: TxRow, own: String?, amount: String, usd: AmountUsd.Inputs, pending: Boolean, now: Long, shown: String, address: String?): RowParts {
             val known = t.knownAt
             val group = if (pending) RowUi.PENDING else known?.let { HomeFormat.group(it, now) } ?: RowUi.PENDING
-            return RowParts(t, symbol, own, amount, usd, known, group, known.takeIf { group != RowUi.PENDING }, shown, address)
+            return RowParts(t, own, amount, usd, known, group, known.takeIf { group != RowUi.PENDING }, shown, address)
         }
     }
 }

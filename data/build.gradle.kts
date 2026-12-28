@@ -81,6 +81,10 @@ dependencies {
 }
 
 val hostLibDir = project(":core-rust").layout.buildDirectory.dir("rust/host")
+val dataTestForks: Int = providers.gradleProperty("flick.dataTestForks").orNull.let { raw ->
+    if (raw == null) 1 else raw.trim().toIntOrNull()?.takeIf { it > 0 }
+        ?: throw GradleException("-Pflick.dataTestForks must be a positive integer, got '$raw'")
+}
 tasks.withType<Test>().configureEach {
     (System.getenv("FLICK_CI") ?: System.getenv("CI"))?.let { systemProperty("flick.ci", it) }
     dependsOn(":core-rust:uniffiBindings")
@@ -92,4 +96,5 @@ tasks.withType<Test>().configureEach {
         providers.gradleProperty(p).orNull?.let { systemProperty(p, it) }
     }
     maxHeapSize = "2g"
+    maxParallelForks = dataTestForks
 }

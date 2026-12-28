@@ -73,7 +73,7 @@ import app.flickwallet.ui.colors
 
 import app.flickwallet.LocalPull
 import app.flickwallet.core.ChainKind
-import app.flickwallet.data.format.AssetDisplay
+import app.flickwallet.data.format.forAsset
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.store.AssetSort
@@ -102,8 +102,11 @@ fun LockScreen(model: AppModel, activity: Activity) {
 }
 
 @Composable
-fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
+fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: Activity) {
     val pull = LocalPull.current
+    val scope = rememberCoroutineScope()
+    val groups by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    var reminder by remember { mutableStateOf<Long?>(null) }
     val ui by model.home.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf(false) }
     val switched by model.activeSnapshot.collectAsStateWithLifecycle()
@@ -165,14 +168,21 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
             model.removedName.value = null
         }
     }
-    val snack = sendSnack?.first ?: removed?.let { "Removed $it" } ?: shownHistoryNotice?.text
+    val found by model.importFound.collectAsStateWithLifecycle()
+    found?.let { f -> LaunchedEffect(f.seq) { kotlinx.coroutines.delay(UNDO_MS); model.dismissImportFound() } }
+    val foundText = found?.let { if (it.count == 1) "1 more account found" else "${it.count} more accounts found" }
+    val snack = sendSnack?.first ?: removed?.let { "Removed $it" } ?: shownHistoryNotice?.text ?: foundText
+    val snackAction = if (snack != null && snack == foundText) SnackAction("Show") {
+        model.dismissImportFound()
+        wallets = true
+    } else null
     val endPad = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     Screen(
         pane = "Home",
         scroll = false,
         gradient = true,
     ) {
-        val names = usable.map { it.name }.ifEmpty { listOf(wallet?.name ?: snapshot?.name?.takeIf { it.isNotEmpty() } ?: "Wallet 1") }
+        val names = usable.map { it.name }.ifEmpty { listOf(wallet?.name ?: snapshot?.name?.takeIf { it.isNotEmpty() } ?: "Account 1") }
         WalletBar(
             names = names,
             active = activeIndex.coerceAtMost(names.lastIndex),
@@ -232,6 +242,11 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
                 layout(p.width, (pinnedBaseDp(fs) - ASSETS_PULL).dp.roundToPx()) { p.place(0, 0) }
             },
         )
+        val pageGroup = e?.groupId
+        if (pageGroup != null && groups.any { it.id == pageGroup && it.backupOwed }) {
+            Gap(ASSETS_PULL.dp)
+            BackupCard { if (isActive) scope.launch { beginBackup(nav, model, activity, pageGroup, Route.BackupEnd.HOME) } }
+        }
         val pageReason = h?.sendReason ?: if (h == null && snapshot == null) SendReasons.LOADING else null
         val invalid by model.keyInvalidated.collectAsStateWithLifecycle()
         val helper = SendReasons.helper(pageReason)
@@ -249,10 +264,10 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
         val rows = h?.view?.rows
         val prefKnown = sortPref ?: h?.pref
         val hiddenNow = prefKnown?.hidden.orEmpty()
-        val placeholder = if (prefKnown == null) emptyList() else AssetId.of(model.net, lineChains).filter { it !in hiddenNow }
+        val placeholder = if (prefKnown == null) emptyList() else AssetId.of(model.net, lineChains).map { it.token }.distinct().filter { it !in hiddenNow }
         val snapshotAssets = if (prefKnown == null) emptyList() else snapshot?.assets?.let { lines ->
             val now = System.currentTimeMillis()
-            AssetSort.onHome(prefKnown, lines, { it.asset }, { it.underOneAt(now) })
+            AssetSort.onHome(prefKnown, lines.filter { l -> l.asset.let { it == null || it == it.token } }, { it.asset }, { it.underOneAt(now) })
         }.orEmpty()
         val loaded = rows != null && !fresh && h?.view?.loading == false
         val visible = if (loaded && prefKnown != null) AssetSort.onHome(prefKnown, rows!!, { it.asset }, { it.underOne }) else emptyList()
@@ -266,22 +281,22 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
         HomeCard(HomeTags.ASSETS_CARD) {
             if (fresh) {
                 placeholder.forEach { a ->
-                    DashRow(HomeFormat.name(a), HomeFormat.coin(a), HomeFormat.network(a))
+                    DashRow(RowFace.TOKEN.name(a), RowFace.TOKEN.coin(a))
                 }
             } else if (loaded) {
                 visible.forEach { line ->
                     androidx.compose.runtime.key(line.asset) {
-                        AssetRow(line, display[line.asset] ?: AssetDisplay.default(line.asset)) { nav.push(Route.Asset(line.asset)) }
+                        AssetRow(line, display.forAsset(line.asset), RowFace.TOKEN) { nav.push(Route.Asset(line.asset)) }
                     }
                 }
             } else if (snapshot != null && h == null) {
                 snapshotAssets.forEach { a ->
                     val asset = a.asset ?: AssetId.entries.firstOrNull { it.symbol == symbolOf(a.name) } ?: AssetId.ETH
                     val line = AssetLine(asset, a.name, a.amount, a.inFlight, a.usd, java.math.BigInteger.ZERO)
-                    AssetRow(line, display[asset] ?: AssetDisplay.default(asset)) {}
+                    AssetRow(line, display.forAsset(asset), RowFace.TOKEN) {}
                 }
             } else {
-                placeholder.forEach { SkeletonRow(HomeFormat.name(it), HomeFormat.coin(it), HomeFormat.network(it)) }
+                placeholder.forEach { SkeletonRow(RowFace.TOKEN.name(it), RowFace.TOKEN.coin(it)) }
             }
         }
         }
@@ -296,6 +311,9 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
         }
         }
         val prompt = rememberNotifyPrompt(model)
+        val update by model.updates.state.collectAsStateWithLifecycle()
+        var updateCopied by remember { mutableStateOf(false) }
+        val context = androidx.compose.ui.platform.LocalContext.current
         HomeDock(
             endPad = endPad,
             sendEnabled = reason == null,
@@ -306,16 +324,36 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
                 nav.push(Route.Send())
             },
             onSendOff = { reason?.let { r -> sendSnack = r to ((sendSnack?.second ?: 0) + 1) } },
-            onReceive = { nav.push(Route.Receive) },
+            onReceive = {
+                val g = activeEntry?.groupId?.let { id -> groups.firstOrNull { it.id == id } }
+                if (g != null && g.backupOwed && !g.backupReminded) {
+                    model.markReminded(g.id)
+                    reminder = g.id
+                } else {
+                    nav.push(Route.Receive)
+                }
+            },
             snack = snack,
             onSnack = {
                 when {
                     sendSnack != null -> sendSnack = null
                     removed != null -> model.removedName.value = null
-                    else -> shownHistoryNotice?.let { model.dismissHistoryNotice(it.episode) }
+                    shownHistoryNotice != null -> model.dismissHistoryNotice(shownHistoryNotice.episode)
+                    else -> model.dismissImportFound()
                 }
             },
-            prompt = if (prompt.due) ({ NotifyPromptBar(model, prompt) }) else null,
+            snackAction = snackAction,
+            prompt = when {
+                prompt.due -> ({ NotifyPromptBar(model, prompt) })
+                update.banner != null -> ({
+                    UpdateBanner(
+                        update.banner.orEmpty(), updateCopied,
+                        onUpdate = { if (!openSite(context)) updateCopied = true },
+                        onClose = { model.updates.dismiss() },
+                    )
+                })
+                else -> null
+            },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             WalletPager(
@@ -342,6 +380,19 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?) {
         sheet = false
         pull()
     })
+    reminder?.let { g ->
+        ReceiveReminderSheet(
+            onBackUp = {
+                reminder = null
+                scope.launch { beginBackup(nav, model, activity, g, Route.BackupEnd.RECEIVE) }
+            },
+            onReceive = {
+                reminder = null
+                nav.push(Route.Receive)
+            },
+            onClose = { reminder = null },
+        )
+    }
     if (wallets && !locked) {
         AccountsSheet(
             model,

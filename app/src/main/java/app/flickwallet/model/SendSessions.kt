@@ -107,12 +107,12 @@ internal class SendSessions(
         val fixedAsset = asset?.takeIf { fixed }
         val signed = chainSend?.signed == true
         picker?.takeIf {
-            !signed && it.walletId == activeId && it.fixed == fixedAsset && to == null && amount == null &&
+            !signed && it.walletId == activeId && it.fixed == fixedAsset && it.scope == route.token && to == null && amount == null &&
                 (hasFlowFor(it.asset) || pendingTronEntry === route.entry)
         }?.let { return it }
         if (!signed) chainSend = null
         pendingTronEntry = route.entry.takeIf { asset?.chain == ChainKind.TRON && to != null }
-        return SendPicker(model.coreNetwork, fixedAsset, asset, to, activeId).also { picker = it }
+        return SendPicker(model.coreNetwork, fixedAsset, asset, to, activeId, route.token).also { picker = it }
     }
 
     private fun hasFlowFor(asset: AssetId?): Boolean = asset == null || chainSend?.chain == asset.chain

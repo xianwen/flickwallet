@@ -19,7 +19,7 @@ object PhraseMask {
     fun bullets(text: String): String = text.map { if (it.isWhitespace()) it else BULLET }.joinToString("")
 
     fun showsPhrase(route: Route): Boolean =
-        route == Route.Backup || route == Route.CheckPhrase || route is Route.PhraseView || route is Route.Import
+        route is Route.Backup || route is Route.CheckPhrase || route is Route.PhraseView || route is Route.Import
 
     fun refusesShot(route: Route, masked: Boolean = active): Boolean = route.secure && !masked
 

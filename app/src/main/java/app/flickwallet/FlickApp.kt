@@ -97,6 +97,7 @@ class FlickApp : Store.Launch.Root(), DueHost {
 
     override fun onCreate() {
         super.onCreate()
+        app.flickwallet.model.AppText.install(this)
         if (BuildConfig.DEBUG) {
             val policy = StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog()
             StrictMode.setThreadPolicy((if (strictModeDies()) policy.penaltyDeath() else policy).build())

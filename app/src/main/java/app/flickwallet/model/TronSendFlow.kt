@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -170,7 +171,7 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
         get() {
             if (recipient == null || amount == null) return null
             val r = current()?.forAmount as? PlanResult.Refused ?: return null
-            return r.reason
+            return SendWords.of(r.reason)
         }
 
     fun max() {
@@ -207,13 +208,13 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
     companion object {
         const val REFRESH_BEFORE_MS = 4 * 60_000L
 
-        const val OFFLINE = "Offline. Try again."
+        val OFFLINE: String get() = AppText(R.string.load_offline)
 
-        const val NO_SERVER = "No Tron server answers. Try again."
+        val NO_SERVER: String get() = AppText(R.string.tron_no_server)
 
-        const val BUSY = "Tron servers are busy. Try again."
+        val BUSY: String get() = AppText(R.string.tron_busy)
 
-        const val FAILED = "Couldn't get the Tron fee. Try again."
+        val FAILED: String get() = AppText(R.string.tron_fee_failed)
 
         enum class LoadFailure { OFFLINE, NO_SERVER, BUSY, BAD_ANSWER }
 

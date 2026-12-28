@@ -1,0 +1,74 @@
+{
+  "subject": {
+    "file": "flick-wallet-mainnet-v0.6.26-release-signed.apk",
+    "sha256": "09d4e2aad11363197631346658fdcef1b017efe750427a95bc6518c5cb31b0b0",
+    "package": "app.flickwallet",
+    "version_name": "0.6.26",
+    "version_code": "62600",
+    "signer_certificate_sha256": "0f7beb1e2b280cbd6be28921c91436197e5e0c8caea8024f66aedd63e943d667",
+    "signature_verified_with": "apksigner (Android build-tools 37.0.0), v2 scheme"
+  },
+  "scanner": {
+    "name": "Exodus Standalone",
+    "repository": "https://github.com/Exodus-Privacy/exodus-standalone",
+    "revision": "1c7e8ef151afa09822fc6235669c150a7da3c15f",
+    "exodus_core": "1.3.14",
+    "exodus_core_sdist_sha256": "86a8a983c0b70aaddfb776bd4cc73d452040ca57bcf541be80c8049972bb4fc2",
+    "androguard": "4.1.1",
+    "dexdump": "Debian bookworm dexdump 11.0.0+r48-5 (arm64)",
+    "python": "3.11",
+    "deviation": "androguard's GUI dependencies PyQt5 and PyQt5-Qt5 were not installed (no arm64 build); the scan did not import them"
+  },
+  "signatures": {
+    "source": "https://reports.exodus-privacy.eu.org/api/trackers",
+    "retrieved": "2026-12-27T03:59:34Z",
+    "sha256": "bf6922f7c95ceb130fcfabf96c32c615e60d62ca507a4b82dcd74b41061c5121",
+    "trackers": 432,
+    "code_signatures_applied": 428,
+    "newest_tracker_creation_date": "2023-12-05"
+  },
+  "coverage": {
+    "dex_files": [
+      "classes.dex"
+    ],
+    "dex_header_class_defs": 5090,
+    "dexdump_class_definitions": 5090,
+    "definitions_in_default_package": 4874,
+    "definitions_in_a_package": 216,
+    "names_considered_by_exodus": 532,
+    "native_libraries_scanned": false
+  },
+  "controls": {
+    "negative_matched": false,
+    "positive_matched": true,
+    "positive_tracker_id": 2
+  },
+  "upstream_report": {
+    "application": {
+      "handle": "app.flickwallet",
+      "version_name": "0.6.26",
+      "version_code": "62600",
+      "uaid": "41961ED9994F21E91444BFCB11877F2329438948",
+      "name": "Flick Wallet",
+      "permissions": [
+        "android.permission.HIDE_OVERLAY_WINDOWS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "app.flickwallet.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.INTERNET"
+      ],
+      "libraries": [
+        "androidx.window.extensions",
+        "androidx.window.sidecar"
+      ]
+    },
+    "apk": {
+      "path": "flick-wallet-mainnet-v0.6.26-release-signed.apk",
+      "checksum": "09d4e2aad11363197631346658fdcef1b017efe750427a95bc6518c5cb31b0b0"
+    },
+    "trackers": []
+  },
+  "matched_trackers": 0
+}

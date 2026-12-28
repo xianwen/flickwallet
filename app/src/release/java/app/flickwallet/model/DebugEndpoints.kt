@@ -37,4 +37,6 @@ object DebugEndpoints {
     fun tronNetwork(default: TronNetwork): TronNetwork = default
 
     fun priceRoutes(default: Map<PricePair, List<PriceSource>>): Map<PricePair, List<PriceSource>> = default
+
+    suspend fun updateLatest(default: suspend () -> String): String = default()
 }

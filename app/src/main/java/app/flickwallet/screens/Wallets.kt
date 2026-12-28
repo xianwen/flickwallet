@@ -159,8 +159,9 @@ fun WalletBar(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val big = androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= 1.5f
             Txt(
-                shown, T.title, maxLines = 2,
+                shown, T.title, maxLines = if (big) 2 else 1,
                 modifier = Modifier.weight(1f, fill = false).graphicsLayer { alpha = vis.coerceIn(0f, 1f); translationY = dy * density },
             )
             if (n > 1) {
@@ -208,36 +209,32 @@ fun WalletBar(
     }
 }
 
+@Composable
+internal fun WalletAccountName(wallet: String, account: String, walletStyle: androidx.compose.ui.text.TextStyle, accountStyle: androidx.compose.ui.text.TextStyle, big: Boolean, modifier: Modifier) {
+    androidx.compose.ui.layout.Layout(
+        contents = listOf(
+            { Txt(wallet, walletStyle, colors.ink2, maxLines = if (big) 2 else 1) },
+            { Txt(account, accountStyle, maxLines = if (big) 2 else 1) },
+        ),
+        modifier = modifier,
+    ) { (wm, am), c ->
+        val gap = 8.dp.roundToPx()
+        val avail = c.maxWidth
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val reserve = minOf(wm.first().maxIntrinsicWidth(c.maxHeight), WALLET_NAME_RESERVE.roundToPx())
+        val a = am.first().measure(loose.copy(maxWidth = (avail - gap - reserve).coerceAtLeast(0)))
+        val w = wm.first().measure(loose.copy(maxWidth = (avail - gap - a.width).coerceAtLeast(0)))
+        val h = maxOf(a.height, w.height)
+        layout((w.width + gap + a.width).coerceAtMost(avail), h) {
+            w.place(0, (h - w.height) / 2)
+            a.place(w.width + gap, (h - a.height) / 2)
+        }
+    }
+}
+
+internal val WALLET_NAME_RESERVE = 56.dp
+
 internal val WALLET_NAME_MIN = 96.dp
-
-@Composable
-fun AddWalletScreen(nav: Nav, model: AppModel, activity: Activity) {
-    val scope = rememberCoroutineScope()
-    Screen(pane = "Add wallet", title = "Add wallet", onBack = { nav.back() }) {
-        Gap(8.dp)
-        Card {
-        ChoiceRow("Create wallet", null) { nav.push(Route.Backup) }
-        ChoiceRow("Import wallet", null) { nav.push(Route.Import()) }
-        }
-    }
-}
-
-@Composable
-private fun ChoiceRow(title: String, meta: String?, onClick: () -> Unit) {
-    val inCard = LocalInCard.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (inCard) Shapes.cardPad else Shapes.gutter, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Txt(title, T.body)
-            if (meta != null) Txt(meta, T.meta, colors.ink2)
-        }
-        Icon(Icons.Chevron, colors.ink3, 20.dp, Modifier.padding(start = 8.dp))
-    }
-    if (!inCard) Divider(0.dp)
-}
 
 @Composable
 fun RenameScreen(nav: Nav, model: AppModel, groupId: Long) {

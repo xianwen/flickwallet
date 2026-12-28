@@ -1,0 +1,76 @@
+name: dynamic # rust/core/src/dynamic.rs with a new seed per run; tests.yml runs it with the fixed seed
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '29 4 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed to repeat (decimal). Empty takes a new seed from the run.
+        required: false
+        type: string
+      scale:
+        description: Case multiplier, 1 to 200
+        required: false
+        default: '100'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust generated-input tests
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+
+      - name: Seed # input seed if given, else run id and attempt; inputs come through env and must be decimal
+        env:
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          INPUT_SCALE: ${{ github.event.inputs.scale }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          seed="${INPUT_SEED:-}"
+          scale="${INPUT_SCALE:-100}"
+          case "$seed" in *[!0-9]*) echo "::error::seed must be decimal"; exit 1 ;; esac
+          case "$scale" in ''|*[!0-9]*) echo "::error::scale must be decimal"; exit 1 ;; esac
+          attempt="${RUN_ATTEMPT:-1}"
+          case "$RUN_ID$attempt" in ''|*[!0-9]*) echo "::error::run id and attempt must be decimal"; exit 1 ;; esac
+          [ -n "$seed" ] || seed=$(( (RUN_ID * 1000 + attempt) % 9223372036854775807 ))
+          [ "${#seed}" -le 19 ] || { echo "::error::seed must fit in 64 bits"; exit 1; }
+          { [ "$scale" -ge 1 ] && [ "$scale" -le 200 ]; } || { echo "::error::scale must be 1 to 200"; exit 1; }
+          echo "FLICK_SEED=$seed" >> "$GITHUB_ENV"
+          echo "FLICK_SCALE=$scale" >> "$GITHUB_ENV"
+          echo "seed $seed, scale $scale"
+          {
+            echo "Seed \`$seed\`, scale \`$scale\`. Replay from \`rust/core\`:"
+            echo
+            echo "    FLICK_SEED=$seed FLICK_SCALE=$scale cargo test --locked --lib dynamic:: -- --nocapture"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: cargo test (generated inputs)
+        working-directory: rust/core
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          cargo test --locked --lib dynamic:: -- --nocapture 2>&1 | tee "$log"
+          ran="$(sed -n 's/^running \([0-9][0-9]*\) tests\{0,1\}$/\1/p' "$log" | tail -1)"
+          passed="$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed; 0 failed;.*/\1/p' "$log" | tail -1)"
+          echo "generated-input tests: ran ${ran:-0}, passed ${passed:-0}"
+          { [ "${ran:-0}" -ge 13 ] && [ "${passed:-0}" = "${ran:-0}" ]; } || { echo "::error::expected at least 13 generated-input tests and all passing, ran ${ran:-0}, passed ${passed:-0}"; exit 1; }

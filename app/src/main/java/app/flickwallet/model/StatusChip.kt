@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -10,10 +11,12 @@ data class StatusChip(
     val mark: Mark?,
     val words: String,
     val arc: Boolean = false,
+    val said: String? = null,
 ) {
     enum class Mark { OFFLINE, NETWORKS }
 
     val spoken: String get() {
+        said?.let { return it }
         val base = when (mark) {
             null -> return StatusChips.REFRESHING
             Mark.OFFLINE -> "${StatusChips.OFFLINE}. Showing saved amounts"
@@ -69,11 +72,11 @@ object StatusChips {
         if (verdict == null) return null
         val offline = verdict.offline
         return when (place) {
-            ChipPlace.SEND_PICKER -> if (offline) StatusChip(StatusChip.Mark.OFFLINE, OFFLINE) else null
+            ChipPlace.SEND_PICKER -> if (offline) sendOffline() else null
             ChipPlace.SEND -> {
                 val c = sendChain ?: return null
                 when {
-                    !verdict.online -> StatusChip(StatusChip.Mark.OFFLINE, OFFLINE)
+                    !verdict.online -> sendOffline()
                     verdict.of(c)?.canSend == false -> unreachable(offline, c)
                     else -> null
                 }
@@ -97,7 +100,10 @@ object StatusChips {
     }
 
     private fun unreachable(offline: Boolean, c: ChainKind) =
-        if (offline) StatusChip(StatusChip.Mark.OFFLINE, OFFLINE) else StatusChip(StatusChip.Mark.NETWORKS, names(listOf(c)))
+        if (offline) sendOffline()
+        else StatusChip(StatusChip.Mark.NETWORKS, AppText(R.string.chip_network_offline, name(c)), said = AppText(R.string.chip_network_offline_spoken, name(c)))
+
+    private fun sendOffline() = StatusChip(StatusChip.Mark.OFFLINE, AppText(R.string.chip_offline), said = AppText(R.string.chip_offline_spoken))
 
     fun names(chains: List<ChainKind>): String {
         val named = ORDER.filter { it in chains }
@@ -105,7 +111,7 @@ object StatusChips {
     }
 
     fun sendAnnouncement(chip: StatusChip?, chain: ChainKind): String =
-        chip?.words ?: "${name(chain)} available"
+        chip?.words ?: AppText(R.string.chip_network_available, name(chain))
 }
 
 class ChipHold {

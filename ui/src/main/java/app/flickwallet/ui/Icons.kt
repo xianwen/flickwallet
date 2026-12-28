@@ -35,6 +35,7 @@ object Icons {
 
     val Back = line("back", "M15 5 L8 12 L15 19")
     val Edit = line("edit", "M4 20 H8 L19 9 L15 5 L4 16 Z", "M13 7 L17 11")
+    val Edit20 = stroked("edit-20", Shapes.iconStroke * 24f / 20f, "M4 20 H8 L19 9 L15 5 L4 16 Z", "M13 7 L17 11")
     val Chevron = line("chevron", "M9 5 L16 12 L9 19")
     val ChevronDown = line("chevron-down", "M6 9 L12 15 L18 9")
     val ChevronUp = line("chevron-up", "M6 15 L12 9 L18 15")
@@ -91,14 +92,14 @@ object Icons {
     val Bell = line("bell", "M6.5 16.5 V11 A5.5 5.5 0 0 1 17.5 11 V16.5 L19 18.5 H5 Z", "M10.5 21 H13.5")
     val Endpoints = line("endpoints", "M4 5 H20 V11 H4 Z", "M4 13 H20 V19 H4 Z", "M7.5 8 H7.6", "M7.5 16 H7.6")
 
-    val Clock = line("clock", "M12 4 A8 8 0 1 1 11.99 4 Z", "M12 8 V12 L15 14")
-
     val Qr = line("qr", "M4 4 H10 V10 H4 Z", "M14 4 H20 V10 H14 Z", "M4 14 H10 V20 H4 Z", "M14 14 H17 V17 H14 Z", "M20 14 V20 H14")
 
     val External = line("external", "M17 13 V19 H5 V7 H11", "M14 4 H20 V10", "M19 5 L12 12")
     val Paste = line("paste", "M8 5 H6 V21 H18 V5 H16", "M9 3 H15 V7 H9 Z")
     val Share = line("share", "M12 3 L12 15", "M7 8 L12 3 L17 8", "M5 13 V20 H19 V13")
+    val Import = line("import", "M12 3 V15", "M7 10 L12 15 L17 10", "M5 13 V20 H19 V13")
     val Alert = line("alert", "M12 3 L22 20 H2 Z", "M12 10 V14", "M12 17 V17.2")
+    val Shield = line("shield", "M12 3 L19 6 V11.5 C19 16 16 19.3 12 21 C8 19.3 5 16 5 11.5 V6 Z")
     val Gear = line(
         "gear",
         "M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z",

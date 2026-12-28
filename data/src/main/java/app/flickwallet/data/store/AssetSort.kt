@@ -50,13 +50,16 @@ object AssetSort {
                     "NAME" -> Mode.DEFAULT
                     else -> Mode.entries.firstOrNull { it.name == mode } ?: Mode.DEFAULT
                 },
-                ids(custom),
-                ids(hidden).toSet(),
-                ids(shown).toSet(),
+                tokens(ids(custom)),
+                tokens(ids(hidden), every = true).toSet(),
+                tokens(ids(shown)).toSet(),
                 hideSmall,
             )
 
             private fun ids(s: String?) = s.orEmpty().split(',').mapNotNull { id -> AssetId.stored(id) }.distinct()
+
+            private fun tokens(ids: List<AssetId>, every: Boolean = false) =
+                ids.map { it.token }.distinct().filter { t -> !every || t.members.all { it in ids } }
         }
     }
 

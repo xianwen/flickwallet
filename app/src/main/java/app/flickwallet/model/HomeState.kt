@@ -203,7 +203,7 @@ internal class HomeState(
 
     private val _display by lazy {
         MutableStateFlow(
-            AssetId.all(net).associateWith { a ->
+            AssetId.all(net).map { it.token }.distinct().associateWith { a ->
                 AssetDisplay.decode(a, displayPref(a))
             },
         )
@@ -220,8 +220,9 @@ internal class HomeState(
     }
 
     fun setDisplay(asset: AssetId, d: AssetDisplay) {
-        _display.value = _display.value + (asset to d)
-        val key = AssetDisplay.key(asset)
+        val token = asset.token
+        _display.value = _display.value + (token to d)
+        val key = AssetDisplay.key(token)
         prefs.edit().putString(key, d.encode()).apply()
         scope.launch { runCatching { accounts.repo.putMeta(key, d.encode()) } }
     }
@@ -297,6 +298,10 @@ internal class HomeState(
         combine(sheetRows, accounts._walletList, accounts.groups.observe()) { rows, list, gs -> WalletSheet.items(rows, list, gs) }
             .flowOn(Dispatchers.Default)
             .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    val groupsNow: StateFlow<List<app.flickwallet.data.store.WalletGroup>> by lazy {
+        accounts.groups.observe().stateIn(scope, SharingStarted.Eagerly, emptyList())
     }
 
     val editItems: StateFlow<List<WalletSheet.EditItem>> by lazy {

@@ -10,30 +10,60 @@ import app.flickwallet.data.send.BroadcastGuard
 
 import app.flickwallet.data.send.NothingSentReason
 import app.flickwallet.data.store.NonceHeldException
+import app.flickwallet.R
 object SendText {
-    const val NO_FEE = "Couldn't get the fee"
+    val NO_FEE: String get() = AppText(R.string.fee_none)
 
-    const val TRANSACTION_FEE = "Transaction fee"
+    val TRANSACTION_FEE: String get() = AppText(R.string.fee_transaction)
 
     const val FEE_PAID = "Fee"
-    const val ESTIMATED_FEE = "Estimated fee"
+    val ESTIMATED_FEE: String get() = AppText(R.string.fee_estimated)
 
-    const val SELF_SEND = "Your own address. You only pay the fee."
+    val SELF_SEND: String get() = AppText(R.string.review_self_send)
 
-    const val FEE_OVER_LIMIT = "Fee above safety limit. Try later."
+    val FEE_OVER_LIMIT: String get() = AppText(R.string.fee_over_limit)
 
-    const val STILL_SENDING = "Still sending. May already be sent."
-    const val OFFLINE = "Offline"
+    val STILL_SENDING: String get() = AppText(R.string.outcome_still_sending)
+    val OFFLINE: String get() = AppText(R.string.chip_offline)
 
-    fun promptTitle(amount: BigInteger, asset: AssetId, to: String): String =
-        "Send ${Money.reviewWithUnit(amount, asset)} to the address ending ${to.takeLast(4)}"
+    data class Target(val amount: String, val ending: String)
 
-    fun padLine(amount: BigInteger, asset: AssetId, to: String): String = "${Money.reviewWithUnit(amount, asset)} to …${to.takeLast(4)}"
+    fun target(amount: BigInteger, asset: AssetId, to: String) = Target(Money.reviewWithUnit(amount, asset), to.takeLast(4))
 
-    const val CLOSED = "Nothing was sent. This send was closed."
-    const val OTHER_WALLET = "Nothing was sent. Another wallet is open now."
-    const val CHANGED = "Nothing was sent. The details changed. Check them and send again."
-    const val OTHER_NETWORK = "Nothing was sent. The transaction was for another network."
+    fun promptTitle(t: Target): String = AppText(R.string.send_prompt_title, t.amount, t.ending)
+    fun promptTitle(amount: BigInteger, asset: AssetId, to: String): String = promptTitle(target(amount, asset, to))
+
+    fun padLine(t: Target): String = AppText(R.string.send_pad_line, t.amount, t.ending)
+    fun padLine(amount: BigInteger, asset: AssetId, to: String): String = padLine(target(amount, asset, to))
+
+    fun speedName(s: app.flickwallet.data.send.Speed): String = AppText(
+        when (s) {
+            app.flickwallet.data.send.Speed.SLOW -> R.string.speed_slow
+            app.flickwallet.data.send.Speed.NORMAL -> R.string.speed_normal
+            app.flickwallet.data.send.Speed.FAST -> R.string.speed_fast
+        },
+    )
+
+    fun waitText(w: app.flickwallet.data.send.EthWait): String = AppText(
+        when (w) {
+            app.flickwallet.data.send.EthWait.ABOUT_15_SEC -> R.string.wait_15_sec
+            app.flickwallet.data.send.EthWait.ABOUT_30_SEC -> R.string.wait_30_sec
+            app.flickwallet.data.send.EthWait.ONE_MIN_OR_MORE -> R.string.wait_1_min_more
+        },
+    )
+
+    fun waitSpoken(w: app.flickwallet.data.send.EthWait): String = AppText(
+        when (w) {
+            app.flickwallet.data.send.EthWait.ABOUT_15_SEC -> R.string.wait_15_sec_spoken
+            app.flickwallet.data.send.EthWait.ABOUT_30_SEC -> R.string.wait_30_sec_spoken
+            app.flickwallet.data.send.EthWait.ONE_MIN_OR_MORE -> R.string.wait_1_min_more_spoken
+        },
+    )
+
+    val CLOSED: String get() = AppText(R.string.unsent_closed)
+    val OTHER_WALLET: String get() = AppText(R.string.unsent_other_wallet)
+    val CHANGED: String get() = AppText(R.string.unsent_changed)
+    val OTHER_NETWORK: String get() = AppText(R.string.unsent_other_network)
 
     fun nothingSent(why: NothingSentReason, error: Throwable?): String? = when (why) {
         NothingSentReason.CLOSED -> CLOSED
@@ -46,33 +76,35 @@ object SendText {
         NothingSentReason.KEY_INVALIDATED -> null
     }
 
-    const val NONCE_HELD = "Nothing was sent. An earlier send is waiting again. Check the new fee and send."
+    val NONCE_HELD: String get() = AppText(R.string.unsent_nonce_held)
 
     fun failure(e: Throwable): String = when (e) {
-        is CoreFailure.SignedTxMismatch -> BroadcastGuard.MISMATCH_ERROR
-        is CoreFailure.FeeTooHigh -> "Nothing was sent. The network fee is above Flick Wallet's safety limit."
-        is CoreFailure.UnknownToken -> "Nothing was sent. This token is not one Flick Wallet sends on this network."
-        is CoreFailure.WrongChainId -> "Nothing was sent. The transaction was for another network."
-        is CoreFailure.ZeroAddress -> "Nothing was sent. The recipient is the zero address."
-        is CoreFailure.RecipientIsToken -> "Nothing was sent. The recipient is a token contract. Tokens sent there are lost."
-        is CoreFailure.Encoding -> "Nothing was sent. The transaction could not be built (${e.message})."
+        is CoreFailure.SignedTxMismatch -> AppText(R.string.unsent_mismatch)
+        is CoreFailure.FeeTooHigh -> AppText(R.string.unsent_fee_too_high)
+        is CoreFailure.UnknownToken -> AppText(R.string.unsent_unknown_token)
+        is CoreFailure.WrongChainId -> OTHER_NETWORK
+        is CoreFailure.ZeroAddress -> AppText(R.string.unsent_zero_address)
+        is CoreFailure.RecipientIsToken -> AppText(R.string.unsent_recipient_is_token)
+        is CoreFailure.Encoding -> AppText(R.string.unsent_encoding, "${e.message}")
         is NonceHeldException -> NONCE_HELD
-        else -> "Nothing was sent. " + (e.message?.replaceFirstChar { it.uppercase() }?.trimEnd('.')?.plus(".") ?: "Signing failed.")
+        else -> e.message?.replaceFirstChar { it.uppercase() }?.trimEnd('.')?.plus(".")?.let { AppText(R.string.unsent_with_reason, it) }
+            ?: AppText(R.string.unsent_signing_failed)
     }
 
     fun noEthForFee(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String = { it }, feeUsd: BigDecimal? = null): String =
-        "Not enough ETH. " + feeAndHave(feeWei, ethHaveWei, say, ", you have ", feeUsd)
+        feeAndHave(feeWei, ethHaveWei, say, feeUsd)
 
     fun feeUsdSuffix(v: BigDecimal?): String = v?.takeIf { it.signum() > 0 }?.let { " (${feeUsd(it)})" }.orEmpty()
 
-    fun highFee(feeWei: BigInteger, feeUsd: BigDecimal?): String = "Fee ${FeeTiers.eth6(feeWei)}${feeUsdSuffix(feeUsd)} is high. Check it."
+    fun highFee(feeWei: BigInteger, feeUsd: BigDecimal?): String = AppText(R.string.fee_high, FeeTiers.eth6(feeWei), feeUsdSuffix(feeUsd))
 
     fun feeLine(feeWei: BigInteger, asset: AssetId, feeUsd: BigDecimal?, priceFrom: String?): String {
         val eth = FeeTiers.eth6(feeWei)
-        val native = "Fee " + (if (feeWei.signum() > 0 && feeWei < FeeTiers.ETH6_FLOOR) eth else "about $eth")
+        val native = AppText(if (feeWei.signum() > 0 && feeWei < FeeTiers.ETH6_FLOOR) R.string.fee_exact else R.string.fee_about, eth)
         if (feeUsd == null || feeUsd.signum() <= 0) return native
-        val usd = if (isUnderCent(feeUsd)) "under $0.01" else feeUsd(feeUsd)
-        return "$native ($usd)" + (if (priceFrom != null) ", price from $priceFrom" else "")
+        val usd = if (isUnderCent(feeUsd)) AppText(R.string.fee_under_cent) else feeUsd(feeUsd)
+        val line = AppText(R.string.fee_with_usd, native, usd)
+        return if (priceFrom != null) AppText(R.string.fee_price_from, line, priceFrom) else line
     }
 
     fun feeUsd(v: BigDecimal): String {
@@ -82,12 +114,12 @@ object SendText {
 
     private fun isUnderCent(v: BigDecimal): Boolean = v.signum() > 0 && v.setScale(2, RoundingMode.HALF_UP).signum() == 0
 
-    private fun feeAndHave(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String, join: String, feeUsd: BigDecimal?): String {
+    private fun feeAndHave(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String, feeUsd: BigDecimal?): String {
         val fee = say(FeeTiers.eth6(feeWei)) + feeUsdSuffix(feeUsd)
         val have = say(Money.ethHave(ethHaveWei))
         val under = feeWei.signum() > 0 && feeWei < FeeTiers.ETH6_FLOOR
-        return if (under) "Fee $fee$join$have." else "Fee about $fee$join$have."
+        return AppText(if (under) R.string.fee_no_eth else R.string.fee_no_eth_about, fee, have)
     }
 
-    fun isMismatch(error: String?): Boolean = error == BroadcastGuard.MISMATCH_ERROR
+    fun isMismatch(error: String?): Boolean = error == BroadcastGuard.MISMATCH_ERROR || (error != null && error == AppText(R.string.unsent_mismatch))
 }

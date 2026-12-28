@@ -18,7 +18,7 @@ object TxFee {
 
     private const val NB = ' '
 
-    private const val FIT_LABEL = SendText.ESTIMATED_FEE
+    private val FIT_LABEL: String get() = SendText.ESTIMATED_FEE
     private const val FIT_VALUE_ETH = "0.000000${NB}ETH (<${NB}\$99.99)"
 
     private const val FIT_VALUE_TRX = "999.99${NB}TRX (\$999.99)"

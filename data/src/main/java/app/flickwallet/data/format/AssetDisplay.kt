@@ -71,3 +71,5 @@ data class AssetDisplay(val show: Show, val dollarMain: Boolean = true) {
         }
     }
 }
+
+fun Map<AssetId, AssetDisplay>.forAsset(asset: AssetId): AssetDisplay = this[asset.token] ?: AssetDisplay.default(asset)

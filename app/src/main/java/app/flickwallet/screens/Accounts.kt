@@ -3,6 +3,7 @@ package app.flickwallet.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
@@ -26,11 +27,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,9 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -56,38 +54,34 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.flickwallet.data.store.WalletRules
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.InlineRename
 import app.flickwallet.model.SheetRow
 import app.flickwallet.model.WalletSheet
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
 import app.flickwallet.ui.Divider
-import app.flickwallet.ui.FlickTextField
 import app.flickwallet.ui.Gap
-import app.flickwallet.ui.GroupHeader
 import app.flickwallet.ui.Heading
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
-import app.flickwallet.ui.PrimaryButton
 import app.flickwallet.ui.Screen
 import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.Section
@@ -98,7 +92,6 @@ import app.flickwallet.ui.Snack
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import app.flickwallet.ui.fieldBox
 import app.flickwallet.ui.spokenAmount
 
 import app.flickwallet.core.ChainKind
@@ -110,9 +103,15 @@ object AccountTags {
     const val SWITCH = "account-switch-"
     const val ROW = "edit-row-"
     const val RENAME = "edit-rename-"
+    const val HEADER = "edit-header-"
+    const val RENAME_WALLET = "edit-rename-wallet-"
+    const val GRIP = "edit-grip-"
+    const val RENAME_FIELD = "rename-field"
+    const val RENAME_SAVE = "rename-save"
+    const val RENAME_LINE = "rename-line"
     const val ACTION = "edit-action-"
     const val ADD = "add-account-"
-    const val ADD_WALLET = "add-wallet"
+    const val ADD_WALLET = "edit-add-wallet"
     const val HIDE_ASK = "hide-ask"
     const val SNACK = "edit-snack"
 }
@@ -243,7 +242,7 @@ private fun AccountRow(item: WalletSheet.Item.Account, onClick: () -> Unit) {
                 total()
             } else {
                 Row(verticalAlignment = Alignment.Top) {
-                    Txt(r.name, nameStyle, modifier = Modifier.weight(1f), maxLines = 2)
+                    Txt(r.name, nameStyle, modifier = Modifier.weight(1f), maxLines = 1)
                     Spacer(Modifier.width(12.dp))
                     total()
                 }
@@ -303,61 +302,130 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
     var undoing by remember { mutableStateOf<kotlinx.coroutines.Deferred<AppModel.AccountAdd?>?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
     failed?.let { f -> LaunchedEffect(f) { kotlinx.coroutines.delay(UNDO_MS); if (failed == f) failed = null } }
-    val headers = items.any { it is WalletSheet.EditItem.Header }
-    Box(Modifier.fillMaxSize()) {
-        Screen(pane = "Edit accounts", title = "Edit accounts", onBack = { nav.back() }) {
-            for (item in items) {
-                androidx.compose.runtime.key(item.key) {
-                    when (item) {
-                        is WalletSheet.EditItem.Header -> GroupHeader(item.name)
-                        is WalletSheet.EditItem.Account -> {
-                            val e = accounts.firstOrNull { it.id == item.row.id }
-                            EditRow(
-                                item,
-                                eth = e?.address,
-                                btc = e?.btcAddress,
-                                tron = tron[item.row.id], sol = solana[item.row.id],
-                                bring = added == item.row.id,
-                                onRename = { nav.push(Route.RenameAccount(item.row.id)) },
-                                onAction = { a ->
-                                    val r = item.row
-                                    when (a) {
-                                        WalletSheet.Action.SHOW -> scope.launch { model.showAccount(r.id) }
-                                        WalletSheet.Action.HIDE -> if (r.zero && r.pending == null) scope.launch { model.hideAccount(r.id) } else hideAsk = r
-                                        WalletSheet.Action.REMOVE -> if (snack?.id != r.id) {
-                                            val s = RemovedSnack(r.id, r.name, model.startRemove(r.id))
-                                            snack = s
-                                            failed = null
-                                            scope.launch { if (s.result.await() !is AppModel.AccountRemove.Removed && snack === s) snack = null }
-                                        }
+    val headers = items.count { it is WalletSheet.EditItem.Header } >= 2
+    val groups by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val rename = rememberRenameState()
+    fun namesOf(t: InlineRename.Target): Pair<String, List<String>>? = when (t) {
+        is InlineRename.Target.Account -> accounts.firstOrNull { it.id == t.id }?.let { e ->
+            e.name to accounts.filter { it.id != e.id && e.groupId != null && it.groupId == e.groupId }.map { it.name }
+        }
+        is InlineRename.Target.Wallet -> groups.firstOrNull { it.id == t.groupId }?.let { g -> g.name to groups.filter { it.id != g.id }.map { it.name } }
+    }
+    val target = rename.target
+    val names = target?.let(::namesOf)
+    val own = names?.first ?: ""
+    val others = names?.second ?: emptyList()
+    val text = rename.value.text
+    val taken = target != null && InlineRename.taken(text, others)
+    LaunchedEffect(target, text.trim().lowercase(), taken) {
+        rename.takenShown = false
+        if (taken) {
+            kotlinx.coroutines.delay(RENAME_TAKEN_DELAY_MS)
+            rename.takenShown = true
+        }
+    }
+    fun save(t: InlineRename.Target, name: String) {
+        rename.close()
+        scope.launch {
+            val r = when (t) {
+                is InlineRename.Target.Account -> model.renameAccount(t.id, name)
+                is InlineRename.Target.Wallet -> model.renameWallet(t.groupId, name)
+            }
+            if (r == WalletRules.NameCheck.Ok) view.announceForAccessibility("Renamed to ${name.trim()}")
+        }
+    }
+    fun done() {
+        val t = rename.target ?: return
+        val (was, rest) = namesOf(t) ?: return rename.close()
+        val now = rename.value.text
+        when (InlineRename.onDone(now, was, rest)) {
+            InlineRename.Outcome.SAVE -> save(t, now)
+            InlineRename.Outcome.CLOSE -> rename.close()
+            InlineRename.Outcome.STAY -> if (InlineRename.taken(now, rest)) rename.takenShown = true
+        }
+    }
+    fun outside() {
+        val t = rename.target ?: return
+        val (was, rest) = namesOf(t) ?: return rename.close()
+        val now = rename.value.text
+        if (InlineRename.onOutside(now, was, rest) == InlineRename.Outcome.SAVE) save(t, now) else rename.close()
+    }
+    if (target != null && names == null) LaunchedEffect(target) { rename.close() }
+    RenameLifecycle(rename)
+    val field: @Composable (String, String, androidx.compose.ui.unit.Dp) -> Unit = { label, address, below ->
+        RenameField(rename, label, below, taken && rename.takenShown, InlineRename.saveOn(text, own, others), address, onSave = ::done, onDone = ::done) { v ->
+            if (InlineRename.accepts(v.text)) {
+                if (v.text != rename.value.text) rename.overLimit = false
+                rename.value = v
+            } else {
+                rename.overLimit = true
+            }
+        }
+    }
+    val listScroll = rememberScrollState()
+    val drag = remember { WalletDrag() }
+    Box(Modifier.fillMaxSize().renameOutsideTaps(rename, onTopBar = { rename.close() }, onOutside = ::outside)) {
+        Screen(pane = "Edit accounts", title = "Edit accounts", onBack = { if (rename.target != null) rename.close() else nav.back() }, scrollState = listScroll) {
+            WalletList(
+                items, drag, listScroll,
+                save = { ids -> scope.launch { if (!runCatching { model.reorderWallets(ids) }.getOrDefault(false) && drag.held == null) drag.work = null } },
+            ) { item, grip ->
+                when (item) {
+                    is WalletSheet.EditItem.Header -> {
+                        val t = InlineRename.Target.Wallet(item.groupId)
+                        WalletHeader(item, editing = target == t, rename = rename, grip = grip, onRename = { rename.open(t, item.name) }) { field("Wallet name", "", 4.dp) }
+                    }
+                    is WalletSheet.EditItem.Account -> {
+                        val e = accounts.firstOrNull { it.id == item.row.id }
+                        val t = InlineRename.Target.Account(item.row.id)
+                        EditRow(
+                            item,
+                            eth = e?.address,
+                            btc = e?.btcAddress,
+                            tron = tron[item.row.id], sol = solana[item.row.id],
+                            bring = added == item.row.id,
+                            editing = target == t,
+                            rename = rename,
+                            field = { field("Account name", item.row.shortAddress, 13.dp) },
+                            onRename = { rename.open(t, e?.name ?: item.row.name) },
+                            onAction = { a ->
+                                val r = item.row
+                                when (a) {
+                                    WalletSheet.Action.SHOW -> scope.launch { model.showAccount(r.id) }
+                                    WalletSheet.Action.HIDE -> if (r.zero && r.pending == null) scope.launch { model.hideAccount(r.id) } else hideAsk = r
+                                    WalletSheet.Action.REMOVE -> if (snack?.id != r.id) {
+                                        val s = RemovedSnack(r.id, r.name, model.startRemove(r.id))
+                                        snack = s
+                                        failed = null
+                                        scope.launch { if (s.result.await() !is AppModel.AccountRemove.Removed && snack === s) snack = null }
                                     }
-                                },
-                            )
-                        }
-                        is WalletSheet.EditItem.AddAccount -> AddAccountRow(item, headers) {
-                            if (adding) return@AddAccountRow
-                            adding = true
-                            snack = null
-                            scope.launch {
-                                try {
-                                    runCatching { undoing?.await() }
-                                    var r = model.addAccount(item.groupId, activate = false)
-                                    if (r == AppModel.AccountAdd.NeedsAuth && activity != null) r = model.addAccountWithAuth(activity, item.groupId, activate = false, subtitle = item.walletName)
-                                    if (r is AppModel.AccountAdd.Added) {
-                                        added = r.id
-                                        val name = model.walletList.value.firstOrNull { it.id == r.id }?.name
-                                        if (name != null) view.announceForAccessibility("$name added")
-                                    }
-                                } finally {
-                                    adding = false
                                 }
+                            },
+                        )
+                    }
+                    is WalletSheet.EditItem.AddAccount -> AddAccountRow(item, headers) {
+                        if (adding) return@AddAccountRow
+                        adding = true
+                        snack = null
+                        scope.launch {
+                            try {
+                                runCatching { undoing?.await() }
+                                var r = model.addAccount(item.groupId, activate = false)
+                                if (r == AppModel.AccountAdd.NeedsAuth && activity != null) r = model.addAccountWithAuth(activity, item.groupId, activate = false, subtitle = item.walletName)
+                                if (r is AppModel.AccountAdd.Added) {
+                                    added = r.id
+                                    val name = model.walletList.value.firstOrNull { it.id == r.id }?.name
+                                    if (name != null) view.announceForAccessibility("$name added")
+                                }
+                            } finally {
+                                adding = false
                             }
                         }
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = 24.dp)) {
-                SecondaryButton("Add wallet", { nav.push(Route.AddWallet) }, Modifier.fillMaxWidth().testTag(AccountTags.ADD_WALLET))
+            Row(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SecondaryButton("Add wallet", { nav.push(Route.AddWallet) }, Modifier.weight(1f).testTag(AccountTags.ADD_WALLET))
             }
             if (snack != null || failed != null) Spacer(Modifier.height(68.dp))
         }
@@ -398,6 +466,9 @@ private fun EditRow(
     btc: String?,
     tron: String?, sol: String?,
     bring: Boolean,
+    editing: Boolean,
+    rename: RenameState,
+    field: @Composable () -> Unit,
     onRename: () -> Unit,
     onAction: (WalletSheet.Action) -> Unit,
 ) {
@@ -409,45 +480,81 @@ private fun EditRow(
     val addresses = item.keysOk && eth != null
     val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     if (bring) LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; requester.bringIntoView() }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag(AccountTags.ROW + r.id)
-            .bringIntoViewRequester(requester)
-            .then(if (addresses) Modifier.clickable(onClickLabel = "Addresses for ${r.name}", role = Role.Button) { open = true } else Modifier)
-            .semantics(mergeDescendants = true) { contentDescription = spokenRow(r, item.hidden) }
-            .padding(start = Shapes.gutter, end = 8.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            val total: @Composable () -> Unit = { Txt(r.total ?: "—", T.body, ink, maxLines = 1, speak = false) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Txt(r.name, T.body, ink, Modifier.weight(1f, fill = false), maxLines = 2)
-                    Pencil(r.name, AccountTags.RENAME + r.id, onRename)
+    Column(Modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(RENAME_MOTION_MS)).then(if (editing) Modifier.renameRow(rename) else Modifier)) {
+        if (editing) {
+            Box(Modifier.fillMaxWidth().testTag(AccountTags.ROW + r.id).padding(start = Shapes.gutter, end = Shapes.gutter, top = 12.dp, bottom = 12.dp)) { field() }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag(AccountTags.ROW + r.id)
+                    .bringIntoViewRequester(requester)
+                    .then(if (addresses) Modifier.clickable(onClickLabel = "Addresses for ${r.name}", role = Role.Button) { open = true } else Modifier)
+                    .semantics(mergeDescendants = true) { contentDescription = spokenRow(r, item.hidden) }
+                    .padding(start = Shapes.gutter, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    val total: @Composable () -> Unit = { Txt(r.total ?: "—", T.body, ink, maxLines = 1, speak = false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Txt(r.name, T.body, ink, Modifier.weight(1f, fill = false), maxLines = if (big) 2 else 1)
+                            Pencil(r.name, AccountTags.RENAME + r.id, onRename)
+                        }
+                        if (!big) {
+                            Spacer(Modifier.width(12.dp))
+                            total()
+                        }
+                    }
+                    if (big) total()
+                    if (addresses) {
+                        Box(Modifier.onSizeChanged { addressH = it.height }) {
+                            Txt(r.shortAddress.replace("…", "…\u200B"), T.uiRegular, colors.ink2)
+                            if (open) AddressesPopover(mapOf(ChainKind.ETH to eth, ChainKind.BTC to btc, ChainKind.TRON to tron, ChainKind.SOLANA to sol), addressH) { open = false }
+                        }
+                    }
+                    r.pending?.let { Txt(it, T.uiRegular, colors.warn, speak = false) }
                 }
-                if (!big) {
-                    Spacer(Modifier.width(12.dp))
-                    total()
+                Box(Modifier.widthIn(min = 88.dp), contentAlignment = Alignment.CenterEnd) {
+                    when (item.action) {
+                        WalletSheet.Action.SHOW -> ShowHideButton(r.name, hidden = true, AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.SHOW) }
+                        WalletSheet.Action.HIDE -> ShowHideButton(r.name, hidden = false, AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.HIDE) }
+                        WalletSheet.Action.REMOVE -> ActionLink("Remove", colors.danger, "Remove ${r.name}", AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.REMOVE) }
+                        null -> {}
+                    }
                 }
             }
-            if (big) total()
-            if (addresses) {
-                Box(Modifier.onSizeChanged { addressH = it.height }) {
-                    Txt(r.shortAddress.replace("…", "…\u200B"), T.uiRegular, colors.ink2)
-                    if (open) AddressesPopover(mapOf(ChainKind.ETH to eth, ChainKind.BTC to btc, ChainKind.TRON to tron, ChainKind.SOLANA to sol), addressH) { open = false }
-                }
-            }
-            r.pending?.let { Txt(it, T.uiRegular, colors.warn, speak = false) }
         }
-        Box(Modifier.widthIn(min = 88.dp), contentAlignment = Alignment.CenterEnd) {
-            when (item.action) {
-                WalletSheet.Action.SHOW -> ShowHideButton(r.name, hidden = true, AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.SHOW) }
-                WalletSheet.Action.HIDE -> ShowHideButton(r.name, hidden = false, AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.HIDE) }
-                WalletSheet.Action.REMOVE -> ActionLink("Remove", colors.danger, "Remove ${r.name}", AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.REMOVE) }
-                null -> {}
+        Box(Modifier.padding(start = Shapes.gutter)) { Divider(0.dp) }
+    }
+}
+
+@Composable
+private fun WalletHeader(item: WalletSheet.EditItem.Header, editing: Boolean, rename: RenameState, grip: WalletGrip?, onRename: () -> Unit, field: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().then(if (grip != null) Modifier.zIndex(1f) else Modifier)
+            .animateContentSize(androidx.compose.animation.core.tween(RENAME_MOTION_MS)).testTag(AccountTags.HEADER + item.groupId).then(if (editing) Modifier.renameRow(rename) else Modifier),
+    ) {
+        if (editing) {
+            Box(Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = Shapes.gutter, top = 8.dp, bottom = 4.dp)) { field() }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = if (grip != null) 0.dp else Shapes.gutter, end = Shapes.gutter, top = 16.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (grip != null) GripLead(grip, AccountTags.GRIP + item.groupId)
+                val moves = if (grip == null) emptyList() else listOfNotNull(
+                    grip.up?.let { up -> CustomAccessibilityAction("Move up") { up(); true } },
+                    grip.down?.let { down -> CustomAccessibilityAction("Move down") { down(); true } },
+                )
+                Txt(
+                    item.name, T.group, colors.ink2,
+                    Modifier.weight(1f, fill = false).then(if (grip != null) Modifier.widthIn(min = GRIP_NAME_MIN) else Modifier)
+                        .semantics { heading(); if (moves.isNotEmpty()) customActions = moves },
+                    maxLines = 1,
+                )
+                Pencil(item.name, AccountTags.RENAME_WALLET + item.groupId, onRename)
             }
         }
     }
-    Box(Modifier.padding(start = Shapes.gutter)) { Divider(0.dp) }
 }
 
 @Composable
@@ -456,16 +563,16 @@ private fun Pencil(name: String, tag: String, onClick: () -> Unit) {
         Modifier.layout { m, _ ->
             val target = 48.dp.roundToPx()
             val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(target, target))
-            val glyph = 18.dp.roundToPx()
+            val glyph = 20.dp.roundToPx()
             val gap = 8.dp.roundToPx()
-            layout(gap + glyph, 0) { p.place(gap - (target - glyph) / 2, -target / 2) }
+            layout(gap + glyph, 0) { p.place(gap - (target - glyph) / 2, -target / 2 - 1.dp.roundToPx()) }
         },
     ) {
         Box(
             Modifier.size(48.dp).clip(CircleShape).testTag(tag).clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = "Rename $name" },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Edit, colors.ink2, 18.dp) }
+        ) { Icon(Icons.Edit20, colors.ink2, 20.dp) }
     }
 }
 
@@ -520,58 +627,6 @@ private fun PlainPair(onCancel: () -> Unit, onHide: () -> Unit, name: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SecondaryButton("Cancel", onCancel, Modifier.weight(1f))
         Box(Modifier.weight(1f).semantics { contentDescription = "Hide $name" }) { SecondaryButton("Hide", onHide, Modifier.fillMaxWidth()) }
-    }
-}
-
-@Composable
-fun AccountRenameScreen(nav: Nav, model: AppModel, id: Long) {
-    val accounts by model.walletList.collectAsStateWithLifecycle()
-    val own = accounts.firstOrNull { it.id == id }
-    var text by remember { mutableStateOf(own?.name ?: "") }
-    var focused by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val view = LocalView.current
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val check = WalletRules.checkName(text, accounts.filter { it.id != id }.map { it.name })
-    val unchanged = text.trim() == own?.name?.trim()
-    val inUse = check is WalletRules.NameCheck.Taken
-    val ok = check == WalletRules.NameCheck.Ok && !unchanged
-    Screen(
-        pane = "Rename",
-        title = "Rename",
-        onBack = { nav.back() },
-        bottom = {
-            Box(Modifier.semantics { if (unchanged) stateDescription = "Name unchanged" }) {
-                PrimaryButton("Save", {
-                    scope.launch { if (model.renameAccount(id, text) == WalletRules.NameCheck.Ok) nav.back() }
-                }, Modifier.fillMaxWidth(), enabled = ok)
-            }
-        },
-    ) {
-        Section {
-            Gap(8.dp)
-            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).fieldBox(focused, inUse, colors).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                FlickTextField(
-                    text,
-                    { v ->
-                        if (v.trim().length <= WalletRules.MAX_NAME) text = v
-                        else view.announceForAccessibility("24 character limit")
-                    },
-                    Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }.semantics {
-                        contentDescription = "Account name"
-                        if (inUse) error("Name in use")
-                    },
-                    textStyle = T.body.copy(color = colors.ink),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                )
-            }
-            if (inUse) {
-                Gap(8.dp)
-                Txt("Name in use", T.uiRegular, colors.danger, Modifier.padding(start = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
-            }
-        }
     }
 }
 

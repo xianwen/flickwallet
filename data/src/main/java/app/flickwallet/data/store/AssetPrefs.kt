@@ -67,7 +67,7 @@ class AssetPrefs(private val store: Store, private val activeId: () -> Long) {
                 put("id", 1)
                 put("mode", pref.mode.name)
                 put("custom_order", pref.custom.joinToString(",") { it.name })
-                put("hidden", AssetSort.FIXED.filter { it in pref.hidden }.joinToString(",") { it.name })
+                put("hidden", AssetSort.FIXED.filter { it.token in pref.hidden }.joinToString(",") { it.name })
                 put("shown", AssetSort.FIXED.filter { it in pref.shown }.joinToString(",") { it.name })
                 put("hide_small", if (pref.hideSmall) 1 else 0)
             },

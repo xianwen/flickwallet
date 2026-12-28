@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -85,6 +86,6 @@ sealed interface PhraseReveal {
     data class Failed(val message: String) : PhraseReveal
 
     companion object {
-        const val NOT_SHOWN = "Not shown. Try again."
+        val NOT_SHOWN: String get() = AppText(app.flickwallet.R.string.backup_not_shown)
     }
 }

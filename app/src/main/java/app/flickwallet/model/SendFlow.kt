@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import android.app.Activity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +43,6 @@ import app.flickwallet.data.store.WalletRules
 import kotlin.coroutines.cancellation.CancellationException
 
 import app.flickwallet.core.ChainKind
-import app.flickwallet.data.format.RejectText
 import app.flickwallet.data.live.DropRules
 import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.UsdPrices
@@ -88,9 +88,11 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     val manyWallets: Boolean get() = model.walletList.value.size >= 2
 
-    val sentStep: String = if (model.coreNetwork == Network.MAINNET) "Sent to Ethereum" else "Sent on ${model.net.displayName}"
+    val fromWalletName: String? get() = WalletLabels.walletOf(model.walletList.value.firstOrNull { it.id == account.id }, model.groupsNow.value)
 
-    val sendingStep: String = if (model.coreNetwork == Network.MAINNET) "Sending to Ethereum" else "Sending on ${model.net.displayName}"
+    val sentStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sent_eth) else AppText(R.string.step_sent_on, model.net.displayName)
+
+    val sendingStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sending_eth) else AppText(R.string.step_sending_on, model.net.displayName)
     var asset by mutableStateOf(initial ?: model.lastAsset ?: AssetId.ETH)
         private set
     var toText by mutableStateOf("")
@@ -451,7 +453,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         EthSendPlan.of(service.net, account.id, r.from.index, account.address, r.to, r.asset, r.amount, r.network, r.quote, r.option)
 
     private fun pipeline(r: Reviewed): SendPipeline<EthSendPlan> = model.sendPipeline(
-        EthSendAdapter(service), account.id, { SendText.padLine(r.amount, r.asset, r.to) }, { keyInvalidated = true },
+        EthSendAdapter(service), account.id, { SendText.target(r.amount, r.asset, r.to) }, { keyInvalidated = true },
         session = { if (changedSince(r)) NothingSentReason.CHANGED else null },
         afterSign = { secret -> model.notePhraseId(account, secret); model.fillPool(account.id, secret) },
     )
@@ -495,7 +497,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
             val r = try {
                 pipeline.broadcast(st)
             } catch (e: CoreFailure) {
-                rejectMessage = SendText.failure(e)
+                rejectMessage = SendText.failure(e).also { localRefusal = it }
                 phase = Phase.REJECTED
                 return@launch
             } catch (e: CancellationException) {
@@ -571,6 +573,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         hash = null
         sent = null
         rejectMessage = null
+        localRefusal = null
         sendError = null
         armed = false
         requote()
@@ -582,7 +585,9 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         if (model.send === this) model.send = null
     }
 
-    fun rejectReason(): String = if (stoppedHere) rejectMessage!! else RejectText.reasonAndNextStep(rejectMessage)
+    fun rejectReason(): String = if (stoppedHere) SendWords.of(rejectMessage)!! else SendWords.rejectReason(rejectMessage)
 
-    val stoppedHere: Boolean get() = rejectMessage?.startsWith("Nothing was sent.") == true
+    val stoppedHere: Boolean get() = rejectMessage.let { it != null && (it == localRefusal || it.startsWith("Nothing was sent.")) }
+
+    private var localRefusal: String? = null
 }

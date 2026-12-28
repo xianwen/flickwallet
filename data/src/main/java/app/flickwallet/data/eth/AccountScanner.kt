@@ -16,6 +16,7 @@ data class ScannedAccount(
     val address: String,
     val balances: Map<AssetId, BigInteger>,
     val nonce: Long,
+    val complete: Boolean = true,
 ) {
     val used: Boolean get() = nonce > 0 || balances.values.any { it.signum() > 0 }
 }
@@ -49,7 +50,7 @@ class AccountScanner internal constructor(private val reads: EthReads, private v
             }
             val nonce = (results[1 + i] as? RpcResult.Ok)?.value?.stringOrNull?.let(Hex::quantityLong)
                 ?: throw RpcException.AllFailed(null)
-            ScannedAccount(i, a, balances, nonce)
+            ScannedAccount(i, a, balances, nonce, complete = r.all { it.success && it.returnData.size >= 32 })
         }
     }
 }

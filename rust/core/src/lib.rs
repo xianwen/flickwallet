@@ -15,3 +15,6 @@ pub mod vault;
 
 pub use error::CoreError;
 pub mod solana;
+
+#[cfg(test)]
+mod dynamic;

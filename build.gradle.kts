@@ -19,7 +19,7 @@ allprojects {
 
 allprojects {
     tasks.withType<Test>().configureEach {
-        outputs.cacheIf("D484: tests always run") { false }
+        outputs.cacheIf("tests always run") { false }
         outputs.upToDateWhen { false }
     }
 }
@@ -32,7 +32,7 @@ abstract class TestWatchdog : BuildService<BuildServiceParameters.None>, AutoClo
         val job = object : java.util.TimerTask() {
             override fun run() {
                 runCatching { dump(taskPath, dumpDir) }.onFailure {
-                    Logging.getLogger(TestWatchdog::class.java).lifecycle("D640 watchdog: no thread dump for $taskPath: $it")
+                    Logging.getLogger(TestWatchdog::class.java).lifecycle("Test watchdog: no thread dump for $taskPath: $it")
                 }
             }
         }
@@ -55,7 +55,7 @@ abstract class TestWatchdog : BuildService<BuildServiceParameters.None>, AutoClo
                 info.commandLine().map { it.contains(marker) }.orElse(false)
         }.toList()
         if (workers.isEmpty()) return
-        log.lifecycle("D640 watchdog: $taskPath is near its time limit; thread dump of ${workers.size} test JVM(s)")
+        log.lifecycle("Test watchdog: $taskPath is near its time limit; thread dump of ${workers.size} test JVM(s)")
         dumpDir.mkdirs()
         for (p in workers) {
             val bin = p.info().command().map { File(it).parentFile }.orElse(null)
@@ -67,7 +67,7 @@ abstract class TestWatchdog : BuildService<BuildServiceParameters.None>, AutoClo
                 if (!proc.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) proc.destroyForcibly()
                 file.readText()
             }.getOrElse { "jcmd failed: $it" }
-            log.lifecycle("===== D640 thread dump: $taskPath, test JVM pid ${p.pid()} =====\n$text\n===== end of thread dump, pid ${p.pid()} =====")
+            log.lifecycle("===== Test watchdog thread dump: $taskPath, test JVM pid ${p.pid()} =====\n$text\n===== end of thread dump, pid ${p.pid()} =====")
         }
     }
 }
@@ -85,6 +85,22 @@ allprojects {
         jvmArgs("-Dflick.testTask=$taskPath")
         doFirst { watchdog.get().arm(taskPath, dumpAfterMs, dumpDir.get().asFile) }
         doLast { watchdog.get().disarm(taskPath) }
+    }
+}
+
+allprojects {
+    if (path == ":core-rust") return@allprojects
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+        compilerOptions.suppressWarnings.set(false)
+        doFirst {
+            val task = this as org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
+            val hiding = task.compilerOptions.freeCompilerArgs.get().filter { arg ->
+                arg == "-nowarn" || arg.startsWith("-Xsuppress-warning") ||
+                    (arg.startsWith("-Xwarning-level") && ":disabled" in arg)
+            }
+            check(hiding.isEmpty()) { "${task.path} hides Kotlin diagnostics with $hiding" }
+            check(!task.compilerOptions.suppressWarnings.get()) { "${task.path} must keep suppressWarnings off" }
+        }
     }
 }
 

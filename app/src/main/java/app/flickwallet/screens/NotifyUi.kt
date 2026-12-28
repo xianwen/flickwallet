@@ -165,7 +165,11 @@ fun NotifyPromptBar(model: AppModel, prompt: NotifyPrompt = rememberNotifyPrompt
 }
 
 @Composable
-internal fun NotifyPromptRow(onTurnOn: () -> Unit, onClose: () -> Unit) {
+internal fun NotifyPromptRow(onTurnOn: () -> Unit, onClose: () -> Unit) =
+    HomePromptRow("Get notified when money arrives", "Turn on", "Turn on notifications", onTurnOn, onClose)
+
+@Composable
+internal fun HomePromptRow(text: String, action: String, actionSpoken: String, onAction: () -> Unit, onClose: () -> Unit) {
     val c = colors
     Row(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
@@ -174,12 +178,12 @@ internal fun NotifyPromptRow(onTurnOn: () -> Unit, onClose: () -> Unit) {
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Txt("Get notified when money arrives", T.uiRegular, c.ink, Modifier.weight(1f).padding(vertical = 12.dp))
+        Txt(text, T.uiRegular, c.ink, Modifier.weight(1f).padding(vertical = 12.dp))
         Box(
-            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onTurnOn)
-                .semantics { contentDescription = "Turn on notifications" }.padding(horizontal = 12.dp),
+            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onAction)
+                .semantics { contentDescription = actionSpoken }.padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
-        ) { Txt("Turn on", T.ui, c.accentText) }
+        ) { Txt(action, T.ui, c.accentText) }
         Box(
             Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClose)
                 .semantics { contentDescription = "Close"; role = Role.Button },

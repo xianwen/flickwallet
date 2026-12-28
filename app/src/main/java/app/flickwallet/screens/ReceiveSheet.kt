@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import androidx.compose.ui.res.stringResource
+import app.flickwallet.R
 import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -120,7 +122,7 @@ internal fun addressLines(address: String, perLine: Int): List<List<Pair<Int, St
 @Composable
 fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, onClose: () -> Unit) {
     HeaderSheet(
-        label = "Receive ${c.name}",
+        label = stringResource(R.string.receive_title, c.name),
         onClose = onClose,
         header = { close -> QrSheetHeader(walletName, c.name, testnet, close) },
     ) {
@@ -159,9 +161,10 @@ private fun QrSheetHeader(walletName: String, chain: String, testnet: String?, c
 
 @Composable
 private fun QrCard(qr: QrCode?, symbol: String) {
+    val qrLabel = stringResource(R.string.receive_qr)
     Box(
         Modifier.size(200.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).testTag(ReceiveTags.QR_CARD)
-            .clearAndSetSemantics { contentDescription = "QR code" },
+            .clearAndSetSemantics { contentDescription = qrLabel },
         contentAlignment = Alignment.Center,
     ) {
         if (qr != null) {
@@ -223,13 +226,15 @@ private fun SheetActions(c: ChainAddress) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     var copies by remember { mutableStateOf(0) }
+    val copiedText = stringResource(R.string.receive_copied)
+    val copyText = stringResource(R.string.receive_copy_address)
     LaunchedEffect(copies) { if (copies > 0) { delay(COPIED_MS); copied = false } }
     val copy = {
         Clipboard.copyPublic(context, c.clipLabel, c.address)
         copied = true
         copies++
         @Suppress("DEPRECATION")
-        if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility("Copied")
+        if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility(copiedText)
     }
     val share = {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, c.address)
@@ -238,10 +243,10 @@ private fun SheetActions(c: ChainAddress) {
     Layout(
         content = {
             SheetButton(
-                if (copied) Icons.CheckBold else Icons.CopyBold, if (copied) "Copied" else "Copy address", COPY_FILL, COPY_RIM, MINT,
-                ReceiveTags.COPY_ADDRESS, onClick = copy, label = "Copy address", state = if (copied) "Copied" else null,
+                if (copied) Icons.CheckBold else Icons.CopyBold, if (copied) copiedText else copyText, COPY_FILL, COPY_RIM, MINT,
+                ReceiveTags.COPY_ADDRESS, onClick = copy, label = copyText, state = if (copied) copiedText else null,
             )
-            SheetButton(Icons.ShareBold, "Share", SHARE_FILL, SHARE_RIM, colors.ink, ReceiveTags.SHARE, onClick = share)
+            SheetButton(Icons.ShareBold, stringResource(R.string.receive_share), SHARE_FILL, SHARE_RIM, colors.ink, ReceiveTags.SHARE, onClick = share)
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter),
     ) { ms, cs ->

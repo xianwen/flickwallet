@@ -44,11 +44,16 @@ import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.WalletEntry
 private const val SNAPSHOT_WINDOW = 6
 
-internal fun polledHistory(failing: Boolean, historyOnly: Boolean, goodMs: Long?): HistoryRead = when {
-    failing && (historyOnly || goodMs == null) -> HistoryRead.FAILED
+internal fun polledHistory(failing: Boolean, historyOnly: Boolean, goodMs: Long?, rateLimited: Boolean = false): HistoryRead = when {
+    failing && (historyOnly || goodMs == null) -> if (rateLimited) HistoryRead.LOADING else HistoryRead.FAILED
     goodMs != null -> HistoryRead.READ
     else -> HistoryRead.LOADING
 }
+
+internal const val BTC_RATE_LIMITED_TRIES = 3
+
+internal fun btcRateLimitWait(read: app.flickwallet.data.sync.ChainReadState?): Boolean =
+    read?.result == app.flickwallet.data.sync.ReadResult.RATE_LIMITED && read.failures < BTC_RATE_LIMITED_TRIES
 
 internal class HomeState(
     private val scope: CoroutineScope,
@@ -90,14 +95,14 @@ internal class HomeState(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val home: StateFlow<HomeUi?> by lazy {
-        accounts._wallet.filterNotNull().map { it.id to it.address }.distinctUntilChanged().flatMapLatest { (id, address) ->
-            homeFlow(id, address).let { f -> kotlinx.coroutines.flow.flow<HomeUi?> { emit(homeCache[id]); emitAll(f) } }
+        accounts._wallet.filterNotNull().map { Triple(it.id, it.address, it.gen) }.distinctUntilChanged().flatMapLatest { (id, address, gen) ->
+            homeFlow(id, address, gen).let { f -> kotlinx.coroutines.flow.flow<HomeUi?> { emit(cachedHome(id, gen)); emitAll(f) } }
         }.stateIn(scope, SharingStarted.Eagerly, null)
     }
 
-    fun homeOf(id: Long, address: String): kotlinx.coroutines.flow.Flow<HomeUi> = homeFlow(id, address).flowOn(Dispatchers.Default)
+    fun homeOf(id: Long, address: String, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> = homeFlow(id, address, gen).flowOn(Dispatchers.Default)
 
-    private fun homeFlow(id: Long, address: String): kotlinx.coroutines.flow.Flow<HomeUi> {
+    private fun homeFlow(id: Long, address: String, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> {
         val r = accounts.repoFor(id, address)
         val inputs = combine(r.observeBalances(), r.observeActivity(), market.prices.observeRows(), chainInputsOf(id, btcw, tronw, solw), combine(assetPrefs.observe(), checkedOf(id), ::Pair)) { b, a, p, chains, (so, _) ->
             HomeInputs(b, a, p, so, chains)
@@ -105,14 +110,25 @@ internal class HomeState(
         val keysOk = accounts._walletList.map { l -> l.firstOrNull { it.id == id }?.keyMismatch != true }.distinctUntilChanged()
         val keyGone = combine(keys._keyInvalidated, accounts._wallet) { gone, w -> gone && w?.id == id }.distinctUntilChanged()
         return combine(combine(inputs, statusOf(id), keysOk, keyGone, ::HomeJoin), liveSync._refresh, ticks) { (inp, verdict, ok, gone), marks, now ->
-            buildHome(inp.balances, inp.activity, inp.prices, id in marks.refreshing, now, inp.sort, inp.chains, verdict, keysOk = ok, keyGone = gone).copy(walletId = id).also { homeCache[id] = it }
+            var reported = false
+            try {
+                homeBuildGateForTest?.invoke(id, gen)
+                buildHome(inp.balances, inp.activity, inp.prices, id in marks.refreshing, now, inp.sort, inp.chains, verdict, keysOk = ok, keyGone = gone).copy(walletId = id, walletGen = gen)
+                    .also { h ->
+                        val kept = accounts.ifShown(id, gen) { homeCache[id] = h } != null
+                        reported = true
+                        homeBuildDoneForTest?.invoke(id, gen, kept)
+                    }
+            } finally {
+                if (!reported) homeBuildDoneForTest?.invoke(id, gen, false)
+            }
         }
     }
 
     private fun checkedOf(id: Long) = combine(checked.times, checked.ready) { t, ready -> ready to t[id] }
         .filter { it.first }.map { it.second }.distinctUntilChanged()
 
-    fun cachedHome(id: Long): HomeUi? = homeCache[id]
+    fun cachedHome(id: Long, gen: Long): HomeUi? = accounts.ifShown(id, gen) { homeCache[id]?.takeIf { it.walletGen == gen } }
 
     fun factsOf(id: Long): kotlinx.coroutines.flow.Flow<Map<ChainKind, ChainFacts>> {
         val reads = combine(btcw.btcReads, tronw.reads, solw.reads, liveSync.ethReads) { b, t, s, e ->
@@ -132,7 +148,7 @@ internal class HomeState(
                         good,
                         marks.chainPending(id, c.chain),
                         readFailed = read?.failingSinceElapsedMs != null && !read.historyOnly,
-                        history = polledHistory(read?.failingSinceElapsedMs != null, read?.historyOnly == true, good),
+                        history = polledHistory(read?.failingSinceElapsedMs != null, read?.historyOnly == true, good, c.chain == ChainKind.BTC && btcRateLimitWait(read)),
                     )
                 }
         }
@@ -167,14 +183,14 @@ internal class HomeState(
         val receiving = chains.fold(emptyMap<AssetId, java.math.BigInteger>()) { all, c -> all + c.receiving }
         val unread = chains.flatMapTo(HashSet()) { it.unread(assets) }
         val readFailed = assets.filterTo(HashSet()) { verdict.of(it.chain)?.readFailed == true }
-        val built = HomeFormat.build(assets, allBalances, prices, activity + chains.flatMap { it.activity }, net.showUsd, now, receiving, unread, readFailed)
+        val built = HomeFormat.build(assets, allBalances, prices, activity + chains.flatMap { it.activity }, net.showUsd, now, receiving, unread, readFailed, usdSymbol = UsdText.symbol, words = AppFormatWords.current)
         val usd = UsdPrices.of(prices, now).let { if (net.showUsd) it else it.stableOnly() }
         val view = built.copy(rows = sortedRows(built.rows, sort, usd))
         val reason = when {
-            !keysOk -> SendReasons.KEYS_DIFFER
-            keyGone -> if (keys._stranded.value) SendReasons.KEY_OLD_PIN else SendReasons.KEY_CHANGED
-            view.loading -> SendReasons.LOADING
-            view.allZero -> SendReasons.NO_BALANCE
+            !keysOk -> SendReason.KEYS_DIFFER
+            keyGone -> if (keys._stranded.value) SendReason.KEY_OLD_PIN else SendReason.KEY_CHANGED
+            view.loading -> SendReason.LOADING
+            view.allZero -> SendReason.NO_BALANCE
             else -> null
         }
         return HomeUi(
@@ -248,24 +264,45 @@ internal class HomeState(
             totalLabel = h.view.totalLabel,
             name = e?.name ?: "",
             address = e?.address ?: "",
+            nameN = e?.nameN ?: -1,
         )
     }
 
     fun startSnapshotWriter() {
-        scope.launch {
-            home.filterNotNull().map { it.walletId to snapshotOf(it) }
-                .distinctUntilChanged { a, b -> a.first == b.first && a.second.copy(checked = "", checkedMs = 0) == b.second.copy(checked = "", checkedMs = 0) }
-                .debounce(2_000).collect { (id, snap) -> if (accounts._walletList.value.any { it.id == id }) runCatching { accounts.snapshotFor(id).write(snap) } }
+        scope.launch(snapshotWriterDispatcherForTest ?: kotlin.coroutines.EmptyCoroutineContext) {
+            home.filterNotNull().map { Triple(it.walletId, it.walletGen, snapshotOf(it)) }
+                .distinctUntilChanged { a, b -> a.first == b.first && a.second == b.second && a.third.copy(checked = "", checkedMs = 0) == b.third.copy(checked = "", checkedMs = 0) }
+                .debounce(2_000).collect { (id, gen, snap) -> runCatching { accounts.saveSnapshot(id, gen, snap) } }
         }
     }
+
+    @Volatile internal var homeBuildGateForTest: (suspend (id: Long, gen: Long) -> Unit)? = null
+
+    @Volatile internal var homeBuildDoneForTest: ((id: Long, gen: Long, kept: Boolean) -> Unit)? = null
+
+    @Volatile internal var snapshotWriterDispatcherForTest: kotlinx.coroutines.CoroutineDispatcher? = null
+
+    @Volatile internal var snapshotShowGateForTest: (suspend (id: Long) -> Unit)? = null
+
+    @Volatile internal var prefetchReadGateForTest: (suspend (id: Long) -> Unit)? = null
+
+    @Volatile internal var prefetchStepDoneForTest: ((id: Long, kept: Boolean) -> Unit)? = null
+
+    @Volatile internal var snapshotStepDoneForTest: ((id: Long, kept: Boolean) -> Unit)? = null
 
     internal fun showCachedSnapshot(e: WalletEntry) {
         _activeSnapshot.value = snapshotCache[e.id]
         if (_activeSnapshot.value == null) {
             scope.launch(Dispatchers.IO) {
                 val s = accounts.snapshotFor(e.id).read() ?: return@launch
-                snapshotCache[e.id] = s
-                withContext(Dispatchers.Main) { if (accounts._wallet.value?.id == e.id) _activeSnapshot.value = s }
+                snapshotShowGateForTest?.invoke(e.id)
+                withContext(Dispatchers.Main) {
+                    val kept = accounts.whileShown(e) {
+                        snapshotCache[e.id] = s
+                        if (accounts._wallet.value?.id == e.id) _activeSnapshot.value = s
+                    } != null
+                    snapshotStepDoneForTest?.invoke(e.id, kept)
+                }
             }
         }
     }
@@ -279,7 +316,13 @@ internal class HomeState(
             val active = list.indexOfFirst { it.id == activeId }.coerceAtLeast(0)
             val near = ((active - SNAPSHOT_WINDOW).coerceAtLeast(0)..(active + SNAPSHOT_WINDOW).coerceAtMost(list.lastIndex))
                 .mapNotNull { list.getOrNull(it) }.filter { it.id != activeId }
-            near.forEach { e -> if (!snapshotCache.containsKey(e.id)) accounts.snapshotFor(e.id).read()?.let { snapshotCache[e.id] = it } }
+            near.forEach { e ->
+                if (!snapshotCache.containsKey(e.id)) accounts.snapshotFor(e.id).read()?.let { s ->
+                    prefetchReadGateForTest?.invoke(e.id)
+                    val kept = accounts.whileShown(e) { snapshotCache[e.id] = s } != null
+                    prefetchStepDoneForTest?.invoke(e.id, kept)
+                }
+            }
             val keep = near.mapTo(HashSet()) { it.id }.apply { activeId?.let { add(it) } }
             snapshotCache.keys.retainAll { it in keep }
         }
@@ -295,17 +338,15 @@ internal class HomeState(
     }
 
     val sheetItems: StateFlow<List<WalletSheet.Item>> by lazy {
-        combine(sheetRows, accounts._walletList, accounts.groups.observe()) { rows, list, gs -> WalletSheet.items(rows, list, gs) }
+        combine(sheetRows, accounts._walletList, accounts.walletGroups) { rows, list, gs -> WalletSheet.items(rows, list, gs) }
             .flowOn(Dispatchers.Default)
             .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
     }
 
-    val groupsNow: StateFlow<List<app.flickwallet.data.store.WalletGroup>> by lazy {
-        accounts.groups.observe().stateIn(scope, SharingStarted.Eagerly, emptyList())
-    }
+    val groupsNow: StateFlow<List<app.flickwallet.data.store.WalletGroup>> get() = accounts.walletGroups
 
     val editItems: StateFlow<List<WalletSheet.EditItem>> by lazy {
-        combine(sheetRows, accounts._walletList, accounts.groups.observe(), accounts.groups.observeRemovable()) { rows, list, gs, removable ->
+        combine(sheetRows, accounts._walletList, accounts.walletGroups, accounts.groups.observeRemovable()) { rows, list, gs, removable ->
             WalletSheet.editItems(rows, list, gs, removable)
         }
             .flowOn(Dispatchers.Default)
@@ -326,5 +367,6 @@ internal class HomeState(
 
     fun clearSnapshots() {
         snapshotCache.clear()
+        _activeSnapshot.value = null
     }
 }

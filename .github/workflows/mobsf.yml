@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag whose APK to scan, for example v0.6.27
+        description: Release tag whose APK to scan, for example v0.6.27. Dispatched on a release/ branch before the release exists, the branch's unsigned release build is scanned.
         required: true
         type: string
 
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   scan:
-    name: MobSF static scan of the release APK
+    name: MobSF static scan of the release APK (or of the release branch's build)
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -24,12 +24,23 @@ jobs:
       MOBSF_IMAGE: opensecurity/mobile-security-framework-mobsf:v4.7.1
     steps:
       - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::The tag is not vX.Y.Z"; exit 1; }
-          echo "APK_NAME=flick-wallet-mainnet-$TAG-release-signed.apk" >> "$GITHUB_ENV"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
+            echo "MODE=release" >> "$GITHUB_ENV"
+            echo "APK_NAME=flick-wallet-mainnet-$TAG-release-signed.apk" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            echo "MODE=branch" >> "$GITHUB_ENV"
+            echo "APK_NAME=flick-wallet-mainnet-$TAG-release-unsigned.apk" >> "$GITHUB_ENV"
+          else
+            echo "::error::No release $TAG, and this run is not dispatched on a release/ branch"; exit 1
+          fi
 
       - name: Download the release APK
+        if: env.MODE == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -37,6 +48,30 @@ jobs:
           mkdir apk
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir apk --pattern "$APK_NAME" --pattern "$APK_NAME.sha256"
           (cd apk && sha256sum -c "$APK_NAME.sha256")
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.MODE == 'branch'
+        with:
+          persist-credentials: false
+
+      - name: Check the branch version
+        if: env.MODE == 'branch'
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          [ "$TAG" = "v$version" ] || { echo "::error::The branch is at version $version, not $TAG"; exit 1; }
+
+      - uses: ./.github/actions/android-build-setup
+        if: env.MODE == 'branch'
+
+      - name: Build the branch's unsigned release APK
+        if: env.MODE == 'branch'
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --console=plain :app:assembleRelease -Pflick.unsigned=true
+          mkdir apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "apk/$APK_NAME"
+          (cd apk && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
 
       - name: Start MobSF
         run: |
@@ -59,7 +94,10 @@ jobs:
           api=http://127.0.0.1:8000/api/v1
           mkdir report
           hash="$(curl -fsS -H "Authorization: $MOBSF_KEY" -F "file=@apk/$APK_NAME" "$api/upload" | jq -r .hash)"
-          [ -n "$hash" ] && [ "$hash" != null ] || { echo "::error::Upload failed"; exit 1; }
+          if [ -z "$hash" ] || [ "$hash" = null ]; then
+            echo "::error::Upload failed"
+            exit 1
+          fi
           curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/scan" > /dev/null
           curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/report_json" > report/mobsf-report.json
           curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/download_pdf" -o report/mobsf-report.pdf || echo "::warning::No PDF report"

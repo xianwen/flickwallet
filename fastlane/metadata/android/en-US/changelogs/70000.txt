@@ -1,0 +1,3 @@
+- Add wallet offers Create new wallet and Import existing wallet.
+- New Contact us row in Settings > About. The version line no longer copies.
+- More screens in Spanish and Brazilian Portuguese.

@@ -1,5 +1,6 @@
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.ConstantDynamic
 import org.objectweb.asm.Handle
 import org.objectweb.asm.MethodVisitor
@@ -33,8 +34,9 @@ class TronAccess(
         val classes = (combined ?: task.outputs.files).asFileTree.matching {
             include(if (probes) "**/TronForbiddenCalls*.class" else "**/*.class")
         }
-        for (file in classes) {
-            val reader = ClassReader(file.readBytes())
+        val inputs = classes.map { it.readBytes() } + if (probes) clockProbes() else emptyList()
+        for (bytes in inputs) {
+            val reader = ClassReader(bytes)
             val caller = name(reader.className)
             val outer = caller.substringBefore('$')
             reader.accept(object : ClassVisitor(Opcodes.ASM9) {
@@ -132,6 +134,26 @@ class TronAccess(
     }
 
     private fun name(type: String) = type.removePrefix("app/flickwallet/")
+
+    private fun clockProbes(): List<ByteArray> = listOf(
+        ClassWriter(ClassWriter.COMPUTE_MAXS).apply {
+            visit(Opcodes.V17, Opcodes.ACC_FINAL, "app/flickwallet/data/TronForbiddenCalls\$Clock", null, "java/lang/Object", null)
+            fun probe(method: String, desc: String, call: MethodVisitor.() -> Unit) =
+                visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, method, desc, null, null).apply {
+                    visitCode()
+                    call()
+                    visitInsn(Opcodes.LRETURN)
+                    visitMaxs(0, 0)
+                    visitEnd()
+                }
+            probe("denyPlatform", "()J") { visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false) }
+            probe("denyUptime", "(Lapp/flickwallet/data/rpc/Clock\$System;)J") {
+                visitVarInsn(Opcodes.ALOAD, 0)
+                visitMethodInsn(Opcodes.INVOKEVIRTUAL, "app/flickwallet/data/rpc/Clock\$System", "monoMs", "()J", false)
+            }
+            visitEnd()
+        }.toByteArray(),
+    )
 
     private fun role(type: String, method: String): String {
         val base = method.removePrefix("access\$").substringBefore('$').substringBefore('-')

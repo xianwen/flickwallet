@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -100,7 +102,8 @@ fun Txt(
     speak: Boolean = true,
 ) {
     val overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis
-    val speak = if (speak && ("<\u00a0" in text || BTC_GAP.containsMatchIn(text))) Modifier.semantics { contentDescription = spokenAmount(text) } else Modifier
+    val uiWords = LocalUiWords.current
+    val speak = if (speak && ("<\u00a0" in text || BTC_GAP.containsMatchIn(text))) Modifier.semantics { contentDescription = spokenAmount(text, uiWords) } else Modifier
     if (strike && text.startsWith("<\u00A0")) {
         val styled = androidx.compose.ui.text.buildAnnotatedString {
             append(text)
@@ -108,13 +111,13 @@ fun Txt(
         }
         BasicText(styled, modifier.then(speak), style = style.copy(color = color), maxLines = maxLines, overflow = overflow)
     } else {
-        BasicText(
-            text,
-            modifier.then(speak),
-            style = style.copy(color = color, textDecoration = if (strike) TextDecoration.LineThrough else null),
-            maxLines = maxLines,
-            overflow = overflow,
-        )
+        val drawn = style.copy(color = color, textDecoration = if (strike) TextDecoration.LineThrough else null)
+        val faced = remember(text) { if (AddressFace.tokens(text).isEmpty()) null else AddressFace.annotate(text) }
+        if (faced == null) {
+            BasicText(text, modifier.then(speak), style = drawn, maxLines = maxLines, overflow = overflow)
+        } else {
+            BasicText(faced, modifier.then(speak).heightIn(min = oneLineHeight(drawn)), style = drawn, maxLines = maxLines, overflow = overflow)
+        }
     }
 }
 
@@ -165,7 +168,7 @@ fun Screen(
     ) {
         if (onBack != null || title != null) {
             TopBar(
-                back = { if (onBack != null) IconButton(if (closeIcon) Icons.Close else Icons.Back, if (closeIcon) "Close" else "Back", onBack) },
+                back = { if (onBack != null) IconButton(if (closeIcon) Icons.Close else Icons.Back, if (closeIcon) LocalUiWords.current.close else LocalUiWords.current.back, onBack) },
                 title = { if (title != null) Heading(title, T.title, Modifier.padding(start = 4.dp)) },
                 actions = { Row(verticalAlignment = Alignment.CenterVertically, content = actions) },
                 chip = chip,
@@ -254,14 +257,14 @@ internal fun NavBarFade(modifier: Modifier = Modifier) {
     val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val page = colors.page
     Box(
-        modifier.fillMaxWidth().height(bar + NAV_FADE_RAMP).drawBehind {
-            val ramp = (NAV_FADE_RAMP.toPx() / size.height).coerceIn(0f, 1f)
-            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to page.copy(alpha = 0f), ramp to page.copy(alpha = NAV_FADE_ALPHA), 1f to page.copy(alpha = NAV_FADE_ALPHA)))
+        modifier.fillMaxWidth().height(bar).testTag(NAV_BAR_FADE).drawBehind {
+            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to page.copy(alpha = 0f), 0.5f to page.copy(alpha = NAV_FADE_ALPHA), 1f to page.copy(alpha = NAV_FADE_ALPHA)))
         },
     )
 }
 
-private val NAV_FADE_RAMP = 24.dp
+const val NAV_BAR_FADE = "nav-bar-fade"
+
 private const val NAV_FADE_ALPHA = 0.92f
 
 @Composable
@@ -340,14 +343,15 @@ private fun ButtonBox(
     unavailable: String? = null,
     onUnavailable: (() -> Unit)? = null,
 ) {
+    val words = LocalUiWords.current
     val shape = RoundedCornerShape(if (round) Shapes.pill else Shapes.button)
     val blocked = !enabled && unavailable != null && onUnavailable != null
     Row(
         modifier.heightIn(min = 52.dp).clip(shape).background(bg).then(if (border != null) Modifier.border(border, shape) else Modifier)
             .clickable(enabled = enabled || blocked, onClickLabel = onClickLabel, role = Role.Button, onClick = if (blocked) onUnavailable!! else onClick)
             .semantics {
-                if (blocked) stateDescription = "unavailable, $unavailable"
-                else if (!enabled && disabledReason != null) stateDescription = "Disabled. $disabledReason"
+                if (blocked) stateDescription = words.unavailable(unavailable.orEmpty())
+                else if (!enabled && disabledReason != null) stateDescription = words.disabled(disabledReason)
             }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
@@ -643,7 +647,7 @@ fun NavRow(title: String, value: String? = null, onClick: (() -> Unit)?, titleCo
 @Composable
 fun ToggleRow(title: String, on: Boolean, onChange: (Boolean) -> Unit, sub: String? = null, leading: (@Composable () -> Unit)? = null) {
     val inCard = LocalInCard.current
-    val state = if (on) "On" else "Off"
+    val state = LocalUiWords.current.let { if (on) it.on else it.off }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
@@ -691,13 +695,14 @@ fun <T> RadioGroup(
     trailingSub: (T) -> String? = { null },
 ) {
     val inCard = LocalInCard.current
+    val uiWords = LocalUiWords.current
     val rows: @Composable () -> Unit = {
         options.forEachIndexed { i, o ->
             val on = o == selected
             if (inCard && i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = Shapes.cardPad).height(1.dp).background(colors.line))
             val tr = trailing(o)
             val sub = trailingSub(o)
-            val says = if (tr == null && sub == null) null else listOfNotNull(text(o), tr?.let(::spokenAmount), sub?.let(::spokenAmount)).joinToString(", ")
+            val says = if (tr == null && sub == null) null else listOfNotNull(text(o), tr?.let { spokenAmount(it, uiWords) }, sub?.let { spokenAmount(it, uiWords) }).joinToString(", ")
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(o) })
@@ -819,7 +824,7 @@ fun LabelBar(
 }
 
 @Composable
-fun OwnWalletPill(name: String, modifier: Modifier = Modifier, spoken: String? = "Your wallet, $name", outline: Boolean = false) {
+fun OwnWalletPill(name: String, modifier: Modifier = Modifier, spoken: String? = LocalUiWords.current.yourWallet(name), outline: Boolean = false) {
     val scale = LocalDensity.current.fontScale
     val shape = RoundedCornerShape(if (outline && LocalConfiguration.current.fontScale >= 1.5f) 12.dp else 16.dp)
     Row(
@@ -869,13 +874,14 @@ fun AddressBlock(
     selectable: Boolean = false,
     bright: Boolean = false,
 ) {
-    val groups = remember(address) { address.chunked(4) }
+    val face = style.address()
+    val groups = remember(address) { AddressGroups.of(address) }
     val muted = colors.ink3
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val danger = colors.danger
     BoxWithConstraints(modifier.fillMaxWidth().semantics { contentDescription = address.toCharArray().joinToString(" ") }) {
-        val groupWidth = with(density) { measurer.measure("0000  ", style).size.width.toDp() }
+        val groupWidth = with(density) { measurer.measure("0000  ", face).size.width.toDp() }
         val perLine = when {
             groupWidth * 4 <= maxWidth -> 4
             groupWidth * 3 <= maxWidth -> 3
@@ -890,22 +896,18 @@ fun AddressBlock(
                         if (i > 0) append("  ")
                         if (gi in highlight) {
                             pushStyle(androidx.compose.ui.text.SpanStyle(color = danger, textDecoration = TextDecoration.Underline))
-                            append(g)
+                            append(g.text)
                             pop()
-                        } else if (bright) {
-                            g.forEachIndexed { k, ch ->
-                                val at = gi * 4 + k
-                                val lit = at < 6 || at >= address.length - 5
-                                if (!lit) pushStyle(androidx.compose.ui.text.SpanStyle(color = muted))
-                                append(ch)
-                                if (!lit) pop()
-                            }
+                        } else if (bright && !g.bright) {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = muted))
+                            append(g.text)
+                            pop()
                         } else {
-                            append(g)
+                            append(g.text)
                         }
                     }
                 }
-                BasicText(text, style = style.copy(color = color))
+                BasicText(text, style = face.copy(color = color))
             }
         } }
     }
@@ -955,7 +957,8 @@ enum class RowLineOne {
 
 private fun head(a: String): Int = if (a.startsWith("bc1") || a.startsWith("tb1")) 10 else 8
 
-fun spokenShortAddress(a: String): String = if (a.length < 16) a else a.substring(0, head(a)) + " ending " + a.substring(a.length - 6)
+fun spokenShortAddress(a: String, words: UiWords = UiWords()): String =
+    if (a.length < 16) a else words.addressEnding(a.substring(0, head(a)), a.substring(a.length - 6))
 
 enum class StepState {
     DONE, ACTIVE,
@@ -1027,6 +1030,7 @@ fun Sheet(
     plain: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val words = LocalUiWords.current
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
     var closing by remember { androidx.compose.runtime.mutableStateOf(false) }
     val animated = remember { android.animation.ValueAnimator.areAnimatorsEnabled() }
@@ -1047,147 +1051,127 @@ fun Sheet(
         }
     }
     val screenHeightPx = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val light = colors === LightColors
-        androidx.compose.runtime.SideEffect {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
-                androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightNavigationBars = light
-                @Suppress("DEPRECATION")
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                w.setWindowAnimations(0)
+    ModalWindow(onDismiss = close, sheet = true, shown = { progress.value }, scrimTapNode = true, modifier = Modifier.onSizeChanged { screenHeightPx.floatValue = it.height.toFloat() }) {
+        val dragOn = draggable && capped
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val screenH = screenHeightPx.floatValue
+        var fullH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var sheetH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var limit by remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
+        var drop by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        val halfH = if (fullH > 0f) minOf(fullH, screenH * 0.55f) else Float.NaN
+        val current = { if (limit.isNaN()) (if (openExpanded) fullH else halfH) else limit }
+        val settle: (Float, Float) -> Unit = { toLimit, v ->
+            scope.launch {
+                androidx.compose.animation.core.animate(drop, 0f, initialVelocity = v) { x, _ -> drop = x }
+            }
+            scope.launch {
+                androidx.compose.animation.core.animate(minOf(current(), sheetH.coerceAtLeast(1f)), toLimit) { x, _ -> limit = x }
+            }
+        }
+        val onDrag: (Float) -> Unit = { dy ->
+            val visible = minOf(current(), sheetH)
+            if (dy < 0f) {
+                val fromDrop = minOf(drop, -dy)
+                drop -= fromDrop
+                limit = minOf(fullH, visible + (-dy - fromDrop))
+            } else {
+                val shrink = minOf((visible - minOf(halfH, sheetH)).coerceAtLeast(0f), dy)
+                limit = visible - shrink
+                drop += dy - shrink
+            }
+        }
+        val onRelease: (Float) -> Unit = { v ->
+            val flingDown = with(density) { 1200.dp.toPx() }
+            if (drop > sheetH * 0.25f || (drop > 0f && v > flingDown)) {
+                close()
+            } else {
+                val mid = (halfH + fullH) / 2
+                settle(if (v < -flingDown || (v <= flingDown && current() > mid)) fullH else halfH, v)
             }
         }
         Box(
-            Modifier.fillMaxSize().onSizeChanged { screenHeightPx.floatValue = it.height.toFloat() }
-                .graphicsLayer { alpha = progress.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
-                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f))
-                .clickable(remember { MutableInteractionSource() }, null, onClick = close),
+            (if (capped) Modifier.fillMaxSize().statusBarsPadding().padding(top = 72.dp) else Modifier.fillMaxWidth())
+                .then(if (dragOn) Modifier.onSizeChanged { fullH = it.height.toFloat() } else Modifier),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            val dragOn = draggable && capped
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val screenH = screenHeightPx.floatValue
-            var fullH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-            var sheetH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-            var limit by remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
-            var drop by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-            val halfH = if (fullH > 0f) minOf(fullH, screenH * 0.55f) else Float.NaN
-            val current = { if (limit.isNaN()) (if (openExpanded) fullH else halfH) else limit }
-            val settle: (Float, Float) -> Unit = { toLimit, v ->
-                scope.launch {
-                    androidx.compose.animation.core.animate(drop, 0f, initialVelocity = v) { x, _ -> drop = x }
+        Column(
+            Modifier.fillMaxWidth()
+                .then(
+                    if (dragOn && !halfH.isNaN()) Modifier.heightIn(max = with(density) { current().toDp() }).onSizeChanged { sheetH = it.height.toFloat() }
+                    else Modifier,
+                )
+                .graphicsLayer {
+                    if (animated) translationY = (1f - progress.value) * size.height + drop else { alpha = progress.value; translationY = drop }
                 }
-                scope.launch {
-                    androidx.compose.animation.core.animate(minOf(current(), sheetH.coerceAtLeast(1f)), toLimit) { x, _ -> limit = x }
-                }
-            }
-            val onDrag: (Float) -> Unit = { dy ->
-                val visible = minOf(current(), sheetH)
-                if (dy < 0f) {
-                    val fromDrop = minOf(drop, -dy)
-                    drop -= fromDrop
-                    limit = minOf(fullH, visible + (-dy - fromDrop))
-                } else {
-                    val shrink = minOf((visible - minOf(halfH, sheetH)).coerceAtLeast(0f), dy)
-                    limit = visible - shrink
-                    drop += dy - shrink
-                }
-            }
-            val onRelease: (Float) -> Unit = { v ->
-                val flingDown = with(density) { 1200.dp.toPx() }
-                if (drop > sheetH * 0.25f || (drop > 0f && v > flingDown)) {
-                    close()
-                } else {
-                    val mid = (halfH + fullH) / 2
-                    settle(if (v < -flingDown || (v <= flingDown && current() > mid)) fullH else halfH, v)
-                }
-            }
-            Box(
-                (if (capped) Modifier.fillMaxSize().statusBarsPadding().padding(top = 72.dp) else Modifier.fillMaxWidth())
-                    .then(if (dragOn) Modifier.onSizeChanged { fullH = it.height.toFloat() } else Modifier),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .then(
-                        if (dragOn && !halfH.isNaN()) Modifier.heightIn(max = with(density) { current().toDp() }).onSizeChanged { sheetH = it.height.toFloat() }
-                        else Modifier,
-                    )
-                    .graphicsLayer {
-                        if (animated) translationY = (1f - progress.value) * size.height + drop else { alpha = progress.value; translationY = drop }
-                    }
-                    .clip(RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)).background(colors.raised)
-                    .sheetEdge(colors.line)
-                    .clickable(remember { MutableInteractionSource() }, null) {}.navigationBarsPadding().padding(bottom = if (centred) 12.dp else 16.dp)
-                    .then(if (closing) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() } } } else Modifier.semantics { paneTitle = title }),
-            ) {
-                if (dragOn) {
-                    Box(
-                        Modifier.fillMaxWidth().height(if (centred) 20.dp else 24.dp)
-                            .draggable(
-                                androidx.compose.foundation.gestures.rememberDraggableState(onDrag),
-                                androidx.compose.foundation.gestures.Orientation.Vertical,
-                                onDragStopped = { v -> onRelease(v) },
-                            )
-                            .semantics {
-                                contentDescription = "Drag handle"
-                                customActions = listOf(
-                                    androidx.compose.ui.semantics.CustomAccessibilityAction("Expand") { settle(fullH, 0f); true },
-                                    androidx.compose.ui.semantics.CustomAccessibilityAction("Collapse") { settle(halfH, 0f); true },
-                                    androidx.compose.ui.semantics.CustomAccessibilityAction("Close") { close(); true },
-                                )
-                            },
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        if (centred) SheetGrip(Modifier.padding(top = 8.dp))
-                        else Box(Modifier.padding(top = 10.dp).width(36.dp).height(4.dp).clip(CircleShape).background(colors.handle))
-                    }
-                } else if (centred || plain) {
-                    Box(Modifier.fillMaxWidth().height(if (plain) 12.dp else 20.dp), contentAlignment = Alignment.TopCenter) { SheetGrip(Modifier.padding(top = 8.dp)) }
-                } else {
-                    Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(colors.handle))
-                    }
-                }
-                if (plain) {
-                    Heading(
-                        title, T.title.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
-                        Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = Shapes.gutter, top = 6.dp),
-                    )
-                } else if (centred) {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Txt(
-                            title, T.bodyMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
-                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 72.dp).semantics { heading() },
-                            maxLines = 1,
+                .clip(RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)).background(colors.raised)
+                .sheetEdge(colors.line)
+                .clickable(remember { MutableInteractionSource() }, null) {}.navigationBarsPadding().padding(bottom = if (centred) 12.dp else 16.dp)
+                .then(if (closing) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() } } } else Modifier.semantics { paneTitle = title }),
+        ) {
+            if (dragOn) {
+                Box(
+                    Modifier.fillMaxWidth().height(if (centred) 20.dp else 24.dp)
+                        .draggable(
+                            androidx.compose.foundation.gestures.rememberDraggableState(onDrag),
+                            androidx.compose.foundation.gestures.Orientation.Vertical,
+                            onDragStopped = { v -> onRelease(v) },
                         )
-                        if (titleAction != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) { titleAction() }
-                        SheetCloseChip(close, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
-                    }
-                } else if (titleContent != null) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Shapes.gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        titleContent()
-                        SheetCloseChip(close)
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (titleLead != null) {
-                            titleLead()
-                            Spacer(Modifier.width(12.dp))
-                        }
-                        Heading(title, T.title, Modifier.weight(1f))
-                        titleAction?.invoke()
-                        IconButton(Icons.Close, "Close", close)
-                    }
-                    Divider()
+                        .semantics {
+                            contentDescription = words.dragHandle
+                            customActions = listOf(
+                                androidx.compose.ui.semantics.CustomAccessibilityAction(words.expand) { settle(fullH, 0f); true },
+                                androidx.compose.ui.semantics.CustomAccessibilityAction(words.collapse) { settle(halfH, 0f); true },
+                                androidx.compose.ui.semantics.CustomAccessibilityAction(words.close) { close(); true },
+                            )
+                        },
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    if (centred) SheetGrip(Modifier.padding(top = 8.dp))
+                    else Box(Modifier.padding(top = 10.dp).width(36.dp).height(4.dp).clip(CircleShape).background(colors.handle))
                 }
-                val settled = remember(dragOn) { { progress.value >= 1f && (!dragOn || fullH > 0f) } }
-                androidx.compose.runtime.CompositionLocalProvider(LocalSheetSettled provides settled) { content() }
+            } else if (centred || plain) {
+                Box(Modifier.fillMaxWidth().height(if (plain) 12.dp else 20.dp), contentAlignment = Alignment.TopCenter) { SheetGrip(Modifier.padding(top = 8.dp)) }
+            } else {
+                Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(colors.handle))
+                }
             }
+            if (plain) {
+                Heading(
+                    title, T.title.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = Shapes.gutter, top = 6.dp),
+                )
+            } else if (centred) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Txt(
+                        title, T.bodyMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                        modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 72.dp).semantics { heading() },
+                        maxLines = 1,
+                    )
+                    if (titleAction != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) { titleAction() }
+                    SheetCloseChip(close, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+                }
+            } else if (titleContent != null) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Shapes.gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    titleContent()
+                    SheetCloseChip(close)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (titleLead != null) {
+                        titleLead()
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Heading(title, T.title, Modifier.weight(1f))
+                    titleAction?.invoke()
+                    IconButton(Icons.Close, LocalUiWords.current.close, close)
+                }
+                Divider()
             }
+            val settled = remember(dragOn) { { progress.value >= 1f && (!dragOn || fullH > 0f) } }
+            androidx.compose.runtime.CompositionLocalProvider(LocalSheetSettled provides settled) { content() }
+        }
         }
     }
 }
@@ -1198,10 +1182,11 @@ fun SheetGrip(modifier: Modifier = Modifier) =
 
 @Composable
 fun SheetCloseChip(close: () -> Unit, modifier: Modifier = Modifier) {
+    val words = LocalUiWords.current
     Box(
         modifier.size(48.dp).clip(CircleShape)
             .clickable(role = Role.Button, onClick = close)
-            .clearAndSetSemantics { contentDescription = "Close"; role = Role.Button; onClick { close(); true } },
+            .clearAndSetSemantics { contentDescription = words.close; role = Role.Button; onClick { close(); true } },
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(sheetChipFill), contentAlignment = Alignment.Center) {
@@ -1263,67 +1248,47 @@ fun BareSheet(label: String, onClose: () -> Unit, content: @Composable ColumnSco
             }
         }
     }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val light = colors === LightColors
-        androidx.compose.runtime.SideEffect {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
-                androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightNavigationBars = light
-                @Suppress("DEPRECATION")
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                w.setWindowAnimations(0)
-            }
-        }
-        val density = LocalDensity.current
-        val tapSlop = with(density) { 8.dp.toPx() }
-        val closeAt = with(density) { 48.dp.toPx() }
-        Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer { alpha = progress.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
-                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f))
-                .clickable(remember { MutableInteractionSource() }, null, onClick = close),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .graphicsLayer {
-                        if (animated) translationY = (1f - progress.value) * size.height + drop.value else { alpha = progress.value; translationY = drop.value }
-                    }
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            var dy = 0f
-                            var swiping = false
-                            while (true) {
-                                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ch.pressed) {
-                                    if (swiping) {
-                                        ch.consume()
-                                        if (dy > closeAt) close() else scope.launch { drop.animateTo(0f, androidx.compose.animation.core.spring()) }
-                                    }
-                                    break
-                                }
-                                dy += ch.position.y - ch.previousPosition.y
-                                if (!swiping && kotlin.math.abs(dy) >= tapSlop) swiping = true
+    val density = LocalDensity.current
+    val tapSlop = with(density) { 8.dp.toPx() }
+    val closeAt = with(density) { 48.dp.toPx() }
+    ModalWindow(onDismiss = close, sheet = true, shown = { progress.value }, scrimTapNode = true) {
+        Column(
+            Modifier.fillMaxWidth()
+                .graphicsLayer {
+                    if (animated) translationY = (1f - progress.value) * size.height + drop.value else { alpha = progress.value; translationY = drop.value }
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        var dy = 0f
+                        var swiping = false
+                        while (true) {
+                            val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
                                 if (swiping) {
                                     ch.consume()
-                                    val to = dy.coerceAtLeast(0f)
-                                    scope.launch { drop.snapTo(to) }
+                                    if (dy > closeAt) close() else scope.launch { drop.animateTo(0f, androidx.compose.animation.core.spring()) }
                                 }
+                                break
+                            }
+                            dy += ch.position.y - ch.previousPosition.y
+                            if (!swiping && kotlin.math.abs(dy) >= tapSlop) swiping = true
+                            if (swiping) {
+                                ch.consume()
+                                val to = dy.coerceAtLeast(0f)
+                                scope.launch { drop.snapTo(to) }
                             }
                         }
                     }
-                    .clip(RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)).background(colors.raised)
-                    .sheetEdge(colors.line)
-                    .clickable(remember { MutableInteractionSource() }, null) {}.navigationBarsPadding().padding(bottom = 16.dp)
-                    .then(if (closing) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() } } } else Modifier.semantics { paneTitle = label }),
-            ) {
-                SheetHandle()
-                content(close)
-            }
+                }
+                .clip(RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)).background(colors.raised)
+                .sheetEdge(colors.line)
+                .clickable(remember { MutableInteractionSource() }, null) {}.navigationBarsPadding().padding(bottom = 16.dp)
+                .then(if (closing) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() } } } else Modifier.semantics { paneTitle = label }),
+        ) {
+            SheetHandle()
+            content(close)
         }
     }
 }
@@ -1333,17 +1298,61 @@ private object OneTimeScale : androidx.compose.ui.MotionDurationScale {
 }
 
 @Composable
+fun ModalWindow(
+    onDismiss: () -> Unit,
+    sheet: Boolean = false,
+    shown: () -> Float = { 1f },
+    scrimTapNode: Boolean = false,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        val light = colors === LightColors
+        androidx.compose.runtime.SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+                if (sheet) androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightNavigationBars = light
+                @Suppress("DEPRECATION")
+                w.navigationBarColor = android.graphics.Color.TRANSPARENT
+                w.isNavigationBarContrastEnforced = false
+                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                w.setWindowAnimations(0)
+            }
+        }
+        Box(
+            Modifier.fillMaxSize().then(modifier)
+                .graphicsLayer { alpha = shown(); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (sheet) 0.45f else 0.65f))
+                .then(
+                    if (scrimTapNode) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss)
+                    else Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } },
+                )
+                .then(if (sheet) Modifier else Modifier.safeDrawingPadding()),
+            contentAlignment = if (sheet) Alignment.BottomCenter else Alignment.Center,
+        ) {
+            if (sheet) {
+                content()
+            } else {
+                Box(Modifier.pointerInput(Unit) { detectTapGestures { } }, contentAlignment = Alignment.Center) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ConfirmDialog(title: String, text: String?, confirm: String, onConfirm: () -> Unit, onCancel: () -> Unit, danger: Boolean = true) {
-    Dialog(onDismissRequest = onCancel) {
+    ModalWindow(onDismiss = onCancel) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(Shapes.dialog)).background(colors.raised)
+            Modifier.padding(horizontal = 24.dp).fillMaxWidth().clip(RoundedCornerShape(Shapes.dialog)).background(colors.raised)
                 .padding(24.dp).semantics { paneTitle = title },
         ) {
             Heading(title, T.title)
             text?.let { Gap(12.dp); Txt(it, T.body, colors.ink2) }
             Gap(16.dp)
             DialogButtons(
-                cancel = { LinkButton("Cancel", onCancel, colors.ink) },
+                cancel = { LinkButton(LocalUiWords.current.cancel, onCancel, colors.ink) },
                 confirm = { LinkButton(confirm, onConfirm, if (danger) colors.danger else colors.accentText) },
             )
         }

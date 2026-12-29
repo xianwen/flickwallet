@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import app.flickwallet.core.ChainKind
 import app.flickwallet.core.Network
 import app.flickwallet.data.store.TxStatus
@@ -7,9 +8,9 @@ import app.flickwallet.data.store.TxStatus
 object DetailRows {
     data class Row(val label: String, val value: String)
 
-    const val NETWORK = "Network"
-    const val DATE = "Date"
-    const val CONFIRMATIONS = "Confirmations"
+    val NETWORK: String get() = AppText(R.string.activity_network)
+    val DATE: String get() = AppText(R.string.detail_date)
+    val CONFIRMATIONS: String get() = AppText(R.string.detail_confirmations)
 
     fun network(chain: ChainKind, network: Network): String = when (chain) {
         ChainKind.ETH -> if (network == Network.MAINNET) "Ethereum" else "Ethereum Sepolia testnet"

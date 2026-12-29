@@ -7,12 +7,10 @@ import app.flickwallet.data.history.FirstResult
 import app.flickwallet.data.history.HistoryFailure
 import app.flickwallet.data.history.PagedHistory
 import app.flickwallet.data.model.AssetId
-import app.flickwallet.data.net.NetFailure
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.sync.DispatchWindow
 
 import app.flickwallet.data.sync.ReadOrder
-import app.flickwallet.data.net.refusal
 class TronHistorySource(internal val sync: TronSync, private val clock: Clock) : PagedHistory {
     override val pauseMs get() = sync.providers.net.historyCaps.pauseMs
 
@@ -37,23 +35,15 @@ class TronHistorySource(internal val sync: TronSync, private val clock: Clock) :
             val page = sync.providers.page(tron, cursor, token = stream == STREAM_USDT)
             val asset = if (stream == STREAM_TRX) AssetId.TRX else AssetId.USDT_TRON
             val now = clock.nowMs()
-            val delta = request.received(TronSync.Transfers.page(page, asset, tron, now), page.next)
+            val transfers = TronSync.Transfers.page(page, asset, tron, now, stream, cursor)
+            val delta = request.received(transfers, page.next)
+            if (!TronSync.recordSkips(repo, sync.providers.net.network, listOf(transfers), now)) return FirstResult.Failed(null, HistoryFailure.Unexpected)
             repo.applyPage(delta)
             if (delta.next == null) FirstResult.Done else FirstResult.More
         } catch (e: CancellationException) {
             throw e
-        } catch (e: NetFailure) {
-            FirstResult.Failed(
-                (e as? NetFailure.RateLimited)?.retryAfterMs,
-                when (e) {
-                    is NetFailure.RateLimited -> HistoryFailure.RateLimited
-                    is NetFailure.Timeout -> HistoryFailure.Timeout
-                    is NetFailure.Unreachable -> HistoryFailure.Offline
-                    is NetFailure.Server -> HistoryFailure.Server(e.status)
-                    is NetFailure.Refused -> if (refusal(e.status)) HistoryFailure.Blocked else HistoryFailure.Server(e.status)
-                    else -> HistoryFailure.Unexpected
-                },
-            )
+        } catch (e: Exception) {
+            FirstResult.Failed.from(e)
         }
     }
 

@@ -100,7 +100,7 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
                 when (val q = result.second) {
                     is PlanResult.Refused -> {
                         setupCost = q.setupCost
-                        loadError = SendWords.of(q.reason)
+                        loadError = q.refusal.text()
                         if (q.retryable) retry = { load(max) }
                     }
                     is PlanResult.Ok -> {

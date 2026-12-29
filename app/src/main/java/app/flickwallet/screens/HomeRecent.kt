@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -66,6 +68,7 @@ internal fun ColumnScope.RecentPanel(
     onRow: (Long) -> Unit,
     onRetry: () -> Unit = {},
     fresh: Boolean = false,
+    nowMs: Long = System.currentTimeMillis(),
 ) {
     val slot = HistoryText.slot(rows?.let { it.isNotEmpty() }, status?.chains)
     val spinner = spinnerShown(walletId, if (slot == HistoryText.Slot.BLANK) null else slot == HistoryText.Slot.LOADING, mem)
@@ -74,7 +77,7 @@ internal fun ColumnScope.RecentPanel(
         Modifier.fillMaxWidth().testTag(RecentTags.HEADER),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt("Recent", T.group, colors.ink2, Modifier.semantics { heading() })
+                Txt(AppText(R.string.recent_title), T.group, colors.ink2, Modifier.semantics { heading() })
                 StatusNode(walletId, v.spoken, active, mem)
             }
         },
@@ -82,7 +85,7 @@ internal fun ColumnScope.RecentPanel(
     )
     HomeCard(HomeTags.RECENT_CARD) {
     if (fresh) {
-        SlotLine { Txt("—", T.body, colors.ink3, Modifier.clearAndSetSemantics { contentDescription = "Not read yet" }) }
+        SlotLine { Txt("—", T.body, colors.ink3, Modifier.clearAndSetSemantics { contentDescription = AppText(R.string.recent_not_read) }) }
         return@HomeCard
     }
     when (v.slot) {
@@ -93,7 +96,7 @@ internal fun ColumnScope.RecentPanel(
         HistoryText.Slot.UNAVAILABLE -> SlotLine { UnavailableLine(onRetry, Modifier.clearAndSetSemantics { }, online = status?.online != false) }
     }
     val list = rows.orEmpty()
-    val now = System.currentTimeMillis()
+    val now = nowMs
     val zone = java.time.ZoneId.systemDefault()
     val shown = remember(list, now / 60_000, zone) { recentRows(list, now, zone, java.util.Locale.getDefault()) }
     val form = addressForm(
@@ -107,7 +110,7 @@ internal fun recentRows(rows: List<RowUi>, nowMs: Long, zone: java.time.ZoneId, 
     rows.map { r ->
         val at = r.atMs
         if (at == null || r.time.isEmpty() || r.dir == Dir.PENDING) r
-        else r.copy(time = HomeFormat.recentTime(at, nowMs, zone, locale))
+        else r.copy(time = HomeFormat.recentTime(at, nowMs, zone, locale, app.flickwallet.model.AppFormatWords.current))
     }
 
 internal val SECTION_BASELINE_UP = 12.dp
@@ -118,7 +121,7 @@ internal val RECENT_BASELINE_UP = SECTION_BASELINE_UP
 
 internal val RECENT_SLOT = SECTION_SLOT
 
-private val SEE_ALL_END = 12.dp
+internal val SEE_ALL_END = 12.dp
 
 @Composable
 private fun SectionSlot(modifier: Modifier, title: @Composable () -> Unit, action: @Composable () -> Unit) {
@@ -149,7 +152,7 @@ private fun SeeAllButton(onClick: () -> Unit) {
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Txt("See all", T.meta.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), colors.ink2)
+        Txt(AppText(R.string.recent_see_all), T.meta.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), colors.ink2)
         Spacer(Modifier.width(4.dp))
         Icon(Icons.Chevron, colors.ink2, 18.dp)
     }

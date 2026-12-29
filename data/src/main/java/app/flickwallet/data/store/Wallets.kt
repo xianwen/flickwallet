@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import java.math.BigInteger
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import app.flickwallet.data.model.AssetId
 
 import app.flickwallet.data.btc.BtcScanState
@@ -21,7 +22,13 @@ data class WalletEntry(
     val hidden: Boolean = false,
     val keyMismatch: Boolean = false,
     val groupPosition: Long? = null,
-)
+    val nameN: Int? = null,
+    val gen: Long = 0,
+) {
+    val stored: WalletRules.StoredName get() = WalletRules.StoredName(name, nameN)
+}
+
+data class WalletRows(val at: Long, val list: List<WalletEntry>, val groups: List<WalletGroup>, val gen: Long = 0)
 
 data class WalletTotals(val balances: Map<AssetId, BalanceRow>, val inFlight: List<TxRow>)
 
@@ -29,11 +36,13 @@ class Wallets(private val store: Store) {
 
     suspend fun list(): List<WalletEntry> = store.read(::readList)
 
-    suspend fun listAt(): Pair<Long, List<WalletEntry>> = store.read(::readListAt)
+    suspend fun listAt(): WalletRows = store.read(::readListAt)
 
-    fun observeAt(): Flow<Pair<Long, List<WalletEntry>>> = store.observe(setOf(Table.WALLET), ::readListAt)
+    val generation: Long get() = store.generation
 
-    private fun readListAt(db: SQLiteDatabase): Pair<Long, List<WalletEntry>> = store.writeCount to readList(db)
+    fun observeAt(): Flow<WalletRows> = store.observe(setOf(Table.WALLET, Table.WALLET_GROUP), ::readListAt)
+
+    private fun readListAt(db: SQLiteDatabase): WalletRows = WalletRows(store.writeCount, readList(db), WalletGroups.readGroups(db), store.generation)
 
     private fun readList(db: SQLiteDatabase): List<WalletEntry> {
         val all = readAll(db)
@@ -45,7 +54,7 @@ class Wallets(private val store: Store) {
 
     private fun readAll(db: SQLiteDatabase): List<WalletEntry> =
         db.rawQuery(
-            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position " +
+            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position, w.name_n " +
                 "FROM wallets w LEFT JOIN wallet_group g ON g.id = w.group_id ORDER BY w.position, w.id",
             null,
         ).use { c ->
@@ -65,6 +74,8 @@ class Wallets(private val store: Store) {
                             hidden = c.getInt(9) != 0,
                             keyMismatch = c.getInt(10) != 0,
                             groupPosition = if (c.isNull(11)) null else c.getLong(11),
+                            nameN = WalletRules.accountN(if (c.isNull(1)) null else c.getString(1), if (c.isNull(12)) null else c.getInt(12), if (c.isNull(3)) null else c.getInt(3)),
+                            gen = store.generation,
                         ),
                     )
                 }
@@ -84,7 +95,7 @@ class Wallets(private val store: Store) {
         if (counter < 2) setCounter(db, 2)
     }
 
-    suspend fun recoverFromVaults(vaultIds: Collection<Long>, snapshots: Map<Long, Pair<String, String>>): List<Long> {
+    suspend fun recoverFromVaults(vaultIds: Collection<Long>, snapshots: Map<Long, Pair<String, String>>, generated: Map<Long, Int> = emptyMap()): List<Long> {
         if (vaultIds.isEmpty()) return emptyList()
         val present = store.read { db ->
             db.rawQuery("SELECT id FROM wallets UNION SELECT id FROM vault", null).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
@@ -105,7 +116,13 @@ class Wallets(private val store: Store) {
                     "wallets", null,
                     ContentValues().apply {
                         put("id", id)
-                        put("name", snap?.first?.trim()?.takeIf { it.isNotEmpty() } ?: "Wallet $id")
+                        val n = generated[id]
+                        if (n != null) {
+                            put("name", WalletRules.generatedText(WalletRules.NameKind.ACCOUNT, n))
+                            put("name_n", n)
+                        } else {
+                            put("name", snap?.first?.trim()?.takeIf { it.isNotEmpty() } ?: "Wallet $id")
+                        }
                         if (address != null) put("address", address) else putNull("address")
                         putNull("account_index")
                         put("position", id)
@@ -139,9 +156,8 @@ class Wallets(private val store: Store) {
         !clash
     }
 
-    private fun readRecovered(db: SQLiteDatabase): Set<Long> =
-        db.rawQuery("SELECT value FROM meta WHERE key = '$RECOVERED'", null).use { c -> if (c.moveToFirst()) c.getString(0) else null }
-            ?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.toSet() ?: emptySet()
+    internal fun readRecovered(db: SQLiteDatabase): Set<Long> =
+        strictIds(db.rawQuery("SELECT value FROM meta WHERE key = '$RECOVERED'", null).use { c -> if (c.moveToFirst()) c.getString(0) else null })
 
     private fun setRecovered(db: SQLiteDatabase, ids: Set<Long>) {
         if (ids.isEmpty()) db.delete("meta", "key = '$RECOVERED'", null)
@@ -160,19 +176,31 @@ class Wallets(private val store: Store) {
         private const val NEXT_ID = "next_wallet_id"
         private const val RECOVERED = "recovered_wallet_ids"
 
+        fun btcOwners(db: SQLiteDatabase): Map<String, Long> =
+            db.rawQuery("SELECT o.wallet_id, o.address FROM btc_own o JOIN wallets w ON w.id = o.wallet_id AND w.address IS NOT NULL", null)
+                .use { c -> buildMap { while (c.moveToNext()) put(c.getString(1).lowercase(), c.getLong(0)) } }
+
+        const val BTC_RECEIVE = "SELECT w.id, COALESCE(s.receive_address, CASE WHEN s.wallet_id IS NULL OR s.used_receive = '' THEN w.btc_address END) " +
+            "FROM wallets w LEFT JOIN btc_scan s ON s.wallet_id = w.id WHERE w.btc_address IS NOT NULL"
+
         val ROW_TABLES = setOf(Table.WALLET, Table.TX, Table.BALANCE, Table.HISTORY_PROGRESS, Table.WALLET_META, Table.PHRASE_SCAN, Table.ASSET_SORT, Table.BTC_SCAN, Table.NOTIFY)
     }
 
     suspend fun rename(id: Long, name: String) = store.write(setOf(Table.WALLET)) { db ->
-        db.update("wallets", ContentValues().apply { put("name", name) }, "id = $id", null)
+        db.update("wallets", ContentValues().apply { put("name", name); putNull("name_n") }, "id = $id", null)
     }
 
     suspend fun setBtcKey(id: Long, xpub: String, address: String) = store.write(setOf(Table.WALLET)) { db ->
         db.update("wallets", ContentValues().apply { put("btc_xpub", xpub); put("btc_address", address) }, "id = $id", null)
     }
 
+    suspend fun owesFullScan(id: Long) = store.write(setOf(Table.BTC_SCAN)) { db ->
+        db.update("btc_scan", ContentValues().apply { putNull("full_scan_at") }, "wallet_id = $id", null)
+        Unit
+    }
+
     suspend fun btcScan(id: Long): BtcScanState? = store.read { db ->
-        db.rawQuery("SELECT version, used_change, next_change, full_scan_at, used_receive, probe_first FROM btc_scan WHERE wallet_id = $id", null).use { c ->
+        db.rawQuery("SELECT version, used_change, next_change, full_scan_at, used_receive, probe_first, receive_cursor, shown_receive FROM btc_scan WHERE wallet_id = $id", null).use { c ->
             if (!c.moveToFirst()) return@use null
             BtcScanState(
                 version = c.getInt(0),
@@ -181,26 +209,79 @@ class Wallets(private val store: Store) {
                 nextChange = c.getInt(2),
                 fullScanAt = if (c.isNull(3)) null else c.getLong(3),
                 probeFirst = c.getInt(5) != 0,
+                receiveCursor = c.getInt(6),
+                shownReceive = c.getString(7).split(',').mapNotNull { it.toIntOrNull() }.toSet(),
             )
         }
     }
 
     suspend fun saveBtcScan(id: Long, s: BtcScanState) = store.write(setOf(Table.BTC_SCAN)) { db ->
         if (db.rawQuery("SELECT 1 FROM wallets WHERE id = $id", null).use { !it.moveToFirst() }) return@write
-        db.insertWithOnConflict(
-            "btc_scan", null,
-            ContentValues().apply {
-                put("wallet_id", id)
-                put("version", s.version)
-                put("used_change", s.usedChange.sorted().joinToString(","))
-                put("used_receive", s.usedReceive.sorted().joinToString(","))
-                put("next_change", s.nextChange)
-                put("full_scan_at", s.fullScanAt)
-                put("probe_first", if (s.probeFirst) 1 else 0)
-            },
-            SQLiteDatabase.CONFLICT_REPLACE,
+        writeScan(db, id, s)
+    }
+
+    private fun writeScan(db: SQLiteDatabase, id: Long, s: BtcScanState) {
+        val v = ContentValues().apply {
+            put("version", s.version)
+            put("used_change", s.usedChange.sorted().joinToString(","))
+            put("used_receive", s.usedReceive.sorted().joinToString(","))
+            put("shown_receive", s.shownReceive.sorted().joinToString(","))
+            put("next_change", s.nextChange)
+            put("full_scan_at", s.fullScanAt)
+            put("probe_first", if (s.probeFirst) 1 else 0)
+        }
+        if (db.update("btc_scan", v, "wallet_id = $id", null) == 0) db.insertOrThrow("btc_scan", null, v.apply { put("wallet_id", id) })
+    }
+
+    suspend fun btcReceive(id: Long): String? = store.read { db ->
+        db.rawQuery(BTC_RECEIVE + " AND w.id = $id", null).use { c -> if (c.moveToFirst()) c.getString(1) else null }
+    }
+
+    suspend fun saveBtcState(id: Long, scan: BtcScanState?, issued: Collection<BtcIssued>, receive: Pair<Int, String>?) =
+        store.write(setOf(Table.BTC_SCAN)) { db ->
+            if (db.rawQuery("SELECT 1 FROM wallets WHERE id = $id", null).use { !it.moveToFirst() }) return@write
+            scan?.let { writeScan(db, id, it) }
+            insertIssued(db, id, issued)
+            receive?.let { (cursor, address) ->
+                db.execSQL(
+                    "UPDATE btc_scan SET receive_cursor = ?, receive_address = ? WHERE wallet_id = ? AND (receive_cursor < ? OR receive_address IS NULL) AND receive_cursor <= ?",
+                    arrayOf<Any>(cursor, address, id, cursor, cursor),
+                )
+            }
+        }
+
+    suspend fun saveBtcIssued(id: Long, issued: Collection<BtcIssued>) {
+        if (issued.isEmpty()) return
+        store.write(setOf(Table.BTC_SCAN)) { db ->
+            if (db.rawQuery("SELECT 1 FROM wallets WHERE id = $id", null).use { !it.moveToFirst() }) return@write
+            insertIssued(db, id, issued)
+        }
+    }
+
+    private fun insertIssued(db: SQLiteDatabase, id: Long, issued: Collection<BtcIssued>) {
+        for (a in issued) db.execSQL(
+            "INSERT OR IGNORE INTO btc_address (wallet_id, branch, idx, address) VALUES (?, ?, ?, ?)",
+            arrayOf<Any>(id, a.branch, a.index, a.address.lowercase()),
         )
     }
+
+    suspend fun btcIssuedCount(id: Long): Int = store.read { db ->
+        db.rawQuery("SELECT COUNT(*) FROM btc_address WHERE wallet_id = $id", null).use { c -> c.moveToFirst(); c.getInt(0) }
+    }
+
+    suspend fun btcIssuedIndexes(id: Long): Set<Pair<Int, Int>> = store.read { db ->
+        db.rawQuery("SELECT branch, idx FROM btc_address WHERE wallet_id = $id", null).use { c -> buildSet { while (c.moveToNext()) add(c.getInt(0) to c.getInt(1)) } }
+    }
+
+    suspend fun btcOwners(): Map<String, Long> = store.read { db -> Wallets.btcOwners(db) }
+
+    fun observeBtcOwners(): Flow<Map<String, Long>> =
+        store.observe(setOf(Table.BTC_SCAN, Table.WALLET)) { db -> Wallets.btcOwners(db) }.distinctUntilChanged()
+
+    fun btcReceive(): Flow<Map<Long, String>> =
+        store.observe(setOf(Table.BTC_SCAN, Table.WALLET)) { db ->
+            db.rawQuery(BTC_RECEIVE, null).use { c -> buildMap { while (c.moveToNext()) if (!c.isNull(1)) put(c.getLong(0), c.getString(1)) } }
+        }.distinctUntilChanged()
 
     suspend fun setPhraseId(id: Long, phraseId: String) = store.write(setOf(Table.WALLET)) { db ->
         db.update("wallets", ContentValues().apply { put("phrase_id", phraseId) }, "id = $id", null)
@@ -229,7 +310,7 @@ class Wallets(private val store: Store) {
 
     internal fun deleteRows(db: SQLiteDatabase, id: Long) {
         val phraseId = db.rawQuery("SELECT phrase_id FROM wallets WHERE id = $id", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
-        listOf("tx", "balance", "history_progress", "wallet_meta", "asset_sort", "btc_scan", "notify_baseline", "notify_chain", "notified").forEach { db.delete(it, "wallet_id = $id", null) }
+        listOf("tx", "balance", "history_progress", "wallet_meta", "asset_sort", "btc_scan", "btc_address", "notify_baseline", "notify_chain", "notified").forEach { db.delete(it, "wallet_id = $id", null) }
         db.delete("wallets", "id = $id", null)
         readRecovered(db).takeIf { id in it }?.let { setRecovered(db, it - id) }
         if (phraseId != null) {
@@ -284,6 +365,12 @@ class Wallets(private val store: Store) {
 }
 
 object WalletRules {
+    fun btcOwnerOf(address: String?, owners: Map<String, Long>?): Long? =
+        address?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()?.let { owners?.get(it) }
+
+    fun ownWalletAt(address: String?, wallets: List<WalletEntry>, btcOwners: Map<String, Long>?): WalletEntry? =
+        ownWalletAt(address, wallets) ?: btcOwnerOf(address, btcOwners)?.let { id -> wallets.firstOrNull { it.id == id } }
+
     const val MAX_NAME = 24
 
     const val POOL_SIZE = 25
@@ -293,34 +380,58 @@ object WalletRules {
         return List(size.coerceAtLeast(0)) { nextAccountIndex(taken, funded).also { taken += it } }
     }
 
-    fun poolAccountName(index: Int, existingInWallet: Collection<String>): String {
-        val taken = existingInWallet.map { it.trim().lowercase() }.toSet()
-        return generateSequence(index + 1) { it + 1 }.map { "Account $it" }.first { it.lowercase() !in taken }
+    enum class NameKind { ACCOUNT, WALLET }
+
+    data class StoredName(val text: String, val n: Int?)
+
+    fun generatedText(kind: NameKind, n: Int): String = when (kind) {
+        NameKind.ACCOUNT -> "Account $n"
+        NameKind.WALLET -> "Wallet $n"
     }
 
-    fun defaultAccountName(accountIndex: Int?): String = "Account ${(accountIndex ?: 0) + 1}"
+    fun readN(kind: NameKind, text: String?, n: Int?): Int? = n?.takeIf { text == generatedText(kind, it) }
+
+    fun accountN(text: String?, n: Int?, accountIndex: Int?): Int? =
+        if (text == null) (accountIndex ?: 0) + 1 else readN(NameKind.ACCOUNT, text, n)
+
+    fun storedText(kind: NameKind, name: String, n: Int?): String = n?.let { generatedText(kind, it) } ?: name
+
+    @Volatile
+    var forms: (NameKind, Int) -> Set<String> = { kind, n -> setOf(generatedText(kind, n)) }
+
+    fun taken(kind: NameKind, names: Collection<StoredName>): List<String> =
+        names.flatMap { if (it.n == null) listOf(it.text) else listOf(it.text) + forms(kind, it.n) }.distinct()
+
+    fun isFree(kind: NameKind, n: Int, names: Collection<StoredName>): Boolean {
+        if (names.any { it.n == n }) return false
+        val typed = names.filter { it.n == null }.map { it.text.trim().lowercase() }.toSet()
+        return forms(kind, n).none { it.trim().lowercase() in typed }
+    }
+
+    private fun fits(kind: NameKind, n: Int): Boolean =
+        generatedText(kind, n).length <= MAX_NAME && forms(kind, n).all { it.length <= MAX_NAME }
+
+    fun poolAccountN(index: Int, siblings: Collection<StoredName>): Int =
+        generateSequence(index + 1) { it + 1 }.first { isFree(NameKind.ACCOUNT, it, siblings) }
+
+    fun defaultAccountName(accountIndex: Int?): String = generatedText(NameKind.ACCOUNT, (accountIndex ?: 0) + 1)
 
     private val WALLET_N = Regex("^Wallet (\\d+)$", RegexOption.IGNORE_CASE)
 
-    fun nextWalletName(existing: Collection<String>): String {
-        val max = existing.mapNotNull { name ->
-            WALLET_N.matchEntire(name.trim())?.groupValues?.get(1)?.toBigIntegerOrNull()?.takeIf { it.signum() > 0 }
-        }.maxOrNull() ?: java.math.BigInteger.ZERO
-        val next = "Wallet ${max + java.math.BigInteger.ONE}"
-        if (next.length <= MAX_NAME) return next
-        val taken = existing.map { it.trim().lowercase() }.toSet()
-        return generateSequence(1) { it + 1 }.map { "Wallet $it" }.first { it.lowercase() !in taken }
+    fun nextWalletN(wallets: Collection<StoredName>): Int {
+        val legacy = wallets.filter { it.n == null }.mapNotNull { w ->
+            WALLET_N.matchEntire(w.text.trim())?.groupValues?.get(1)?.toBigIntegerOrNull()?.takeIf { it.signum() > 0 }
+        }
+        val max = (legacy + wallets.mapNotNull { it.n?.toBigInteger() }).maxOrNull() ?: BigInteger.ZERO
+        if (max < Int.MAX_VALUE.toBigInteger()) {
+            val n = generateSequence(max.toInt() + 1) { if (it < Int.MAX_VALUE) it + 1 else null }.firstOrNull { isFree(NameKind.WALLET, it, wallets) }
+            if (n != null && fits(NameKind.WALLET, n)) return n
+        }
+        return generateSequence(1) { it + 1 }.first { isFree(NameKind.WALLET, it, wallets) && fits(NameKind.WALLET, it) }
     }
 
     fun nextAccountIndex(held: Set<Int>, funded: Set<Int>): Int =
         funded.filter { it !in held }.minOrNull() ?: generateSequence(0) { it + 1 }.first { it !in held }
-
-    fun accountName(phraseWalletName: String, index: Int, existing: Collection<String>): String {
-        val base = "$phraseWalletName, account ${index + 1}".take(MAX_NAME).trim()
-        val taken = existing.map { it.trim().lowercase() }.toSet()
-        if (base.lowercase() !in taken) return base
-        return generateSequence(2) { it + 1 }.map { n -> (base.take(MAX_NAME - " ($n)".length).trim() + " ($n)") }.first { it.lowercase() !in taken }
-    }
 
     sealed interface NameCheck {
         data object Ok : NameCheck
@@ -346,3 +457,15 @@ object WalletRules {
         return wallets.firstOrNull { it.address.equals(a, ignoreCase = true) || it.btcAddress.equals(a, ignoreCase = true) }
     }
 }
+
+class MalformedIdList : IllegalStateException("malformed id list")
+
+internal fun strictIds(value: String?): Set<Long> {
+    if (value == null) return emptySet()
+    return value.split(',').map { part ->
+        if (part.isEmpty() || part.any { it !in '0'..'9' }) throw MalformedIdList()
+        part.toLongOrNull()?.takeIf { it > 0 } ?: throw MalformedIdList()
+    }.toSet()
+}
+
+data class BtcIssued(val branch: Int, val index: Int, val address: String)

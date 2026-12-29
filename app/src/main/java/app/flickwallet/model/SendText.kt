@@ -16,7 +16,7 @@ object SendText {
 
     val TRANSACTION_FEE: String get() = AppText(R.string.fee_transaction)
 
-    const val FEE_PAID = "Fee"
+    val FEE_PAID: String get() = AppText(R.string.label_fee)
     val ESTIMATED_FEE: String get() = AppText(R.string.fee_estimated)
 
     val SELF_SEND: String get() = AppText(R.string.review_self_send)
@@ -109,7 +109,7 @@ object SendText {
 
     fun feeUsd(v: BigDecimal): String {
         val r = v.setScale(2, RoundingMode.HALF_UP)
-        return if (v.signum() > 0 && r.signum() == 0) Money.usd(v) else Money.usd(r)
+        return if (v.signum() > 0 && r.signum() == 0) UsdText.usd(v) else UsdText.usd(r)
     }
 
     private fun isUnderCent(v: BigDecimal): Boolean = v.signum() > 0 && v.setScale(2, RoundingMode.HALF_UP).signum() == 0

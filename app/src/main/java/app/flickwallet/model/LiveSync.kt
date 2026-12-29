@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.data.diag.Diag
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,7 +93,7 @@ internal class LiveSync(
 
     private fun readWallets() =
         accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && (!it.hidden || it.id == accounts._wallet.value?.id) }
-            .map { SyncWallet(it.id, it.address!!, it.name, it.accountIndex ?: 0) }
+            .map { SyncWallet(it.id, it.address!!, app.flickwallet.data.store.WalletRules.storedText(app.flickwallet.data.store.WalletRules.NameKind.ACCOUNT, it.name, it.nameN), it.accountIndex ?: 0) }
 
     @Synchronized
     internal fun syncWallets(build: Boolean = true) {
@@ -196,6 +197,7 @@ internal class LiveSync(
 
     suspend fun syncRound() {
         if (accounts._wallet.value == null) loadWallet()
+        if (Diag.on) Diag.trace("round start wallets=${accounts._walletList.value.size} wallet_loaded=${accounts._wallet.value != null}")
         if (accounts._wallet.value == null) return
         notifier.watch(scope)
         market.refreshPrices().await()
@@ -208,7 +210,14 @@ internal class LiveSync(
         } catch (e: Exception) {
             e
         }
-        runCatching { notifier.run() }
+        try {
+            notifier.run()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (Diag.on) Diag.trace("notify pass result=error ${e.javaClass.simpleName}")
+        }
+        if (Diag.on) Diag.trace("round end result=${error?.javaClass?.simpleName ?: "ok"}")
         error?.let { throw it }
     }
 

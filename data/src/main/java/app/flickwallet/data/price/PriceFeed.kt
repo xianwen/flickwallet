@@ -211,7 +211,7 @@ abstract class HttpTickerSource(
         return PriceQuote(answer, now() / 1000)
     }
 
-    private val http = HttpCall(client)
+    private val http = HttpCall(client, now)
 
     private suspend fun get(url: String): String =
         http.exchange(Request.Builder().url(url).header("Accept", "application/json").build(), PriceFeed.SOURCE_TIMEOUT_MS, MAX_BYTES) { it.text() }

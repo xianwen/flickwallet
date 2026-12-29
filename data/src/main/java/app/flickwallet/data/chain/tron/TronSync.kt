@@ -38,8 +38,10 @@ import app.flickwallet.data.sync.ReadOrder
 import app.flickwallet.data.sync.commit
 
 import app.flickwallet.core.ChainKind
+import app.flickwallet.core.Network
 import app.flickwallet.core.Signed
 import app.flickwallet.data.assembly.ReadInstallation
+import app.flickwallet.data.history.HistorySkips
 import app.flickwallet.data.send.PlanExpired
 import app.flickwallet.data.store.WalletGroups
 class TronSync internal constructor(
@@ -182,19 +184,42 @@ class TronSync internal constructor(
             null
         }
         val (pages, historyFailure) = history(tron)
+        var skipFailure: NetFailure? = null
         lockOf(entry.id).withLock {
             if (!order.current()) return@withLock
+            if (!recordSkips(repo, net.network, pages, clock.nowMs())) skipFailure = NetFailure.Malformed("history: skip records full")
             if (pages.isNotEmpty()) repo.mergeTransfers(pages)
             pendingRound(read)
         }
-        (balanceFailure ?: historyFailure)?.let { throw it }
+        (balanceFailure ?: historyFailure ?: skipFailure)?.let { throw it }
         return savedHead
     }
 
-    class Transfers private constructor(internal val rows: List<TxRow>) {
+    class Transfers private constructor(
+        internal val rows: List<TxRow>,
+        internal val asset: AssetId,
+        internal val skips: Map<String, String>,
+        internal val skippedTxids: Set<String>,
+        internal val solidMs: Long? = null,
+        internal val coversMs: LongRange? = null,
+    ) {
         internal companion object {
-            fun page(page: TronPage, asset: AssetId, address: String, now: Long) =
-                Transfers(page.items.mapNotNull { row(it, asset, address, now) })
+            fun skippedTxid(id: String): String? = id.take(64).takeIf { TronJson.TXID.matches(it) && (id.length == 64 || id[64] == '-') }
+
+            fun page(page: TronPage, asset: AssetId, address: String, now: Long, stream: String, cursor: String?, solidMs: Long? = null) =
+                Transfers(
+                    page.items.mapNotNull { t ->
+                        val pending = solidMs != null && t.timestampMs > solidMs
+                        if (pending && !t.ok) null else row(t, asset, address, now)?.let { if (pending) it.copy(status = TxStatus.PENDING) else it }
+                    },
+                    asset,
+                    page.skipped.associate { it.id to "stream=$stream index=${it.index} cursor=${cursor.orEmpty()}" + if (solidMs != null) " unsolidified" else "" },
+                    page.skipped.mapNotNull { skippedTxid(it.id) }.toSet(),
+                    solidMs,
+                    page.items.takeIf { l -> l.isNotEmpty() && page.skipped.all { skippedTxid(it.id) != null } }?.let { l ->
+                        (if (page.next == null) Long.MIN_VALUE else l.minOf { it.timestampMs })..l.maxOf { it.timestampMs }
+                    },
+                )
         }
     }
 
@@ -207,8 +232,16 @@ class TronSync internal constructor(
             if (e is CancellationException) throw e
             if (error == null) error = e
         }
-        runCatching { providers.page(tron, null, token = false) }.onFailure(::failed).getOrNull()?.let { p -> out += Transfers.page(p, AssetId.TRX, tron, now) }
-        runCatching { providers.page(tron, null, token = true) }.onFailure(::failed).getOrNull()?.let { p -> out += Transfers.page(p, AssetId.USDT_TRON, tron, now) }
+        val solidMs = try {
+            providers.solidTimeMs()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        suspend fun read(token: Boolean) = if (solidMs != null) providers.newest(tron, token) else providers.page(tron, null, token)
+        runCatching { read(token = false) }.onFailure(::failed).getOrNull()?.let { p -> out += Transfers.page(p, AssetId.TRX, tron, now, TronProtocol.NATIVE_STREAM, null, solidMs) }
+        runCatching { read(token = true) }.onFailure(::failed).getOrNull()?.let { p -> out += Transfers.page(p, AssetId.USDT_TRON, tron, now, TronProtocol.TOKEN_STREAM, null, solidMs) }
         return out to error
     }
 
@@ -412,6 +445,11 @@ class TronSync internal constructor(
 
     companion object {
         internal suspend fun persist(review: TronSendAdapter.SignedReview) = review.session.storeSigned(review)
+
+        internal suspend fun recordSkips(repo: WalletRepository, network: Network, pages: List<Transfers>, now: Long): Boolean =
+            pages.all { p ->
+                p.skips.all { (id, context) -> HistorySkips.record(repo, ChainKind.TRON, network, id, HistorySkips.Reason.UNREADABLE, now, context) }
+            }
 
         internal fun row(t: TronTransfer, asset: AssetId, own: String, now: Long): TxRow? {
             val out = t.from == own

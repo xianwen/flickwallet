@@ -1,7 +1,7 @@
 package app.flickwallet.notify
 
+import app.flickwallet.data.diag.Diag
 import android.Manifest
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -21,7 +21,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import app.flickwallet.MainActivity
 import app.flickwallet.R
+import app.flickwallet.data.notify.Gone
 import app.flickwallet.data.notify.Incoming
+import app.flickwallet.data.notify.Settled
 import app.flickwallet.data.notify.IncomingNotices
 import app.flickwallet.data.store.Store
 
@@ -67,10 +69,9 @@ class TxNotifier(
     private val context: Context,
     private val store: () -> Store,
     private val walletName: (Long) -> String?,
-    private val onScreen: (Long) -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private val notices by lazy { IncomingNotices(store(), now) }
+    private val notices by lazy { IncomingNotices(store(), clock = now) }
     private val lock = Mutex()
 
     val promptChanges = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -81,42 +82,177 @@ class TxNotifier(
     fun watch(scope: CoroutineScope) {
         if (watch?.isActive == true) return
         watch = scope.launch {
-            store().transactionChanges().debounce(DEBOUNCE_MS).collect { runCatching { run() } }
+            store().transactionChanges().debounce(DEBOUNCE_MS).collect {
+                try {
+                    run()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (Diag.on) Diag.trace("notify pass result=error ${e.javaClass.simpleName}")
+                }
+            }
         }
+    }
+
+    private class Owed(val posts: List<Incoming> = emptyList(), val confirmed: List<Incoming> = emptyList(), val gone: List<Gone> = emptyList()) {
+        fun without(drop: (walletId: Long, id: Int) -> Boolean) = Owed(
+            posts.filterNot { drop(it.walletId, idOf(it)) },
+            confirmed.filterNot { drop(it.walletId, idOf(it)) },
+            gone.filterNot { drop(it.walletId, idOf(it.walletId, it.key)) },
+        )
+    }
+    private val owedLock = Any()
+    private var owed = Owed()
+
+    private val clears = ArrayList<(walletId: Long, id: Int) -> Boolean>()
+
+    private fun takeOwed(): Owed = synchronized(owedLock) {
+        clears.clear()
+        owed.also { owed = Owed() }
+    }
+
+    private fun keepOwed(o: Owed) = synchronized(owedLock) { owed = clears.fold(o) { acc, drop -> acc.without(drop) } }
+
+    private fun stillOwed(items: List<Incoming>): List<Incoming> = synchronized(owedLock) {
+        items.filterNot { i -> clears.any { it(i.walletId, idOf(i)) } }
+    }
+
+    private fun dropOwed(drop: (walletId: Long, id: Int) -> Boolean) = synchronized(owedLock) {
+        owed = owed.without(drop)
+        clears += drop
+    }
+
+    private fun current(posts: List<Incoming>, s: Settled): List<Incoming> {
+        if (posts.isEmpty()) return posts
+        val gone = s.gone.mapTo(HashSet()) { idOf(it.walletId, it.key) }
+        val confirmed = s.confirmed.associateBy { idOf(it) }
+        return posts.filter { idOf(it) !in gone }.map { confirmed[idOf(it)] ?: it }
+    }
+
+    private fun traceDropped(what: String, items: List<Incoming>, why: String) {
+        if (Diag.on) items.forEach { Diag.trace("notify $what ${labelOf(it)} result=dropped reason=$why") }
     }
 
     suspend fun run() = lock.withLock {
         val allowed = NotifyPrefs.allowed(context)
+        if (Diag.on) traceState(allowed)
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             var arrivedUnasked = false
-            val list = notices.take({ id -> !allowed || onScreen(id) }) { if (!allowed) arrivedUnasked = true }
-            post(list, arrivedUnasked)
+            val list = notices.take({ !allowed }) { if (!allowed) arrivedUnasked = true }
+            val retry = takeOwed()
+            val s = try {
+                notices.settle()
+            } catch (e: Exception) {
+                if (Diag.on) Diag.trace("notify settle result=error ${e.javaClass.simpleName}")
+                Settled()
+            }
+            if (!allowed) traceDropped("post", retry.posts, "not_allowed")
+            val again = if (allowed) stillOwed(current(retry.posts, s)) else emptyList()
+            val posts = current(post(list, again, arrivedUnasked), s)
+            keepOwed(Owed(posts, retry.confirmed, retry.gone))
+            keepOwed(Owed(posts, confirmedInPlace(s.confirmed, retry.confirmed), takeAway(s.gone, retry.gone)))
         }
     }
 
-    private fun post(list: List<Incoming>, arrivedUnasked: Boolean) {
+    private fun <T> each(
+        what: String, fresh: List<T>, again: List<T>, label: (T) -> String, failed: MutableList<T> = ArrayList(), act: (T) -> Unit,
+    ): List<T> {
+        for (x in (again + fresh).distinct()) {
+            try {
+                act(x)
+            } catch (e: Exception) {
+                failed += x
+                if (Diag.on) Diag.trace("notify $what ${label(x)} result=error ${e.javaClass.simpleName} next=${if (x in again) "dropped" else "retry"}")
+            }
+        }
+        return failed.filter { it !in again }
+    }
+
+    private fun labelOf(i: Incoming) = "wallet=${i.walletId} tx=${Diag.short(i.hash)}"
+    private fun labelOf(g: Gone) = "wallet=${g.walletId} tx=${Diag.short(g.key.substringAfter(':').substringBeforeLast(':'))}"
+
+    private fun summaries(walletIds: List<Long>) = walletIds.distinct().forEach { id ->
+        try {
+            rebuildSummary(id)
+        } catch (e: Exception) {
+            if (Diag.on) Diag.trace("notify summary wallet=$id result=error ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun confirmedInPlace(confirmed: List<Incoming>, again: List<Incoming>): List<Incoming> {
+        if (confirmed.isEmpty() && again.isEmpty()) return emptyList()
+        val showing = try {
+            manager.activeNotifications.map { it.id }.toSet()
+        } catch (e: Exception) {
+            if (Diag.on) Diag.trace("notify confirm result=error ${e.javaClass.simpleName} next=retry")
+            traceDropped("confirm", again, "retried")
+            return confirmed
+        }
+        val updated = (again + confirmed).distinct().filter { idOf(it) in showing }
+        val failed = ArrayList<Incoming>()
+        each("confirm", updated.filter { it !in again }, updated.filter { it in again }, { labelOf(it) }, failed) { manager.notify(idOf(it), child(it, alert = false)) }
+        if (Diag.on) confirmed.forEach { Diag.trace("confirmed wallet=${it.walletId} tx=${Diag.short(it.hash)} updated=${idOf(it) in showing && it !in failed}") }
+        summaries(updated.filter { it !in failed }.map { it.walletId })
+        return failed.filter { it !in again }
+    }
+
+    private fun takeAway(gone: List<Gone>, again: List<Gone>): List<Gone> {
+        val failed = ArrayList<Gone>()
+        val left = each("cancel", gone, again, { labelOf(it) }, failed) { manager.cancel(idOf(it.walletId, it.key)) }
+        val done = (again + gone).distinct().filter { it !in failed }
+        if (Diag.on) done.forEach { Diag.trace("cancelled ${labelOf(it)} reason=dropped_replaced_or_failed") }
+        summaries(done.map { it.walletId })
+        return left
+    }
+
+    private fun post(list: List<Incoming>, again: List<Incoming>, arrivedUnasked: Boolean): List<Incoming> {
         if (arrivedUnasked && NotifyPrefs.enabled(context) && !NotifyPrefs.prefs(context).getBoolean(NotifyPrefs.PROMPTED, false)) {
             NotifyPrefs.prefs(context).edit().putBoolean(NotifyPrefs.PROMPT_PENDING, true).apply()
             promptChanges.value++
         }
-        if (list.isEmpty()) return
-        ensureChannel()
-        val newest = list.maxBy { it.at }
-        list.forEach { manager.notify(idOf(it), child(it, alert = it === newest)) }
-        list.map { it.walletId }.distinct().forEach(::rebuildSummary)
+        val all = (again + list).distinct()
+        if (all.isEmpty()) return emptyList()
+        try {
+            ensureChannel()
+        } catch (e: Exception) {
+            if (Diag.on) Diag.trace("notify channel result=error ${e.javaClass.simpleName} next=retry")
+            traceDropped("post", again, "retried")
+            return list
+        }
+        val newest = all.maxBy { it.at }
+        val failed = ArrayList<Incoming>()
+        val left = each("post", list, again, { labelOf(it) }, failed) { manager.notify(idOf(it), child(it, alert = it === newest)) }
+        val done = all.filter { it !in failed }
+        if (Diag.on) done.forEach { Diag.trace("posted wallet=${it.walletId} asset=${it.asset} out=${it.out} tx=${Diag.short(it.hash)}:${it.logIndex} channel_importance=${manager.getNotificationChannel(CHANNEL)?.importance}") }
+        summaries(done.map { it.walletId })
+        return left
+    }
+
+    private fun traceState(allowed: Boolean) {
+        val permission = if (android.os.Build.VERSION.SDK_INT < 33) "n/a"
+        else (context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED).toString()
+        Diag.trace(
+            "notifier state switch_on=${NotifyPrefs.enabled(context)} permission_granted=$permission app_enabled=${manager.areNotificationsEnabled()} " +
+                "channel_importance=${manager.getNotificationChannel(CHANNEL)?.importance} allowed=$allowed",
+        )
     }
 
     fun opened(walletId: Long, notificationId: Int) {
+        dropOwed { _, id -> id == notificationId }
         manager.cancel(notificationId)
         rebuildSummary(walletId)
     }
 
     fun clearWallet(walletId: Long) {
+        dropOwed { w, _ -> w == walletId }
         children(groupOf(walletId)).forEach { manager.cancel(it.id) }
         manager.cancel(summaryId(walletId))
     }
 
-    fun clearAll() = manager.cancelAll()
+    fun clearAll() {
+        dropOwed { _, _ -> true }
+        manager.cancelAll()
+    }
 
     private fun child(i: Incoming, alert: Boolean): Notification {
         val name = walletName(i.walletId) ?: ""
@@ -126,15 +262,16 @@ class TxNotifier(
             .setContentTitle(title)
             .setContentText(NotifyText.body(i, name, now(), ZoneId.systemDefault()))
             .setContentIntent(tap(i.walletId, i.rowId, idOf(i)))
+            .apply { if (i.pending) setSubText(NotifyText.PENDING) }
             .setGroup(groupOf(i.walletId))
             .setGroupAlertBehavior(if (alert) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_SUMMARY)
             .setOnlyAlertOnce(true)
             .apply { i.knownAt?.let { setWhen(it) } }
-            .setShowWhen(true)
+            .setShowWhen(i.knownAt != null)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(NotifyText.PUBLIC_TITLE, i.knownAt))
-            .addExtras(android.os.Bundle().apply { putString(EXTRA_TITLE, NotifyText.line(i)) })
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_TITLE, NotifyText.line(i)); putBoolean(EXTRA_OUT, i.out) })
             .build()
     }
 
@@ -145,9 +282,13 @@ class TxNotifier(
             return
         }
         val style = Notification.InboxStyle()
-        kids.sortedByDescending { it.notification.`when` }.forEach { style.addLine(it.notification.extras.getString(EXTRA_TITLE).orEmpty()) }
+        val anyOut = kids.any { it.notification.extras.getBoolean(EXTRA_OUT) }
+        kids.sortedByDescending { it.notification.`when` }.forEach { k ->
+            val e = k.notification.extras
+            style.addLine(if (anyOut) e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() else e.getString(EXTRA_TITLE).orEmpty())
+        }
         val newest = kids.maxOf { it.notification.`when` }
-        val title = NotifyText.summaryTitle(kids.size)
+        val title = NotifyText.summaryTitle(kids.size, anyOut)
         manager.notify(
             summaryId(walletId),
             Notification.Builder(context, CHANNEL)
@@ -186,24 +327,26 @@ class TxNotifier(
     }
 
     private fun ensureChannel() {
-        if (manager.getNotificationChannel(CHANNEL) != null) return
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT))
+        val name = NotifyText.CHANNEL_NAME
+        if (manager.getNotificationChannel(CHANNEL)?.name?.toString() == name) return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     data class Tap(val walletId: Long, val rowId: Long, val notificationId: Int)
 
     companion object {
         const val CHANNEL = "received"
-        const val CHANNEL_NAME = "Received"
         const val ACTION_OPEN = "app.flickwallet.OPEN_TX"
         const val EXTRA_WALLET = "notify_wallet"
         const val EXTRA_ROW = "notify_row"
         const val EXTRA_ID = "notify_id"
         const val EXTRA_TOKEN = "notify_token"
         private const val EXTRA_TITLE = "notify_title"
+        private const val EXTRA_OUT = "notify_out"
         const val DEBOUNCE_MS = 1_500L
 
-        fun idOf(i: Incoming): Int = ("tx:" + i.walletId + ":" + i.key).hashCode()
+        fun idOf(i: Incoming): Int = idOf(i.walletId, i.key)
+        fun idOf(walletId: Long, key: String): Int = ("tx:" + walletId + ":" + key).hashCode()
         fun summaryId(walletId: Long): Int = ("group:$walletId").hashCode()
         fun groupOf(walletId: Long) = "flick.tx.$walletId"
 
@@ -213,12 +356,6 @@ class TxNotifier(
             if (intent.getStringExtra(EXTRA_TOKEN) != NotifyPrefs.tapToken(context)) return null
             val w = intent.getLongExtra(EXTRA_WALLET, -1).takeIf { it >= 0 } ?: return null
             return Tap(w, intent.getLongExtra(EXTRA_ROW, -1), intent.getIntExtra(EXTRA_ID, 0))
-        }
-
-        fun processInFront(): Boolean {
-            val info = ActivityManager.RunningAppProcessInfo()
-            ActivityManager.getMyMemoryState(info)
-            return info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
         }
     }
 }

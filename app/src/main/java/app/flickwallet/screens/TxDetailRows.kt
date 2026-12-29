@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
@@ -57,6 +56,7 @@ import app.flickwallet.ui.Section
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
+import app.flickwallet.ui.address
 import app.flickwallet.ui.colors
 
 import app.flickwallet.core.ChainKind
@@ -235,9 +235,9 @@ fun TxIdFrame(
 
 @Composable
 private fun valueStyle(): TextStyle = TextStyle(
-    fontFamily = FontFamily.Monospace, fontSize = 16.sp, lineHeight = 16.sp * 1.4f,
+    fontSize = 16.sp, lineHeight = 16.sp * 1.4f,
     color = colors.ink, fontFeatureSettings = "tnum",
-).upTo(1.6f)
+).address().upTo(1.6f)
 
 @Composable
 private fun HashGrid(hash: String) {
@@ -272,19 +272,21 @@ fun TransactionIdFrameBlock(
     onToggle: () -> Unit,
     chain: ChainKind = ChainKind.ETH,
 ) {
-    var linkCopied by remember { mutableStateOf(false) }
+    var linkCopied by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(linkCopied) {
-        if (linkCopied) {
+        if (linkCopied > 0) {
             kotlinx.coroutines.delay(4_000)
-            linkCopied = false
+            linkCopied = 0
         }
     }
     TxIdFrame(
         hash, activity, expanded, onToggle,
-        explorer = if (explorer) ({ ExplorerIconButton(model, nav, activity, hash, { linkCopied = true }, chain = chain) }) else null,
+        explorer = if (explorer) ({ ExplorerIconButton(model, nav, activity, hash, { linkCopied++ }, chain = chain) }) else null,
     )
-    if (linkCopied) {
-        Gap(8.dp)
-        Section { Snack(Explorer.LINK_COPIED) }
+    app.flickwallet.ui.SnackSlot(if (linkCopied > 0) Unit else null) {
+        androidx.compose.foundation.layout.Column {
+            Gap(8.dp)
+            Section { Snack(app.flickwallet.model.AppText(app.flickwallet.R.string.update_link_copied)) }
+        }
     }
 }

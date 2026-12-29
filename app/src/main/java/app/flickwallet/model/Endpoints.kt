@@ -19,10 +19,12 @@ import app.flickwallet.data.rpc.EndpointProbe
 import app.flickwallet.data.rpc.EthServerChecks
 import app.flickwallet.data.rpc.HttpEthServerChecks
 import app.flickwallet.data.rpc.OkHttpTransport
-enum class Pill(val word: String) { UP("Up"), SLOW("Slow"), RATE_LIMITED("Rate limited"), LAGGING("Lagging"), DOWN("Down"), WRONG("Wrong network") }
+enum class Pill { UP, SLOW, RATE_LIMITED, LAGGING, DOWN, WRONG }
 
 class Endpoints(private val model: AppModel, val pool: OwnRpcPool) {
     val chain: ChainKind get() = pool.chain
+
+    private val fileName: String get() = if (chain == ChainKind.ETH) EndpointSecrets.FILE else "flick_endpoint_${chain.name.lowercase()}_v1.bin"
 
     private val secrets by lazy {
         if (chain == ChainKind.ETH) EndpointSecrets(model.app.noBackupFilesDir)
@@ -48,7 +50,7 @@ class Endpoints(private val model: AppModel, val pool: OwnRpcPool) {
 
     suspend fun load() = withContext(Dispatchers.IO) {
         runCatching { model.repo.saveAddedEndpoints(emptyList(), chain) }
-        read(secrets.load())
+        read(if (model.wipeHides(fileName)) null else secrets.load())
         apply()
     }
 

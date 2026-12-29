@@ -4,11 +4,8 @@ English · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md)
 
 A fast, lightweight, self-custody native Android crypto wallet (~6 MB). Open source. No ads, no tracking.
 
-<p>
-  <img src="screenshots/home.png" width="240" alt="Home screen with balances">
-  <img src="screenshots/send.png" width="240" alt="Reviewing a send">
-  <img src="screenshots/receive.png" width="240" alt="Receive screen with a QR code">
-</p>
+Flick Wallet is made by [Xianwen Chen](https://xianwenchen.com). The source is licensed
+GPL-3.0-only. You don't need an account, an email address or a phone number to use it.
 
 - Bitcoin
 - Ethereum: ETH, USDC, USDT
@@ -18,7 +15,21 @@ A fast, lightweight, self-custody native Android crypto wallet (~6 MB). Open sou
 ## Download
 
 Get the APK at [flickwallet.app](https://flickwallet.app). It needs Android 12 or later on an
-arm64 phone.
+arm64 phone. The package ID is `app.flickwallet`. It is not on Google Play or F-Droid. See
+[how to install it](https://flickwallet.app/help/install-flick-wallet-apk/).
+
+To check your download, compare its SHA-256 with the `.sha256` file on the
+[latest release](https://github.com/xianwen/flickwallet/releases/latest). The signing certificate
+SHA-256, from `apksigner verify --print-certs`, is
+`0f7beb1e2b280cbd6be28921c91436197e5e0c8caea8024f66aedd63e943d667`.
+
+[Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22app.flickwallet%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fxianwen%2Fflickwallet%22%2C%22author%22%3A%22Flick%20Wallet%22%2C%22name%22%3A%22Flick%20Wallet%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Eflick-wallet-mainnet-.%2A-release-signed%5C%5C%5C%5C.apk%24%5C%22%2C%5C%22appAuthor%5C%22%3A%5C%22Flick%20Wallet%5C%22%7D%22%7D). Obtainium installs Flick Wallet from our GitHub releases and offers new versions.
+
+<p>
+  <img src="screenshots/home.png" width="240" alt="Home screen with balances">
+  <img src="screenshots/send.png" width="240" alt="Reviewing a send">
+  <img src="screenshots/receive.png" width="240" alt="Receive screen with a QR code">
+</p>
 
 ## Using the app
 
@@ -43,8 +54,22 @@ build-tools. It must print this signer certificate SHA-256:
 
 ## Reproducible build
 
-You need JDK 17, the Android SDK with NDK 27.3.13750724, Rust (through `rustup`) and
-`cargo-ndk` 4.1.2. Check out the release tag, then:
+Build on Linux x86-64. We rebuilt v0.6.26 there and it matched the release. A macOS build
+does not match: `lib/arm64-v8a/libflick_core.so` comes out different.
+
+You need:
+
+- JDK 17 (we used Temurin 17.0.21.1)
+- Android SDK platform 37.2, build-tools 36.0.0 and NDK 27.3.13750724
+- Rust 1.100.1 through `rustup`, with the `aarch64-linux-android` and `x86_64-linux-android` targets
+- `cargo-ndk` 4.1.2
+- git and a C compiler
+- [`apksigcopier`](https://github.com/obfusk/apksigcopier) 1.1.1
+
+A Linux x86-64 container definition is in [`ci/toolchain/Dockerfile`](ci/toolchain/Dockerfile).
+
+Check out the release tag. Download the APK of the same version from
+[Releases](https://github.com/xianwen/flickwallet/releases) and save it as `official.apk`. Then:
 
 ```sh
 ./gradlew :app:assembleRelease -Pflick.unsigned=true

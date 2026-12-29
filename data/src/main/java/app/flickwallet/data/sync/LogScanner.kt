@@ -1,5 +1,6 @@
 package app.flickwallet.data.sync
 
+import app.flickwallet.core.ChainKind
 import app.flickwallet.sync.history.BatchHistory
 import app.flickwallet.sync.history.BatchHistory.Window
 import app.flickwallet.data.protocol.EthProfile
@@ -8,6 +9,8 @@ import app.flickwallet.data.eth.Abi
 import app.flickwallet.data.eth.EthParse
 import app.flickwallet.data.eth.EthReads
 import app.flickwallet.data.eth.TransferEvent
+import app.flickwallet.data.history.EthLogSkip
+import app.flickwallet.data.history.HistorySkips
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.json.jArr
 import app.flickwallet.data.json.jObj
@@ -102,16 +105,24 @@ class LogScanner(
         capTo: Long = w.to,
     ): Set<Long>? {
         if (results.size != calls(w).size || results.any { it !is RpcResult.Ok }) return null
-        val events = try {
-            results.flatMap { r -> (r as RpcResult.Ok).value.arr.map { EthParse.transfer(it) ?: error("not a Transfer log") } }
+        val logs = try {
+            results.flatMap { r -> (r as RpcResult.Ok).value.arr }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
             return null
         }
+        val events = ArrayList<TransferEvent>()
+        val unreadable = ArrayList<JsonValue>()
+        for (log in logs) {
+            val ev = runCatching { EthParse.transfer(log) }.getOrNull()
+            if (ev != null) events += ev else unreadable += log
+        }
         val end = w.end(capTo)
+        val holes = HashSet<Long>()
         try {
             events.filter { it.blockNumber <= end }.forEach { ev -> onTransfer(w.wallets, ev, strict = true)?.let { touched += it } }
+            unreadable.forEach { holes += keepUnreadable(w, it, end) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -124,7 +135,29 @@ class LogScanner(
             if (movement.skipped != null) runCatching { onHole(wallet.id) }
             moved += wallet.id
         }
+        holes.forEach { runCatching { onHole(it) } }
         return moved
+    }
+
+    private suspend fun keepUnreadable(w: Window, log: JsonValue, end: Long): Set<Long> {
+        if (EthLogSkip.removed(log)) return emptySet()
+        val block = EthLogSkip.block(log)
+        if (block != null && block > end) return emptySet()
+        val blocks = if (block != null && block >= w.from) block..block else w.from..end
+        val named = EthLogSkip.named(log)
+        val live = w.wallets.filter { !repoFor(it.id).removed }
+        val owners = live.filter { it.address.lowercase() in named }.ifEmpty { live }
+        val id = EthLogSkip.id(log)
+        val now = clock.nowMs()
+        for (owner in owners) {
+            val repo = repoFor(owner.id)
+            val recorded = HistorySkips.record(
+                repo, ChainKind.ETH, reads.net.network, id, HistorySkips.Reason.UNREADABLE, now, "blocks=${blocks.first}-${blocks.last}",
+            )
+            check(recorded) { "history skip records are full" }
+            w.unread(owner.id, blocks)
+        }
+        return owners.map { it.id }.toSet()
     }
 
     suspend fun onTransfer(wallets: List<SyncWallet>, ev: TransferEvent, strict: Boolean = false): Long? {

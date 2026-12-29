@@ -1,7 +1,7 @@
 use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
 
 use super::{EthRequest, MAX_FEE_PER_GAS_WEI, MAX_GAS_LIMIT, MAX_PRIORITY_FEE_WEI, MIN_GAS_LIMIT, abi, address};
-use super::{chain_id, known_tokens, u256};
+use super::{chain_id, known_tokens, rlp, u256};
 use crate::chain::{Network, SignedTx};
 use crate::error::{CoreError, Result};
 use crate::keccak::keccak256;
@@ -20,11 +20,13 @@ enum Item<'a> {
     List(&'a [u8]),
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "b lies in the matched range before each subtraction; lenlen <= 4")]
 fn read(input: &[u8]) -> Result<(Item<'_>, &[u8])> {
     let bad = || mismatch("rlp");
-    let b = *input.first().ok_or_else(bad)?;
+    let (first, after) = input.split_first().ok_or_else(bad)?;
+    let b = *first;
     let (is_list, offset, len) = match b {
-        0x00..=0x7f => return Ok((Item::Bytes(&input[..1]), &input[1..])),
+        0x00..=0x7f => return Ok((Item::Bytes(std::slice::from_ref(first)), after)),
         0x80..=0xb7 => (false, 1, (b - 0x80) as usize),
         0xc0..=0xf7 => (true, 1, (b - 0xc0) as usize),
         _ => {
@@ -32,8 +34,8 @@ fn read(input: &[u8]) -> Result<(Item<'_>, &[u8])> {
             if lenlen > 4 {
                 return Err(bad());
             }
-            let len_bytes = input.get(1..1 + lenlen).ok_or_else(bad)?;
-            if len_bytes[0] == 0 {
+            let len_bytes = after.get(..lenlen).ok_or_else(bad)?;
+            if len_bytes.first() == Some(&0) {
                 return Err(bad());
             }
             let len = len_bytes.iter().fold(0usize, |acc, &x| (acc << 8) | x as usize);
@@ -43,13 +45,11 @@ fn read(input: &[u8]) -> Result<(Item<'_>, &[u8])> {
             (is_list, 1 + lenlen, len)
         }
     };
-    let end = offset.checked_add(len).ok_or_else(bad)?;
-    let body = input.get(offset..end).ok_or_else(bad)?;
-    let rest = &input[end..];
+    let (body, rest) = input.get(offset..).and_then(|r| r.split_at_checked(len)).ok_or_else(bad)?;
     if is_list {
         return Ok((Item::List(body), rest));
     }
-    if len == 1 && body[0] < 0x80 {
+    if matches!(body, [single] if *single < 0x80) {
         return Err(bad());
     }
     Ok((Item::Bytes(body), rest))
@@ -68,16 +68,12 @@ fn uint(item: &Item<'_>, field: &str) -> Result<[u8; 32]> {
         return Err(mismatch(field));
     }
     let mut out = [0u8; 32];
-    out[32 - b.len()..].copy_from_slice(b);
+    out.iter_mut().rev().zip(b.iter().rev()).for_each(|(o, &x)| *o = x);
     Ok(out)
 }
 
 fn uint64(item: &Item<'_>, field: &str) -> Result<u64> {
-    let w = uint(item, field)?;
-    if w[..24].iter().any(|&x| x != 0) {
-        return Err(mismatch(field));
-    }
-    Ok(u64::from_be_bytes(w[24..].try_into().unwrap()))
+    u256::to_u64(&uint(item, field)?).ok_or_else(|| mismatch(field))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,11 +92,12 @@ pub struct Decoded {
     pub signing_hash: [u8; 32],
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "body is a suffix of body_start; capacity from a slice length")]
 pub fn decode_signed(raw: &[u8]) -> Result<Decoded> {
-    if raw.first() != Some(&0x02) {
+    let Some((0x02, typed)) = raw.split_first() else {
         return Err(mismatch("type"));
-    }
-    let (outer, rest) = read(&raw[1..])?;
+    };
+    let (outer, rest) = read(typed)?;
     if !rest.is_empty() {
         return Err(mismatch("rlp"));
     }
@@ -119,42 +116,34 @@ pub fn decode_signed(raw: &[u8]) -> Result<Decoded> {
             nine_end = body_start.len() - body.len();
         }
     }
-    if items.len() != 12 {
-        return Err(mismatch("rlp"));
-    }
-    let to: [u8; 20] = bytes(&items[5], "to")?.try_into().map_err(|_| mismatch("to"))?;
-    match &items[8] {
+    let [chain_id, nonce, max_priority_fee, max_fee, gas_limit, to, value, data, access_list, y_parity, r, s] =
+        <[Item<'_>; 12]>::try_from(items).map_err(|_| mismatch("rlp"))?;
+    let to: [u8; 20] = bytes(&to, "to")?.try_into().map_err(|_| mismatch("to"))?;
+    match access_list {
         Item::List([]) => {}
         _ => return Err(mismatch("access_list")),
     }
-    let y = uint64(&items[9], "y_parity")?;
+    let y = uint64(&y_parity, "y_parity")?;
     if y > 1 {
         return Err(mismatch("y_parity"));
     }
-    let nine = &body_start[..nine_end];
+    let nine = body_start.get(..nine_end).ok_or_else(|| mismatch("rlp"))?;
     let mut unsigned = Vec::with_capacity(nine.len() + 10);
     unsigned.push(0x02);
-    if nine.len() <= 55 {
-        unsigned.push(0xc0 + nine.len() as u8);
-    } else {
-        let be = (nine.len() as u64).to_be_bytes();
-        let skip = be.iter().take_while(|&&b| b == 0).count();
-        unsigned.push(0xf7 + (8 - skip) as u8);
-        unsigned.extend_from_slice(&be[skip..]);
-    }
+    rlp::length_prefix(nine.len(), 0xc0, 0xf7, &mut unsigned);
     unsigned.extend_from_slice(nine);
     Ok(Decoded {
-        chain_id: uint64(&items[0], "chain_id")?,
-        nonce: uint64(&items[1], "nonce")?,
-        max_priority_fee_per_gas: uint(&items[2], "max_priority_fee")?,
-        max_fee_per_gas: uint(&items[3], "max_fee")?,
-        gas_limit: uint64(&items[4], "gas_limit")?,
+        chain_id: uint64(&chain_id, "chain_id")?,
+        nonce: uint64(&nonce, "nonce")?,
+        max_priority_fee_per_gas: uint(&max_priority_fee, "max_priority_fee")?,
+        max_fee_per_gas: uint(&max_fee, "max_fee")?,
+        gas_limit: uint64(&gas_limit, "gas_limit")?,
         to,
-        value: uint(&items[6], "value")?,
-        data: bytes(&items[7], "data")?.to_vec(),
+        value: uint(&value, "value")?,
+        data: bytes(&data, "data")?.to_vec(),
         y_parity: y as u8,
-        r: uint(&items[10], "signature")?,
-        s: uint(&items[11], "signature")?,
+        r: uint(&r, "signature")?,
+        s: uint(&s, "signature")?,
         signing_hash: keccak256(&unsigned),
     })
 }
@@ -170,7 +159,7 @@ pub fn recover_from(d: &Decoded) -> Result<[u8; 20]> {
 }
 
 fn at_most(v: &[u8; 32], cap: u64) -> bool {
-    v[..24].iter().all(|&b| b == 0) && u64::from_be_bytes(v[24..].try_into().unwrap()) <= cap
+    u256::to_u64(v).is_some_and(|x| x <= cap)
 }
 
 pub fn verify_signed(network: Network, req: &EthRequest, signed: &SignedTx) -> Result<()> {
@@ -223,11 +212,11 @@ pub fn verify_signed(network: Network, req: &EthRequest, signed: &SignedTx) -> R
             if d.value != [0u8; 32] {
                 return Err(mismatch("value"));
             }
-            if d.data.len() != 68
-                || d.data[..4] != abi::TRANSFER_SELECTOR
-                || d.data[4..16] != [0u8; 12]
-                || d.data[16..36] != recipient
-                || d.data[36..68] != amount
+            let data: &[u8; 68] = d.data.as_slice().try_into().map_err(|_| mismatch("data"))?;
+            if data[..4] != abi::TRANSFER_SELECTOR
+                || data[4..16] != [0u8; 12]
+                || data[16..36] != recipient
+                || data[36..68] != amount
                 || d.data != abi::erc20_transfer(&recipient, &amount)
             {
                 return Err(mismatch("data"));

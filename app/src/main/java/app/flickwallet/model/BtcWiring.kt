@@ -1,9 +1,13 @@
 package app.flickwallet.model
 
+import app.flickwallet.data.btc.BtcReceiveGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -50,6 +54,26 @@ internal class BtcWiring(
             requests = btcGate.counter,
             log = if (BuildConfig.DEBUG) { line -> android.util.Log.i("FlickBtcReq", line) } else null,
         )
+    }
+
+    private val gate by lazy { BtcReceiveGate(accounts.wallets) }
+
+    val receive: StateFlow<Map<Long, String>?> by lazy {
+        gate.receive().flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
+    }
+
+    val own: StateFlow<Map<String, Long>?> by lazy {
+        gate.owners().flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
+    }
+
+    suspend fun fillReceive() {
+        try {
+            withContext(Dispatchers.IO) { btc.fillReceive(accounts.wallets.all()) }
+        } finally {
+            gate.filled()
+            receive
+            own
+        }
     }
 
     val btcServers = BtcServers(now = { engineClock.nowMs() }, mono = { engineClock.elapsedMs() })
@@ -100,7 +124,7 @@ internal class BtcWiring(
     suspend fun loadOwn() = withContext(Dispatchers.IO) {
         ownLock.withLock {
             try {
-                when (val l = OwnBtcServer.load({ ownSecrets.exists }, { ownSecrets.load() })) {
+                when (val l = OwnBtcServer.load({ ownSecrets.exists && !accounts.wipe.hides(EndpointSecrets.BTC_SERVER_FILE) }, { ownSecrets.load() })) {
                     OwnBtcLoad.None -> publish(null)
                     is OwnBtcLoad.Ok -> publish(l.server)
                     OwnBtcLoad.Unreadable -> refuseAll()

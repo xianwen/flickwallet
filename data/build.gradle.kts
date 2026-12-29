@@ -76,6 +76,7 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(project(":sync-runtime", configuration = "testClock"))
     testImplementation(libs.jna)
     if (findProject(":testsupport") != null) testImplementation(project(":testsupport"))
 }

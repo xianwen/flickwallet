@@ -104,9 +104,11 @@ class MeasuredIndexer(private val inner: BtcIndexer, private val servers: BtcSer
     override val hasCounts: Boolean get() = inner.hasCounts
     override suspend fun counts(address: String): BtcAddressCounts? = servers.measure(host) { inner.counts(address) }
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = servers.measure(host) { inner.txs(address, maxConfirmed) }
+    override suspend fun history(address: String, maxConfirmed: Int): BtcHistory = servers.measure(host) { inner.history(address, maxConfirmed) }
     override suspend fun utxos(address: String): List<BtcIndexedUtxo> = servers.measure(host) { inner.utxos(address) }
     override suspend fun feeEstimates(): Map<Int, Double> = servers.measure(host) { inner.feeEstimates() }
     override suspend fun broadcast(rawHex: String): String = servers.measure(host) { inner.broadcast(rawHex) }
+    override suspend fun txState(txid: String): BtcTxState? = servers.measure(host) { inner.txState(txid) }
 
     override fun onNetworkBack() = inner.onNetworkBack()
     override fun reject(host: String) = inner.reject(host)

@@ -12,6 +12,7 @@ import app.flickwallet.data.send.CheckedTx
 
 internal const val TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 internal const val SYSTEM = "11111111111111111111111111111111"
+internal const val UNSUPPORTED_VERSION = -32015L
 internal val confirmed = jObj("commitment" to jStr("confirmed"))
 internal val finalized = jObj("commitment" to jStr("finalized"))
 internal fun JsonValue.number() = (this as JsonValue.Num).raw.toLong().also { require(it >= 0) }
@@ -24,8 +25,9 @@ internal object SolanaRpcRules : JsonRpcRules {
     override val blockMs = 400L
     override val maxAheadBlocks = 9_000L
     override fun isRateLimit(e: RpcResult.Err) = e.code == 429L || e.code == -32005L
-    override fun failsOver(e: RpcResult.Err) = e.code in -32016L..-32001L || e.code == -32601L || e.code == -32020L
-    override fun refusesQuery(e: RpcResult.Err) = e.code == -32602L
+    override fun failsOver(e: RpcResult.Err) = e.code != UNSUPPORTED_VERSION &&
+        (e.code in -32016L..-32001L || e.code == -32601L || e.code == -32020L)
+    override fun refusesQuery(e: RpcResult.Err) = e.code == -32602L || e.code == UNSUPPORTED_VERSION
     override fun broadcastCall(tx: CheckedTx) = RpcCall("sendTransaction", listOf(tx.raw.base64(),
         jObj("encoding" to jStr("base64"), "preflightCommitment" to jStr("confirmed"), "skipPreflight" to jBool(false))))
     override fun txId(tx: CheckedTx) = FlickCore.solanaId(tx.raw)
@@ -70,6 +72,11 @@ class SolanaClient(val net: SolanaNetwork, transport: HttpTransport = OkHttpTran
     internal suspend fun call(method: String, vararg params: JsonValue): JsonValue {
         ready()
         return pool.call(RpcCall(method, params.toList()))
+    }
+
+    internal suspend fun fromAny(call: RpcCall): JsonValue? {
+        ready()
+        return pool.batchEach(listOf(call)).firstNotNullOfOrNull { (it?.singleOrNull() as? RpcResult.Ok)?.value?.takeUnless { v -> v.isNull } }
     }
 
     fun addresses(owner: String) = mapOf(AssetId.SOL to owner) + net.mints.mapValues { FlickCore.solanaAta(owner, it.value) }

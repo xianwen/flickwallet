@@ -66,7 +66,8 @@ internal class UpdateCheck(
                     fetch()
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    android.util.Log.w(TAG, "update: automatic check failed (${e.javaClass.simpleName})")
                     prefs.edit().putLong(TRIED_AT, t).apply()
                     return@launch
                 }
@@ -89,7 +90,8 @@ internal class UpdateCheck(
                 } catch (e: CancellationException) {
                     _state.update { it.copy(manual = UpdateUi.Manual.IDLE) }
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    android.util.Log.w(TAG, "update: manual check failed (${e.javaClass.simpleName})")
                     _state.update { it.copy(manual = UpdateUi.Manual.FAILED) }
                     return@launch
                 }
@@ -118,6 +120,7 @@ internal class UpdateCheck(
     }
 
     companion object {
+        const val TAG = "FlickUpdate"
         const val CHECKED_AT = "update_checked_at"
         const val TRIED_AT = "update_tried_at"
         const val LATEST = "update_latest"

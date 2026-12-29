@@ -13,14 +13,14 @@ data class BtcBalance(
 
 data class BtcCoin(val txid: String, val vout: Int, val valueSat: Long, val change: Int, val index: Int, val confirmed: Boolean)
 
+const val BTC_FINAL_CONFIRMATIONS = 3
+
 object BtcLedger {
     const val MANY_INPUTS = "inputs:"
 
-    const val FINAL_CONFIRMATIONS = 6
-
     fun status(height: Long?, tip: Long): TxStatus = when {
         height == null -> TxStatus.PENDING
-        tip - height + 1 >= FINAL_CONFIRMATIONS -> TxStatus.FINAL
+        tip - height + 1 >= BTC_FINAL_CONFIRMATIONS -> TxStatus.FINAL
         else -> TxStatus.CONFIRMED
     }
 
@@ -72,10 +72,12 @@ object BtcLedger {
         }.distinctBy { it.txid to it.vout }
     }
 
-    fun balance(utxos: Map<Pair<Int, Int>, List<BtcIndexedUtxo>>, txs: Collection<BtcTx>, own: Set<String>): BtcBalance {
+    fun balance(utxos: Map<Pair<Int, Int>, List<BtcIndexedUtxo>>, txs: Collection<BtcTx>, own: Set<String>, complete: Boolean = true): BtcBalance {
         val spendable = coins(utxos, txs, own).sumOf { it.valueSat }
         val ownSpends = txs.filter { t -> t.inputs.any { it.address in own } }.map { it.txid }.toSet()
-        val receiving = utxos.values.flatten().filter { it.height == null && it.txid !in ownSpends }.distinctBy { it.txid to it.vout }.sumOf { it.valueSat }
+        val known = if (complete) null else txs.map { it.txid }.toSet()
+        val receiving = utxos.values.flatten().filter { it.height == null && it.txid !in ownSpends && (known == null || it.txid in known) }
+            .distinctBy { it.txid to it.vout }.sumOf { it.valueSat }
         return BtcBalance(spendable, receiving)
     }
 }

@@ -1,6 +1,7 @@
 package app.flickwallet.screens
 
-import app.flickwallet.model.SendWords
+import app.flickwallet.model.UsdText
+import app.flickwallet.model.text
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
 import java.math.BigInteger
@@ -68,6 +69,7 @@ import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.format.Money
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.send.QuoteResult
+import app.flickwallet.data.send.SendRefusal
 import app.flickwallet.model.AddressClass
 import app.flickwallet.model.AppModel
 import app.flickwallet.model.BtcSendFlow
@@ -81,6 +83,7 @@ import app.flickwallet.model.TronSendFlow
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
 import app.flickwallet.ui.CoinIcon
+import app.flickwallet.ui.address
 import app.flickwallet.ui.FlickTextField
 import app.flickwallet.ui.Gap
 import app.flickwallet.ui.Icon
@@ -96,10 +99,9 @@ import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.shortAddress
-import app.flickwallet.ui.speaksAmount
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.speaksAmount
+import app.flickwallet.model.spokenAmount
 
-import app.flickwallet.data.chain.tron.TronRefusal
 import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.UsdPrices
 import app.flickwallet.fee.FeeAsset
@@ -304,7 +306,7 @@ private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focus
                     contentDescription = recipientLabel
                     if (errorText != null) error(errorText)
                 },
-                textStyle = T.body.copy(color = colors.ink),
+                textStyle = T.body.address().copy(color = colors.ink),
                 singleLine = true,
                 visualTransformation = ShortForm(valid && !focused),
                 decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { inner() } },
@@ -382,7 +384,7 @@ private fun ChosenAsset(asset: AssetId, line: AssetLine?, display: AssetDisplay,
             .then(if (chevron) Modifier.clickable(role = Role.Button, onClickLabel = changeLabel, onClick = onTap) else Modifier)
             .clearAndSetSemantics {
                 contentDescription = buildString {
-                    append(HomeFormat.fullName(asset))
+                    append(HomeFormat.fullName(asset, app.flickwallet.model.AppFormatWords.current))
                     v?.let { append(", ").append(spokenValue(it)) }
                 }
                 if (chevron) role = Role.Button
@@ -408,7 +410,7 @@ private fun ChosenAsset(asset: AssetId, line: AssetLine?, display: AssetDisplay,
 @Composable
 private fun AmountGroup(ui: AmountUi, focus: FocusRequester, focused: Boolean, hideFee: Boolean = false, onFocus: (Boolean) -> Unit) {
     val bad = ui.error != null || ui.over != null
-    val amountLabel = stringResource(R.string.send_amount_in, if (HomeFormat.network(ui.asset) != null) HomeFormat.fullName(ui.asset) else ui.asset.symbol)
+    val amountLabel = stringResource(R.string.send_amount_in, if (HomeFormat.network(ui.asset) != null) HomeFormat.fullName(ui.asset, app.flickwallet.model.AppFormatWords.current) else ui.asset.symbol)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).sendBox(focused, bad, colors).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -501,7 +503,7 @@ private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: Str
     val reviewReason = when {
         f.recipient == null || token != null || f.amount == null || f.overBalance -> null
         quote is QuoteResult.FeeOverLimit -> SendText.FEE_OVER_LIMIT
-        quote is QuoteResult.WouldFail && quote.message.endsWith("is not on this network") -> SendWords.of(quote.message)!!
+        quote is QuoteResult.WouldFail && quote.refusal is SendRefusal.NotOnNetwork -> quote.refusal.text()
         quote is QuoteResult.WouldFail -> stringResource(R.string.send_would_fail)
         else -> null
     }
@@ -530,7 +532,7 @@ private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: Str
         },
         over = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
         overSpoken = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
-        usd = f.amount?.let { a -> f.usd(a, f.asset)?.let { Money.usd(it) } },
+        usd = f.amount?.let { a -> f.usd(a, f.asset)?.let { UsdText.usd(it) } },
         maxEnabled = f.spendable.signum() > 0,
         onMax = { f.max() },
         fee = fee,
@@ -581,7 +583,7 @@ private fun btcForm(model: AppModel, p: SendPicker, prefill: String?): ChainForm
         },
         over = if (over) stringResource(R.string.send_not_enough, "BTC") else null,
         overSpoken = if (over) stringResource(R.string.send_not_enough, "BTC") else null,
-        usd = f.amount?.let { a -> f.usd(a)?.let { Money.usd(it) } },
+        usd = f.amount?.let { a -> f.usd(a)?.let { UsdText.usd(it) } },
         maxEnabled = f.spendable != null && f.recipient != null && f.balance.signum() > 0,
         onMax = { f.max() },
         fee = when {
@@ -624,7 +626,7 @@ private fun tronForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: St
         },
         over = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
         overSpoken = if (f.overBalance) stringResource(R.string.send_not_enough, f.asset.symbol) else null,
-        usd = if (model.net.showUsd) f.amount?.let { a -> UsdPrices.forSend(saved?.prices, f.asset, PricePair.TRX_USD, trxAnswer)?.let { Money.usdValue(a, f.asset, it) }?.let { Money.usd(it) } } else null,
+        usd = if (model.net.showUsd) f.amount?.let { a -> UsdPrices.forSend(saved?.prices, f.asset, PricePair.TRX_USD, trxAnswer)?.let { Money.usdValue(a, f.asset, it) }?.let { UsdText.usd(it) } } else null,
         maxEnabled = f.inputs != null && f.recipient != null && f.balance.signum() > 0,
         onMax = { f.max() },
         fee = when {
@@ -684,7 +686,7 @@ private fun solanaForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: 
             else -> null
         },
         over = over, overSpoken = over,
-        usd = f.amount?.let { usd.usdValue(it, asset)?.let(Money::usd) },
+        usd = f.amount?.let { usd.usdValue(it, asset)?.let(UsdText::usd) },
         maxEnabled = !own && f.recipient != null && f.balance.signum() > 0, onMax = f::max,
         fee = when {
             f.loading -> FeeSlot.Loading(stringResource(R.string.send_getting_fees))

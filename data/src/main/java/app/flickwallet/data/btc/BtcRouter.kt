@@ -33,7 +33,6 @@ class BtcRouter(private val public: BtcIndexer) : BtcIndexer {
 
     override fun health(host: String) = own?.indexer?.takeIf { it.host == host }?.health(host) ?: public.health(host)
 
-    private fun fallsBack(e: Throwable) = e is BtcIndexerException && !e.rejected && (e.unreachable || e.serverError)
 
     private suspend fun <T> route(block: suspend (BtcIndexer) -> T): T {
         val o = own ?: return block(public)
@@ -51,6 +50,7 @@ class BtcRouter(private val public: BtcIndexer) : BtcIndexer {
     override val hasCounts: Boolean get() = own?.indexer?.hasCounts ?: public.hasCounts
     override suspend fun counts(address: String): BtcAddressCounts? = route { it.counts(address) }
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = route { it.txs(address, maxConfirmed) }
+    override suspend fun history(address: String, maxConfirmed: Int): BtcHistory = route { it.history(address, maxConfirmed) }
     override suspend fun utxos(address: String): List<BtcIndexedUtxo> = route { it.utxos(address) }
     override suspend fun feeEstimates(): Map<Int, Double> = route { it.feeEstimates() }
 
@@ -66,6 +66,10 @@ class BtcRouter(private val public: BtcIndexer) : BtcIndexer {
     override fun onNetworkBack() {
         own?.indexer?.onNetworkBack()
         public.onNetworkBack()
+    }
+
+    internal companion object {
+        fun fallsBack(e: Throwable) = e is BtcIndexerException && !e.rejected && (e.unreachable || e.serverError)
     }
 }
 

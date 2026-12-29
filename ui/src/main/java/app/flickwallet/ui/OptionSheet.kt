@@ -48,12 +48,11 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 
 @Composable
 fun OptionSheet(title: String, onClose: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    val closeWord = LocalUiWords.current.close
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     val animated = remember { android.animation.ValueAnimator.areAnimatorsEnabled() }
@@ -73,60 +72,40 @@ fun OptionSheet(title: String, onClose: () -> Unit, content: @Composable ColumnS
             }
         }
     }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val light = colors === LightColors
-        androidx.compose.runtime.SideEffect {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
-                androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightNavigationBars = light
-                @Suppress("DEPRECATION")
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                w.setWindowAnimations(0)
-            }
-        }
-        val shape = RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)
-        Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer { alpha = progress.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(remember { MutableInteractionSource() }, null, onClick = close),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 72.dp), contentAlignment = Alignment.BottomCenter) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .graphicsLayer {
-                            if (animated) translationY = (1f - progress.value) * size.height else alpha = progress.value
-                        }
-                        .clip(shape).background(colors.raised).border(1.dp, colors.line, shape)
-                        .clickable(remember { MutableInteractionSource() }, null) {}
-                        .then(
-                            if (closing) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } }
-                            else Modifier.semantics { paneTitle = title },
-                        ),
-                ) {
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.width(32.dp).height(4.dp).clip(CircleShape).background(colors.handle.copy(alpha = colors.handle.alpha * 0.7f)))
+    val shape = RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)
+    ModalWindow(onDismiss = close, sheet = true, shown = { progress.value }, scrimTapNode = true) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 72.dp), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        if (animated) translationY = (1f - progress.value) * size.height else alpha = progress.value
                     }
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                        Txt(title, T.bodyMedium.copy(textAlign = TextAlign.Center), colors.ink, Modifier.padding(horizontal = 64.dp).semantics { heading() })
-                        Box(
-                            Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(48.dp).clip(CircleShape)
-                                .clickable(onClickLabel = "Close", role = Role.Button, onClick = close).semantics { contentDescription = "Close" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Close, colors.ink, 20.dp)
-                            }
-                        }
-                    }
-                    Column(
-                        Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).selectableGroup()
-                            .padding(top = 4.dp).navigationBarsPadding().padding(bottom = 16.dp),
-                    ) { content(close) }
+                    .clip(shape).background(colors.raised).border(1.dp, colors.line, shape)
+                    .clickable(remember { MutableInteractionSource() }, null) {}
+                    .then(
+                        if (closing) Modifier.clearAndSetSemantics { }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } }
+                        else Modifier.semantics { paneTitle = title },
+                    ),
+            ) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(32.dp).height(4.dp).clip(CircleShape).background(colors.handle.copy(alpha = colors.handle.alpha * 0.7f)))
                 }
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    Txt(title, T.bodyMedium.copy(textAlign = TextAlign.Center), colors.ink, Modifier.padding(horizontal = 64.dp).semantics { heading() })
+                    Box(
+                        Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(48.dp).clip(CircleShape)
+                            .clickable(onClickLabel = closeWord, role = Role.Button, onClick = close).semantics { contentDescription = closeWord },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Close, colors.ink, 20.dp)
+                        }
+                    }
+                }
+                Column(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).selectableGroup()
+                        .padding(top = 4.dp).navigationBarsPadding().padding(bottom = 16.dp),
+                ) { content(close) }
             }
         }
     }

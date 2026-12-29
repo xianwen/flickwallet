@@ -1,6 +1,7 @@
 package app.flickwallet.data.chain.tron
 
 import java.math.BigInteger
+import java.security.MessageDigest
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.json.jBool
 import app.flickwallet.data.json.jObj
@@ -66,7 +67,9 @@ data class TronTransfer(
 
 data class TronTxCall(val owner: String, val contract: String?, val data: String?, val to: String? = null, val amount: BigInteger? = null)
 
-data class TronPage(val items: List<TronTransfer>, val next: String?)
+data class TronPage(val items: List<TronTransfer>, val next: String?, val skipped: List<TronSkip> = emptyList())
+
+data class TronSkip(val id: String, val index: Int)
 
 class TronHost(
     val provider: TronProvider,
@@ -96,7 +99,7 @@ class TronHost(
         DispatchWindow.check()
         return limiter.pass(foreground, if (history) HISTORY else null) {
             DispatchWindow.check()
-            val exchange = ProviderExchange.start(attempt.dispatch(attempt.peer, ExchangeRequest(request, timeoutMs, maxBytes)))
+            val exchange = ProviderExchange.start(attempt.dispatch(attempt.peer, ExchangeRequest(request, timeoutMs, maxBytes, clock::nowMs)))
             health.attempt {
                 try {
                     val start = clock.monoMs()
@@ -343,14 +346,14 @@ class TronApi(val host: TronHost) {
         }
     }
 
-    suspend fun trxTransfers(attempt: Attempt<TronApi>, address: String, fingerprint: String?, limit: Int = PAGE, foreground: Boolean = false): TronPage {
+    suspend fun trxTransfers(attempt: Attempt<TronApi>, address: String, fingerprint: String?, limit: Int = PAGE, foreground: Boolean = false, unsolidified: Boolean = false): TronPage {
         return shape {
-            val q = linkedMapOf("only_confirmed" to "true", "limit" to limit.toString(), "search_internal" to "false")
+            val q = solidity(unsolidified).apply { put("limit", limit.toString()); put("search_internal", "false") }
             fingerprint?.let { q["fingerprint"] = it }
             val v = host.get(attempt, "/v1/accounts/$address/transactions", q, foreground)
-            val items = page(v).mapNotNull { t ->
-                val c = (t["raw_data"]["contract"] as? JsonValue.Arr)?.items?.singleOrNull() ?: return@mapNotNull null
-                if (c["type"].stringOrNull != "TransferContract") return@mapNotNull null
+            return decodePage(v, { skipId(it, "txID", event = false) }) { t ->
+                val c = (t["raw_data"]["contract"] as? JsonValue.Arr)?.items?.singleOrNull() ?: return@decodePage null
+                if (c["type"].stringOrNull != "TransferContract") return@decodePage null
                 val p = c["parameter"]["value"]
                 val from = p["owner_address"].stringOrNull?.let(TronAddress::normalize) ?: throw NetFailure.Malformed("bad owner_address")
                 val to = p["to_address"].stringOrNull?.let(TronAddress::normalize) ?: throw NetFailure.Malformed("bad to_address")
@@ -358,7 +361,7 @@ class TronApi(val host: TronHost) {
                 val ret = r0?.get("contractRet")?.stringOrNull
                 val fee = r0?.get("fee")?.takeIf { !it.isNull }?.let { TronJson.long(it, "fee") }
                 if (fee != null && fee < 0) throw NetFailure.Malformed("bad fee")
-                if (TronJson.long(p["amount"], "amount") == 0L) return@mapNotNull null
+                if (TronJson.long(p["amount"], "amount") == 0L) return@decodePage null
                 TronTransfer(
                     TronJson.hex64(t["txID"], "txID"), from, to,
                     BigInteger.valueOf(TronJson.long(p["amount"], "amount")),
@@ -368,19 +371,18 @@ class TronApi(val host: TronHost) {
                     fee,
                 )
             }
-            return TronPage(items, next(v))
         }
     }
 
-    suspend fun trc20Transfers(attempt: Attempt<TronApi>, address: String, contract: String, fingerprint: String?, limit: Int = PAGE, foreground: Boolean = false): TronPage {
+    suspend fun trc20Transfers(attempt: Attempt<TronApi>, address: String, contract: String, fingerprint: String?, limit: Int = PAGE, foreground: Boolean = false, unsolidified: Boolean = false): TronPage {
         return shape {
-            val q = linkedMapOf("only_confirmed" to "true", "limit" to limit.toString(), "contract_address" to contract)
+            val q = solidity(unsolidified).apply { put("limit", limit.toString()); put("contract_address", contract) }
             fingerprint?.let { q["fingerprint"] = it }
             val v = host.get(attempt, "/v1/accounts/$address/transactions/trc20", q, foreground)
-            val items = page(v).mapNotNull { t ->
-                if (t["token_info"]["address"].stringOrNull != contract || t["type"].stringOrNull != "Transfer") return@mapNotNull null
+            return decodePage(v, { skipId(it, "transaction_id", event = true) }) { t ->
+                if (t["token_info"]["address"].stringOrNull != contract || t["type"].stringOrNull != "Transfer") return@decodePage null
                 val value = t["value"].stringOrNull?.toBigIntegerOrNull()?.takeIf { it.signum() >= 0 } ?: throw NetFailure.Malformed("bad value")
-                if (value.signum() == 0) return@mapNotNull null
+                if (value.signum() == 0) return@decodePage null
                 TronTransfer(
                     TronJson.hex64(t["transaction_id"], "transaction_id"),
                     t["from"].stringOrNull?.let(TronAddress::normalize) ?: throw NetFailure.Malformed("bad from"),
@@ -388,8 +390,25 @@ class TronApi(val host: TronHost) {
                     value, TronJson.long(t["block_timestamp"], "block_timestamp"), null, true,
                 )
             }
-            return TronPage(items, next(v))
         }
+    }
+
+    private fun solidity(unsolidified: Boolean): LinkedHashMap<String, String> =
+        if (unsolidified) linkedMapOf() else linkedMapOf("only_confirmed" to "true")
+
+    private inline fun decodePage(v: JsonValue, idOf: (JsonValue) -> String, decode: (JsonValue) -> TronTransfer?): TronPage {
+        val items = ArrayList<TronTransfer>()
+        val skipped = ArrayList<TronSkip>()
+        for ((i, t) in page(v).withIndex()) {
+            try {
+                decode(t)?.let { items += it }
+            } catch (_: NetFailure.Malformed) {
+                skipped += TronSkip(idOf(t), i)
+            } catch (_: JsonShapeException) {
+                skipped += TronSkip(idOf(t), i)
+            }
+        }
+        return TronPage(items, next(v), skipped)
     }
 
     private fun page(v: JsonValue): List<JsonValue> {
@@ -404,5 +423,16 @@ class TronApi(val host: TronHost) {
 
         const val MAX_PARAM_SUN = 100_000_000L
         private val HEX_WORD = Regex("^[0-9a-fA-F]{64}$")
+
+        internal fun skipId(t: JsonValue, txid: String, event: Boolean): String {
+            val text = runCatching { JsonValue.toJson(t) }.getOrElse { t.toString() }
+            val hash = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+            val id = (t as? JsonValue.Obj)?.fields?.get(txid)?.stringOrNull?.lowercase()?.takeIf { TronJson.TXID.matches(it) }
+            return when {
+                id == null -> "x" + hash.take(16)
+                event -> id + "-" + hash.take(8)
+                else -> id
+            }
+        }
     }
 }

@@ -1,0 +1,3 @@
+Bitcoin Receive moves to the next unused address.
+Search the Bitcoin addresses list.
+Snackbars slide in and out.

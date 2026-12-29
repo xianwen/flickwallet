@@ -94,6 +94,8 @@ object Icons {
 
     val Qr = line("qr", "M4 4 H10 V10 H4 Z", "M14 4 H20 V10 H14 Z", "M4 14 H10 V20 H4 Z", "M14 14 H17 V17 H14 Z", "M20 14 V20 H14")
 
+    val AddressList = line("address-list", "M9 6 H20", "M9 12 H20", "M9 18 H20", "M4.5 6 H4.6", "M4.5 12 H4.6", "M4.5 18 H4.6")
+
     val External = line("external", "M17 13 V19 H5 V7 H11", "M14 4 H20 V10", "M19 5 L12 12")
     val Paste = line("paste", "M8 5 H6 V21 H18 V5 H16", "M9 3 H15 V7 H9 Z")
     val Share = line("share", "M12 3 L12 15", "M7 8 L12 3 L17 8", "M5 13 V20 H19 V13")

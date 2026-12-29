@@ -12,10 +12,12 @@ interface HttpTransport {
 
 class OkHttpTransport private constructor(
     private val client: OkHttpClient, private val maxBytes: Long, private val dispatch: HostDispatch?,
+    private val now: (() -> Long)? = null,
 ) : HttpTransport {
-    constructor(client: OkHttpClient = Http.client, maxBytes: Long = MAX_BYTES) : this(client, maxBytes, null)
+    constructor(client: OkHttpClient = Http.client, maxBytes: Long = MAX_BYTES, now: (() -> Long)? = null) : this(client, maxBytes, null, now)
     internal constructor(dispatch: HostDispatch) : this(Http.client, MAX_BYTES, dispatch)
-    private val http = HttpCall(client)
+    private fun httpCall(client: OkHttpClient) = now?.let { HttpCall(client, it) } ?: HttpCall(client)
+    private val http = httpCall(client)
 
     override suspend fun <T> postJson(
         exchange: BatchExchange,
@@ -23,7 +25,7 @@ class OkHttpTransport private constructor(
     ): T = try {
         val lease = dispatch?.prepare(exchange)
         try {
-            val sender = lease?.let { HttpCall(it.connected(client)) } ?: http
+            val sender = lease?.let { httpCall(it.connected(client)) } ?: http
             exchange.read(sender, maxBytes, read)
         } finally {
             lease?.finish()

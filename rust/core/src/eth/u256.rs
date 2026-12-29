@@ -2,6 +2,10 @@ use crate::error::{Result, encoding};
 
 pub type U256 = [u8; 32];
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "digits are checked ASCII digits; carry <= 10, so byte * 10 + carry <= 2,560 < 2^16"
+)]
 pub fn parse_decimal(s: &str) -> Result<U256> {
     if s.is_empty() || s.len() > 78 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return Err(encoding("amount must be a decimal integer"));
@@ -21,6 +25,7 @@ pub fn parse_decimal(s: &str) -> Result<U256> {
     Ok(out)
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "rem < 10, so b'0' + rem is a digit")]
 pub fn to_decimal(value: &U256) -> String {
     let mut n = *value;
     let mut digits = Vec::new();
@@ -36,8 +41,12 @@ pub fn to_decimal(value: &U256) -> String {
     if digits.is_empty() {
         return "0".to_owned();
     }
-    digits.reverse();
-    String::from_utf8(digits).expect("ascii digits")
+    digits.iter().rev().map(|&d| char::from(d)).collect()
+}
+
+pub fn to_u64(value: &U256) -> Option<u64> {
+    let (high, low) = value.split_last_chunk::<8>()?;
+    high.iter().all(|&b| b == 0).then(|| u64::from_be_bytes(*low))
 }
 
 pub fn from_u64(v: u64) -> U256 {

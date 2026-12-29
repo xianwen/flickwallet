@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,12 +70,12 @@ import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.fadeInOnChange
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.spokenAmount
 
 fun AssetSort.Mode.label() = when (this) {
-    AssetSort.Mode.DEFAULT -> "Default"
-    AssetSort.Mode.BALANCE -> "Balance"
-    AssetSort.Mode.CUSTOM -> "Custom"
+    AssetSort.Mode.DEFAULT -> AppText(R.string.sort_default)
+    AssetSort.Mode.BALANCE -> AppText(R.string.sort_balance)
+    AssetSort.Mode.CUSTOM -> AppText(R.string.sort_custom)
 }
 
 object AssetTags {
@@ -92,15 +94,58 @@ object AssetTags {
 }
 
 @Composable
-fun AssetsHeader() {
+fun AssetsHeader(showZero: Boolean? = null, onToggle: () -> Unit = {}) {
     Box(Modifier.fillMaxWidth().height(SECTION_SLOT).padding(horizontal = Shapes.homeAxis).testTag(AssetTags.HEADER)) {
         Txt(
-            "Assets", T.group, colors.ink2,
+            AppText(R.string.settings_assets), T.group, colors.ink2,
             Modifier.layout { m, c ->
                 val p = m.measure(androidx.compose.ui.unit.Constraints(minWidth = c.maxWidth, maxWidth = c.maxWidth))
                 val base = p[androidx.compose.ui.layout.FirstBaseline].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: p.height
                 layout(p.width, p.height) { p.place(0, c.maxHeight - ASSETS_BASELINE_UP.roundToPx() - base) }
             }.semantics { heading() },
+        )
+        if (showZero != null) ZeroChevron(showZero, onToggle)
+    }
+}
+
+internal val ZERO_CHEVRON_INK = Color(0xFF7F8C99)
+
+internal val ZERO_TARGET_W = 115.dp
+internal val ZERO_TARGET_H = 48.dp
+
+private val ZERO_ICON = 20.dp
+
+private val ZERO_ICON_END = 1.dp
+
+private val ZERO_TARGET_OUT = Shapes.homeAxis - (SEE_ALL_END + 8.dp)
+
+@Composable
+private fun ZeroChevron(showZero: Boolean, onToggle: () -> Unit) {
+    val action = AppText(if (showZero) R.string.assets_fewer else R.string.assets_more)
+    Box(
+        Modifier
+            .layout { m, c ->
+                val w = ZERO_TARGET_W.roundToPx()
+                val h = ZERO_TARGET_H.roundToPx()
+                val out = ZERO_TARGET_OUT.roundToPx()
+                val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+                layout(c.maxWidth, c.maxHeight) { p.place(c.maxWidth - w + out, 0) }
+            }
+            .testTag(HomeTags.ZERO_TOGGLE)
+            .clickable(role = Role.Button, onClickLabel = action, onClick = onToggle)
+            .clearAndSetSemantics {
+                contentDescription = action
+                role = Role.Button
+                onClick(action) { onToggle(); true }
+            },
+    ) {
+        Icon(
+            if (showZero) Icons.ChevronUp else Icons.ChevronDown, ZERO_CHEVRON_INK, ZERO_ICON,
+            Modifier.layout { m, c ->
+                val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                val mid = c.maxHeight - (4.dp + ASSETS_BASELINE_UP + 5.dp).roundToPx()
+                layout(c.maxWidth, c.maxHeight) { p.place(c.maxWidth - ZERO_ICON_END.roundToPx() - p.width, mid - p.height / 2) }
+            },
         )
     }
 }
@@ -132,9 +177,9 @@ internal fun SortDropdown(mode: AssetSort.Mode, onPick: (AssetSort.Mode) -> Unit
                 .clickable(role = Role.Button) { open = !open }
                 .testTag(AssetTags.SORT)
                 .clearAndSetSemantics {
-                    contentDescription = "Sort: ${mode.label()}"
+                    contentDescription = AppText(R.string.sort_spoken, mode.label())
                     role = Role.Button
-                    stateDescription = if (open) "Expanded" else "Collapsed"
+                    stateDescription = AppText(if (open) R.string.state_expanded else R.string.state_collapsed)
                     onClick { open = !open; true }
                 }
                 .padding(horizontal = 12.dp),
@@ -183,7 +228,7 @@ enum class RowFace {
 
     fun network(a: AssetId): String? = if (this == ASSET) HomeFormat.network(a) else null
 
-    fun said(a: AssetId): String = if (this == TOKEN) HomeFormat.name(a) else HomeFormat.fullName(a)
+    fun said(a: AssetId): String = if (this == TOKEN) HomeFormat.name(a) else HomeFormat.fullName(a, app.flickwallet.model.AppFormatWords.current)
 }
 
 @Composable
@@ -287,11 +332,11 @@ internal fun Value(v: AssetDisplay.Value, align: TextAlign, dim: Boolean = false
 }
 
 internal fun spokenValue(v: AssetDisplay.Value, between: String = ", "): String = when {
-    v.unread && v.readFailed -> "balance not read, the last read failed"
-    v.unread -> "balance not read yet"
+    v.unread && v.readFailed -> AppText(R.string.value_unread_failed)
+    v.unread -> AppText(R.string.accounts_balance_not_read)
     else -> buildString {
-        append(if (v.mainMuted) "dollar value not in yet" else spokenAmount(v.main))
-        v.sub?.let { append(between).append(if (v.subMuted) "dollar value not in yet" else spokenAmount(it)) }
+        append(if (v.mainMuted) AppText(R.string.value_usd_pending) else spokenAmount(v.main))
+        v.sub?.let { append(between).append(if (v.subMuted) AppText(R.string.value_usd_pending) else spokenAmount(it)) }
     }
 }
 

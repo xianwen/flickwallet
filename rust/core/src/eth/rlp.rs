@@ -1,26 +1,32 @@
-fn length_prefix(len: usize, short_base: u8, long_base: u8, out: &mut Vec<u8>) {
+use crate::codec::trim_leading_zeros;
+
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "short form: len <= 55, so base + len <= 0xf7; long form: at most 8 length bytes"
+)]
+pub(crate) fn length_prefix(len: usize, short_base: u8, long_base: u8, out: &mut Vec<u8>) {
     if len <= 55 {
         out.push(short_base + len as u8);
     } else {
         let be = (len as u64).to_be_bytes();
-        let skip = be.iter().take_while(|&&b| b == 0).count();
-        out.push(long_base + (8 - skip) as u8);
-        out.extend_from_slice(&be[skip..]);
+        let len_bytes = trim_leading_zeros(&be);
+        out.push(long_base + len_bytes.len() as u8);
+        out.extend_from_slice(len_bytes);
     }
 }
 
 pub fn bytes(data: &[u8], out: &mut Vec<u8>) {
-    if data.len() == 1 && data[0] < 0x80 {
-        out.push(data[0]);
-    } else {
-        length_prefix(data.len(), 0x80, 0xb7, out);
-        out.extend_from_slice(data);
+    match data {
+        [b] if *b < 0x80 => out.push(*b),
+        _ => {
+            length_prefix(data.len(), 0x80, 0xb7, out);
+            out.extend_from_slice(data);
+        }
     }
 }
 
 pub fn uint(be: &[u8], out: &mut Vec<u8>) {
-    let skip = be.iter().take_while(|&&b| b == 0).count();
-    bytes(&be[skip..], out);
+    bytes(trim_leading_zeros(be), out);
 }
 
 pub fn u64(v: u64, out: &mut Vec<u8>) {

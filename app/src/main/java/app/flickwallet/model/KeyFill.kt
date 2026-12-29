@@ -41,17 +41,22 @@ internal class KeyFill(
 
     private suspend fun missingIds(): Set<Long> = ChainReady.KEYS.keys.flatMapTo(HashSet()) { accounts.groups.missingChainKey(it) }
 
-    suspend fun walletsMissingKeys(): List<WalletEntry> = withContext(Dispatchers.IO) {
-        runCatching { accounts.recoverWallets() }
-        val pending = accounts.wallets.pendingRecovery()
-        val ids = missingIds() - pending.map { it.id }.toSet()
-        val active = accounts.activeId
-        pending + accounts.wallets.list().filter { it.id in ids }.sortedBy { if (it.id == active) -1L else it.position }
+    suspend fun walletsMissingKeys(): List<WalletEntry> = missingOrNull() ?: emptyList()
+
+    private suspend fun missingOrNull(): List<WalletEntry>? = withContext(Dispatchers.IO) {
+        accounts.recoverWallets()
+        accounts.readOrUnavailable {
+            val pending = accounts.wallets.pendingRecovery()
+            val ids = missingIds() - pending.map { it.id }.toSet()
+            val active = accounts.activeId
+            pending + accounts.wallets.list().filter { it.id in ids }.sortedBy { if (it.id == active) -1L else it.position }
+        }
     }
 
     suspend fun markKeysReady() = withContext(Dispatchers.IO) {
-        runCatching { accounts.recoverWallets() }
-        if (accounts.wallets.pendingRecovery().isNotEmpty()) return@withContext
+        accounts.recoverWallets()
+        val pending = accounts.readOrUnavailable { accounts.wallets.pendingRecovery() } ?: return@withContext
+        if (pending.isNotEmpty()) return@withContext
         for (chain in ChainReady.KEYS.keys) if (!keyMissing(chain)) ChainReady.set(prefsOf(), chain, true)
     }
 
@@ -127,21 +132,22 @@ internal class KeyFill(
         done
     }
 
-    suspend fun fillAtUnlock(key: VaultKey) {
-        val missing = walletsMissingKeys()
+    suspend fun fillAtUnlock(key: VaultKey): Boolean {
+        val missing = missingOrNull() ?: return false
         if (missing.isEmpty()) {
             markKeysReady()
-            return
+            return true
         }
         storeMissingKeys(key)
         showRecovered(missing.filter { it.accountIndex == null }.map { it.id })
         readAll()
+        return true
     }
 
     suspend fun fillWithoutPrompt() = withContext(Dispatchers.IO) {
         if (!DebugEndpoints.noAuthVault) return@withContext
         afterNoAuthCheckForTest?.invoke()
-        val restoring = accounts.wallets.pendingRecovery().map { it.id }
+        val restoring = accounts.readOrUnavailable { accounts.wallets.pendingRecovery() }?.map { it.id } ?: return@withContext
         auth.gate.noAuthKey()?.use { storeMissingKeys(it) }
         showRecovered(restoring)
         readAll()

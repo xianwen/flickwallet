@@ -85,7 +85,7 @@ fun WelcomeScreen(nav: Nav, model: AppModel, activity: Activity) {
                 }
             }, Modifier.fillMaxWidth())
             Gap(12.dp)
-            SecondaryButton(stringResource(R.string.welcome_import), { nav.push(if (skipPin()) Route.Import() else Route.SetPin(Route.SetPinPurpose.IMPORT)) }, Modifier.fillMaxWidth())
+            SecondaryButton(stringResource(R.string.welcome_import_existing), { nav.push(if (skipPin()) Route.Import() else Route.SetPin(Route.SetPinPurpose.IMPORT)) }, Modifier.fillMaxWidth())
         },
     ) {
         Spacer(Modifier.weight(1f))

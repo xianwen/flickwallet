@@ -9,7 +9,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -29,11 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,47 +41,36 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import app.flickwallet.BuildConfig
 import app.flickwallet.Clipboard
 import app.flickwallet.R
 import app.flickwallet.ui.Plex
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import kotlinx.coroutines.delay
 
 object VersionInfo {
-    const val NAME = "Flick Wallet"
-    const val LICENSE = "GPL-3.0"
     const val GITHUB = "https://github.com/xianwen/flickwallet"
     const val SITE = "https://flickwallet.app"
-    const val COPIED_MS = 1800L
 
     fun line(name: String = BuildConfig.VERSION_NAME, code: Int = BuildConfig.VERSION_CODE): String = "$name ($code)"
 }
 
 object VersionTags {
     const val DIALOG = "version-dialog"
-    const val COPY = "version-copy"
-    const val COPY_ICON = "version-copy-icon"
-    const val COPIED_ICON = "version-copied-icon"
+    const val LINE = "version-line"
     const val GITHUB = "version-github"
     const val SITE = "version-site"
 }
@@ -106,43 +88,27 @@ private val LinkStyle = TextStyle(fontFamily = Plex, fontSize = 16.sp, fontWeigh
 
 @Composable
 internal fun VersionDialog(onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = LocalView.current
-        androidx.compose.runtime.SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.let { w ->
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                @Suppress("DEPRECATION")
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
-                w.isNavigationBarContrastEnforced = false
-            }
-        }
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f))
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-                .safeDrawingPadding(),
-            contentAlignment = Alignment.Center,
+    val name = stringResource(R.string.about_name)
+    app.flickwallet.ui.ModalWindow(onDismiss = onDismiss) {
+        Column(
+            Modifier.padding(24.dp).widthIn(max = 332.dp).fillMaxWidth()
+                .shadow(24.dp, DialogShape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(DialogShape).background(DialogSurface).border(0.75.dp, Rim, DialogShape)
+                .semantics { paneTitle = name; dialog() }
+                .testTag(VersionTags.DIALOG)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                Modifier.padding(24.dp).widthIn(max = 332.dp).fillMaxWidth()
-                    .shadow(24.dp, DialogShape, ambientColor = Color.Black, spotColor = Color.Black)
-                    .clip(DialogShape).background(DialogSurface).border(0.75.dp, Rim, DialogShape)
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .semantics { paneTitle = VersionInfo.NAME; dialog() }
-                    .testTag(VersionTags.DIALOG)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Orbit()
-                Spacer(Modifier.height(7.dp))
-                Txt(VersionInfo.NAME, TitleStyle, colors.ink)
-                CopyLine(VersionInfo.line())
-                Txt(VersionInfo.LICENSE, LicenseStyle, colors.ink2)
-                Spacer(Modifier.height(20.dp))
-                Box(Modifier.padding(horizontal = 28.dp).fillMaxWidth().height(0.8.dp).background(Hairline))
-                Spacer(Modifier.height(3.dp))
-                Links()
-                Spacer(Modifier.height(6.dp))
-            }
+            Orbit()
+            Spacer(Modifier.height(7.dp))
+            Txt(name, TitleStyle, colors.ink)
+            VersionLine(VersionInfo.line())
+            Txt(stringResource(R.string.about_license), LicenseStyle, colors.ink2)
+            Spacer(Modifier.height(20.dp))
+            Box(Modifier.padding(horizontal = 28.dp).fillMaxWidth().height(0.8.dp).background(Hairline))
+            Spacer(Modifier.height(3.dp))
+            Links()
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -180,58 +146,29 @@ private val MintTickMajor = Color(0x945CC59F)
 private val MintTickMinor = Color(0x505CC59F)
 
 @Composable
-private fun CopyLine(text: String) {
-    val context = LocalContext.current
-    var copies by remember { mutableIntStateOf(0) }
-    LaunchedEffect(copies) {
-        if (copies > 0) {
-            delay(VersionInfo.COPIED_MS)
-            copies = 0
-        }
-    }
-    val copied = copies > 0
+private fun VersionLine(text: String) {
     Box(
-        Modifier.padding(horizontal = 24.dp).fillMaxWidth()
-            .layout { m, c ->
-                val p = m.measure(c)
-                val bleed = 5.dp.roundToPx()
-                layout(p.width, (p.height - 2 * bleed).coerceAtLeast(0)) { p.place(0, -bleed) }
-            }
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClickLabel = "Copy") {
-                Clipboard.copyText(context, "Flick Wallet version", text)
-                copies++
-            }
-            .semantics { if (copied) stateDescription = "Copied" }
-            .testTag(VersionTags.COPY),
+        Modifier.padding(horizontal = 24.dp).fillMaxWidth().heightIn(min = 38.dp).testTag(VersionTags.LINE),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Txt(text, VersionStyle, colors.ink, Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(9.dp))
-            Image(
-                if (copied) CheckGlyph else CopyGlyph, contentDescription = null,
-                colorFilter = ColorFilter.tint(if (copied) Brand else colors.accentText),
-                modifier = Modifier.size(18.dp).testTag(if (copied) VersionTags.COPIED_ICON else VersionTags.COPY_ICON),
-            )
-        }
+        Txt(text, VersionStyle.copy(textAlign = TextAlign.Center), colors.ink)
     }
 }
 
 @Composable
 private fun Links() {
     val context = LocalContext.current
+    val name = stringResource(R.string.about_name)
     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-        Link("GitHub", GithubGlyph, VersionTags.GITHUB) { openLink(context, VersionInfo.GITHUB) }
-        Link("flickwallet.app", WebGlyph, VersionTags.SITE) { openLink(context, VersionInfo.SITE) }
+        Link(stringResource(R.string.about_github), GithubGlyph, VersionTags.GITHUB) { openLink(context, name, VersionInfo.GITHUB) }
+        Link(stringResource(R.string.about_site), WebGlyph, VersionTags.SITE) { openLink(context, name, VersionInfo.SITE) }
     }
 }
 
 @Composable
 private fun Link(label: String, icon: ImageVector, tag: String, onClick: () -> Unit) {
     Row(
-        Modifier.heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Open", onClick = onClick)
+        Modifier.heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = stringResource(R.string.about_open), onClick = onClick)
             .testTag(tag).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -241,11 +178,11 @@ private fun Link(label: String, icon: ImageVector, tag: String, onClick: () -> U
     }
 }
 
-private fun openLink(context: Context, url: String) {
+private fun openLink(context: Context, label: String, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: ActivityNotFoundException) {
-        Clipboard.copyText(context, VersionInfo.NAME, url)
+        Clipboard.copyText(context, label, url)
     }
 }
 
@@ -259,12 +196,6 @@ private fun glyph(name: String, width: Float, vararg paths: String) = ImageVecto
     }
 }.build()
 
-private val CopyGlyph = glyph(
-    "version-copy", 1.8f,
-    "M10.75 8.4 H18.65 A2.35 2.35 0 0 1 21 10.75 V19.05 A2.35 2.35 0 0 1 18.65 21.4 H10.75 A2.35 2.35 0 0 1 8.4 19.05 V10.75 A2.35 2.35 0 0 1 10.75 8.4 Z",
-    "M5.1 15.5 Q2.9 15.5 2.9 13.2 L2.9 5 Q2.9 2.65 5.3 2.65 L13.4 2.65 Q15.65 2.65 15.65 5.1",
-)
-private val CheckGlyph = glyph("version-check", 2.5f, "M3.8 12.4 L9.4 17.7 L20.6 6.4")
 private val WebGlyph = glyph(
     "version-web", 1.8f,
     "M21.6 12 A9.6 9.6 0 1 1 2.4 12 A9.6 9.6 0 1 1 21.6 12 Z",

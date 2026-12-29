@@ -713,7 +713,7 @@ class SyncEngine(
                 reads, EndpointPool(endpoints, OkHttpTransport(
                     HostDispatch(dispatchRoot, scope, clock))), repoFor, scope, clock,
                 checked = checked ?: CheckedStore(),
-                wsFactory = { filters -> WsSession({ engine.rankedEndpoints().map { it.config } }, filters, scope = scope, random = Random.Default) },
+                wsFactory = { filters -> WsSession({ engine.rankedEndpoints().map { it.config } }, filters, scope = scope, random = Random.Default, clock = clock) },
                 onHole = onHole,
                 onFinality = onFinality,
                 busyWallets = busyWallets,

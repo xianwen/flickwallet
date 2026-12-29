@@ -88,19 +88,21 @@ object Money {
 
     fun feeIsUnder(wei: BigInteger): Boolean = isLess(wei, AssetId.ETH)
 
-    fun usd(value: BigDecimal): String {
+    const val USD = "$"
+
+    fun usd(value: BigDecimal, symbol: String = USD): String {
         val v = usdCents(value)
-        if (value.signum() > 0 && v.signum() == 0) return LESS + "$0.01"
-        return (if (v.signum() < 0) "−$" else "$") + group(v.abs())
+        if (value.signum() > 0 && v.signum() == 0) return LESS + symbol + "0.01"
+        return (if (v.signum() < 0) "−" else "") + symbol + group(v.abs())
     }
 
     fun usdCents(value: BigDecimal): BigDecimal = value.setScale(2, RoundingMode.DOWN)
 
-    fun usdTotal(values: List<BigDecimal?>): String {
+    fun usdTotal(values: List<BigDecimal?>, symbol: String = USD): String {
         val counted = values.filterNotNull()
         val cents = counted.fold(BigDecimal.ZERO.setScale(2)) { sum, v -> sum + usdCents(v) }
-        if (cents.signum() == 0 && counted.any { it.signum() > 0 }) return LESS + "$0.01"
-        return usd(cents)
+        if (cents.signum() == 0 && counted.any { it.signum() > 0 }) return LESS + symbol + "0.01"
+        return usd(cents, symbol)
     }
 
     private fun group(v: BigDecimal, grouped: Boolean = false): String {
@@ -164,7 +166,7 @@ object Money {
 
     private const val STABLE_USD_DIGITS = 6
 
-    fun usdDetail(value: BigDecimal, stable: Boolean = false): String {
+    fun usdDetail(value: BigDecimal, stable: Boolean = false, symbol: String = USD): String {
         val a = value.abs()
         val v = when {
             a.signum() == 0 -> BigDecimal.ZERO.setScale(2)
@@ -174,7 +176,7 @@ object Money {
                 cut.stripTrailingZeros().let { it.setScale(maxOf(it.scale(), 2)) }
             }
         }
-        return (if (value.signum() < 0) "−$" else "$") + group(v)
+        return (if (value.signum() < 0) "−" else "") + symbol + group(v)
     }
 
     fun review(units: BigInteger, asset: AssetId): String = when (asset) {

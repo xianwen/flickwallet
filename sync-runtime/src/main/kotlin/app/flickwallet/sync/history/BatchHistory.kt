@@ -27,6 +27,16 @@ object BatchHistory {
 
         @JvmSynthetic internal fun covers(id: Long) = (recorded[id] ?: Long.MIN_VALUE) >= to
 
+        private val unread = HashMap<Long, LongRange>()
+
+        @Synchronized fun unread(id: Long, blocks: LongRange) {
+            check(id in expected && !blocks.isEmpty())
+            val old = unread[id]
+            unread[id] = if (old == null) blocks else minOf(old.first, blocks.first)..maxOf(old.last, blocks.last)
+        }
+
+        @JvmSynthetic @Synchronized internal fun unreadOf(id: Long): LongRange? = unread[id]
+
         internal var defer = false
             private set
         internal fun resume(head: Long, last: Boolean) {
@@ -153,12 +163,16 @@ object BatchHistory {
             @JvmSynthetic internal fun window(window: Window, id: Long, current: Long?, end: Long): Move {
                 val previous = current ?: Long.MIN_VALUE
                 check(previous >= window.expected.getValue(id) && end <= window.top())
+                val unread = window.unreadOf(id)
                 if (previous < window.from - 1) {
-                    if (window.defer && end == window.top())
-                        return Move(id, end, previous + 1 until window.from, true, window)
-                    return Move(id, previous, null, false, window)
+                    if (window.defer && end == window.top()) {
+                        val gap = previous + 1 until window.from
+                        val skipped = if (unread == null) gap else minOf(gap.first, unread.first)..maxOf(gap.last, unread.last)
+                        return Move(id, end, skipped, true, window)
+                    }
+                    return Move(id, previous, unread, false, window)
                 }
-                return Move(id, maxOf(previous, end), null, previous < end, window)
+                return Move(id, maxOf(previous, end), unread, previous < end, window)
             }
             @JvmSynthetic fun start(id: Long, current: Long?, head: Long, depth: Long): Move = when {
                 current == null -> {

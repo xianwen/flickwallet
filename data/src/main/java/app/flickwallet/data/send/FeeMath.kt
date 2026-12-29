@@ -11,7 +11,7 @@ import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.TxStatus
 
 import app.flickwallet.data.json.JsonValue
-enum class Speed(val label: String) { SLOW("Slow"), NORMAL("Normal"), FAST("Fast") }
+enum class Speed { SLOW, NORMAL, FAST }
 
 data class FeeOption(
     val speed: Speed,
@@ -23,11 +23,7 @@ data class FeeOption(
     val wait: EthWait? = null,
 )
 
-enum class EthWait(val text: String, val spoken: String) {
-    ABOUT_15_SEC("~15 sec", "about 15 seconds"),
-    ABOUT_30_SEC("~30 sec", "about 30 seconds"),
-    ONE_MIN_OR_MORE("1 min or more", "1 minute or more"),
-}
+enum class EthWait { ABOUT_15_SEC, ABOUT_30_SEC, ONE_MIN_OR_MORE }
 
 data class OldFees(val maxFeePerGas: BigInteger, val maxPriorityFeePerGas: BigInteger)
 

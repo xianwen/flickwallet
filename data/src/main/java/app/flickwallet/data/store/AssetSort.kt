@@ -16,6 +16,7 @@ object AssetSort {
         val hidden: Set<AssetId> = emptySet(),
         val shown: Set<AssetId> = emptySet(),
         val hideSmall: Boolean = false,
+        val showZero: Boolean = false,
     ) {
         val order: List<AssetId> get() = (custom + FIXED).distinct()
 
@@ -41,10 +42,14 @@ object AssetSort {
             return copy(mode = Mode.CUSTOM, custom = order.map { if (it in pinned) it else moved.next() })
         }
 
+        fun withFirstRunDefaults(): Pref = copy(shown = if (AssetId.BTC in hidden) emptySet() else setOf(AssetId.BTC), hideSmall = true)
+
         companion object {
             val DEFAULT = Pref(Mode.DEFAULT, emptyList())
 
-            fun parse(mode: String, custom: String?, hidden: String? = null, shown: String? = null, hideSmall: Boolean = false): Pref = Pref(
+            val FIRST_RUN = DEFAULT.withFirstRunDefaults()
+
+            fun parse(mode: String, custom: String?, hidden: String? = null, shown: String? = null, hideSmall: Boolean = false, showZero: Boolean = false): Pref = Pref(
                 when (mode) {
                     "VALUE" -> Mode.BALANCE
                     "NAME" -> Mode.DEFAULT
@@ -54,6 +59,7 @@ object AssetSort {
                 tokens(ids(hidden), every = true).toSet(),
                 tokens(ids(shown)).toSet(),
                 hideSmall,
+                showZero,
             )
 
             private fun ids(s: String?) = s.orEmpty().split(',').mapNotNull { id -> AssetId.stored(id) }.distinct()
@@ -127,5 +133,28 @@ object AssetSort {
     fun <T> onHome(pref: Pref, items: List<T>, asset: (T) -> AssetId?, under: (T) -> Boolean): List<T> {
         val seen = visibility(pref, items.mapNotNull { t -> asset(t)?.let { it to under(t) } }.toMap())
         return items.filter { t -> asset(t)?.let { seen[it]?.onHome } != false }
+    }
+
+    enum class Amount {
+        ZERO,
+        POSITIVE,
+        UNKNOWN,
+    }
+
+    data class Zeros<T>(val rows: List<T>, val toggle: Boolean)
+
+    fun <T> zeros(pref: Pref, items: List<T>, asset: (T) -> AssetId?, amount: (T) -> Amount): Zeros<T> {
+        val hideable = { t: T -> amount(t) == Amount.ZERO && asset(t)?.let { it in pref.shown } != true }
+        val toggle = items.any(hideable) && items.any { amount(it) == Amount.POSITIVE }
+        return Zeros(if (toggle && !pref.showZero) items.filterNot(hideable) else items, toggle)
+    }
+
+    fun <T> home(pref: Pref, items: List<T>, asset: (T) -> AssetId?, under: (T) -> Boolean, amount: (T) -> Amount): Zeros<T> {
+        if (!pref.hideSmall) return zeros(pref, onHome(pref, items, asset, under), asset, amount)
+        val seen = visibility(pref, items.mapNotNull { t -> asset(t)?.let { it to under(t) } }.toMap())
+        val kept = items.filter { t -> asset(t)?.let { seen[it] != Seen.HIDDEN } != false }
+        val auto = { t: T -> asset(t)?.let { seen[it] == Seen.UNDER_ONE } == true }
+        val toggle = kept.any(auto)
+        return Zeros(if (toggle && !pref.showZero) kept.filterNot(auto) else kept, toggle)
     }
 }

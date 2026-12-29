@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.Immutable
 import java.time.Instant
 import java.time.LocalDate
@@ -32,10 +33,10 @@ data class ActivityList(val rows: List<RowUi>, val hidden: List<RowUi>, val item
 }
 
 object ActivityItems {
-    const val LIKELY_SPAM = "Likely spam"
+    val LIKELY_SPAM: String get() = AppText(R.string.activity_likely_spam)
 
-    fun label(count: Int) = "$count hidden"
-    fun said(count: Int) = if (count == 1) "1 hidden transaction" else "$count hidden transactions"
+    fun label(count: Int) = AppText(R.string.activity_hidden_count, count)
+    fun said(count: Int) = if (count == 1) AppText(R.string.activity_hidden_one_said) else AppText(R.string.activity_hidden_many_said, count)
 
     fun hiddenRow(r: RowUi): RowUi = r.copy(who = LIKELY_SPAM, whoSaid = LIKELY_SPAM, address = null, ownName = null, received = false, spam = true)
 
@@ -48,7 +49,7 @@ object ActivityItems {
         val m = if (full) MONTH_FULL else MONTH
         fun year(d: LocalDate) = if (d.year != today.year) " ${d.year}" else ""
         fun day(d: LocalDate) = "${d.dayOfMonth} ${d.format(m)}${year(d)}"
-        return if (old.year == new.year && old.month == new.month) "${old.dayOfMonth} to ${day(new)}" else "${day(old)} to ${day(new)}"
+        return if (old.year == new.year && old.month == new.month) AppText(R.string.date_range, old.dayOfMonth.toString(), day(new)) else AppText(R.string.date_range, day(old), day(new))
     }
 
     fun build(rows: List<RowUi>, hidden: List<RowUi>, now: Long, zone: ZoneId = ZoneId.systemDefault(), search: Boolean = false): List<ActivityItem> {

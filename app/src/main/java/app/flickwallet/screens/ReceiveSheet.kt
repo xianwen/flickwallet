@@ -75,19 +75,17 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.flickwallet.core.FlickCore
 import app.flickwallet.core.QrCode
+import app.flickwallet.ui.AddressGroups
+import app.flickwallet.ui.address
 import app.flickwallet.ui.CoinIcon
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
-import app.flickwallet.ui.LightColors
-import app.flickwallet.ui.Plex
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.SheetCloseChip
 import app.flickwallet.ui.SheetGrip
@@ -106,21 +104,8 @@ private val QR_INK = Color(0xFF15191E)
 
 internal const val QR_QUIET = 4
 
-internal const val ADDRESS_HEAD = 6
-internal const val ADDRESS_TAIL = 5
-
-internal fun addressBright(i: Int, length: Int): Boolean = i < ADDRESS_HEAD || i >= length - ADDRESS_TAIL
-
-internal fun addressLines(address: String, perLine: Int): List<List<Pair<Int, String>>> {
-    val groups = address.chunked(4).mapIndexed { i, g -> i * 4 to g }
-    if (groups.isEmpty()) return emptyList()
-    val lines = (groups.size + perLine - 1) / perLine
-    val balanced = (groups.size + lines - 1) / lines
-    return groups.chunked(balanced)
-}
-
 @Composable
-fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, onClose: () -> Unit) {
+fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, rotates: Boolean = false, onClose: () -> Unit) {
     HeaderSheet(
         label = stringResource(R.string.receive_title, c.name),
         onClose = onClose,
@@ -128,6 +113,13 @@ fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, onClos
     ) {
         var qr by remember { mutableStateOf<QrCode?>(null) }
         LaunchedEffect(c.address) { qr = withContext(Dispatchers.Default) { FlickCore.qr(c.address) } }
+        if (rotates) {
+            Spacer(Modifier.height(4.dp))
+            Txt(
+                stringResource(R.string.receive_btc_rotates), ROTATES_STYLE, colors.ink2,
+                Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter).testTag(ReceiveTags.ROTATES), maxLines = 2,
+            )
+        }
         Spacer(Modifier.height(28.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCard(qr, c.symbol) }
         Spacer(Modifier.height(24.dp))
@@ -188,7 +180,9 @@ private fun QrCard(qr: QrCode?, symbol: String) {
     }
 }
 
-private val ADDRESS_STYLE = TextStyle(fontFamily = Plex, fontSize = 18.sp, lineHeight = (18 * 1.4).sp, letterSpacing = 0.01.em, fontFeatureSettings = "tnum", textAlign = TextAlign.Center)
+private val ROTATES_STYLE = T.uiRegular.copy(lineHeight = 20.sp, textAlign = TextAlign.Center)
+
+private val ADDRESS_STYLE = TextStyle(fontSize = 18.sp, lineHeight = (18 * 1.4).sp, letterSpacing = 0.01.em, fontFeatureSettings = "tnum", textAlign = TextAlign.Center).address()
 
 @Composable
 private fun GroupedAddress(address: String, modifier: Modifier = Modifier) {
@@ -203,15 +197,13 @@ private fun GroupedAddress(address: String, modifier: Modifier = Modifier) {
         }
         val text = remember(address, perLine, ink, muted) {
             buildAnnotatedString {
-                addressLines(address, perLine).forEachIndexed { li, line ->
+                AddressGroups.lines(address, perLine).forEachIndexed { li, line ->
                     if (li > 0) append("\n")
-                    line.forEachIndexed { gi, (start, g) ->
+                    line.forEachIndexed { gi, g ->
                         if (gi > 0) append("  ")
-                        g.forEachIndexed { k, ch ->
-                            pushStyle(SpanStyle(color = if (addressBright(start + k, address.length)) ink else muted))
-                            append(ch)
-                            pop()
-                        }
+                        pushStyle(SpanStyle(color = if (g.bright) ink else muted))
+                        append(g.text)
+                        pop()
                     }
                 }
             }
@@ -317,62 +309,42 @@ internal fun HeaderSheet(
             }
         }
     }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = LocalView.current
-        val light = colors === LightColors
-        androidx.compose.runtime.SideEffect {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
-                androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightNavigationBars = light
-                @Suppress("DEPRECATION")
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
-                w.isNavigationBarContrastEnforced = false
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                w.setWindowAnimations(0)
-            }
-        }
-        val closeAt = with(LocalDensity.current) { 48.dp.toPx() }
-        val flingDown = with(LocalDensity.current) { 1200.dp.toPx() }
-        val sheetShape = RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)
-        Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer { alpha = progress.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
-                .background(Color.Black.copy(alpha = 0.45f))
-                .pointerInput(Unit) { detectTapGestures { close() } },
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 72.dp), contentAlignment = Alignment.BottomCenter) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .graphicsLayer {
-                            if (animated) translationY = (1f - progress.value) * size.height + drop.value else { alpha = progress.value; translationY = drop.value }
-                        }
-                        .clip(sheetShape).background(colors.raised).sheetEdge(colors.line)
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .testTag(ReceiveTags.SHEET)
-                        .then(
-                            if (closing) Modifier.clearAndSetSemantics { }
-                            else Modifier.semantics { paneTitle = label; dialog() },
-                        ),
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().draggable(
-                            rememberDraggableState { dy -> scope.launch { drop.snapTo((drop.value + dy).coerceAtLeast(0f)) } },
-                            Orientation.Vertical,
-                            onDragStopped = { v ->
-                                if (drop.value > closeAt || (drop.value > 0f && v > flingDown)) close()
-                                else drop.animateTo(0f, androidx.compose.animation.core.spring())
-                            },
-                        ),
-                    ) {
-                        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { SheetGrip() }
-                        header(close)
+    val closeAt = with(LocalDensity.current) { 48.dp.toPx() }
+    val flingDown = with(LocalDensity.current) { 1200.dp.toPx() }
+    val sheetShape = RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)
+    app.flickwallet.ui.ModalWindow(onDismiss = close, sheet = true, shown = { progress.value }, scrimTapNode = false) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 72.dp), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        if (animated) translationY = (1f - progress.value) * size.height + drop.value else { alpha = progress.value; translationY = drop.value }
                     }
-                    Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                            .navigationBarsPadding().padding(bottom = 16.dp),
-                        content = content,
-                    )
+                    .clip(sheetShape).background(colors.raised).sheetEdge(colors.line)
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .testTag(ReceiveTags.SHEET)
+                    .then(
+                        if (closing) Modifier.clearAndSetSemantics { }
+                        else Modifier.semantics { paneTitle = label; dialog() },
+                    ),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().draggable(
+                        rememberDraggableState { dy -> scope.launch { drop.snapTo((drop.value + dy).coerceAtLeast(0f)) } },
+                        Orientation.Vertical,
+                        onDragStopped = { v ->
+                            if (drop.value > closeAt || (drop.value > 0f && v > flingDown)) close()
+                            else drop.animateTo(0f, androidx.compose.animation.core.spring())
+                        },
+                    ),
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { SheetGrip() }
+                    header(close)
                 }
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        .navigationBarsPadding().padding(bottom = 16.dp),
+                    content = content,
+                )
             }
         }
     }

@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -42,7 +44,7 @@ import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.fadeInOnChange
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.spokenAmount
 
 import app.flickwallet.model.RefreshStates
 import app.flickwallet.model.StatusChip
@@ -149,16 +151,16 @@ private fun BalanceText(shown: String?, fresh: Boolean, sizeDp: Float, label: St
     }
     val size by animateFloatAsState(sizeDp, tween(200), label = "balance-size")
     val refresh = listOf(CustomAccessibilityAction(RefreshStates.REFRESH) { onRefresh(); true })
-    val said = if (fresh) "$label not read yet" else "$label ${spokenAmount(shown)}"
+    val said = if (fresh) AppText(R.string.header_not_read, label) else "$label ${spokenAmount(shown)}"
     Txt(
         shown, balanceStyle(size, fs), if (fresh) colors.ink3 else colors.ink,
         Modifier.testTag(HeaderTags.BALANCE)
-            .then(if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = "Status", onClick = onOpen))
+            .then(if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = AppText(R.string.status_title), onClick = onOpen))
             .clearAndSetSemantics {
                 contentDescription = said
                 if (onOpen != null) {
                     customActions = refresh
-                    onClick(label = "Status") { onOpen(); true }
+                    onClick(label = AppText(R.string.status_title)) { onOpen(); true }
                 }
             }
             .then(if (fresh) Modifier else Modifier.fadeInOnChange(shown)),

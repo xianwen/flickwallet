@@ -4,6 +4,7 @@ use crate::codec::hex_lower;
 use crate::error::{CoreError, Result};
 use crate::keccak::keccak256;
 
+#[expect(clippy::indexing_slicing, reason = "an uncompressed SEC1 point is always 65 bytes: 0x04, x, y")]
 pub fn from_verifying_key(key: &VerifyingKey) -> [u8; 20] {
     let point = key.to_sec1_point(false);
     let hash = keccak256(&point.as_bytes()[1..]);
@@ -17,8 +18,8 @@ pub fn to_checksum(addr: &[u8; 20]) -> String {
     let hash = keccak256(lower.as_bytes());
     let mut out = String::with_capacity(42);
     out.push_str("0x");
-    for (i, c) in lower.chars().enumerate() {
-        let nibble = (hash[i / 2] >> if i % 2 == 0 { 4 } else { 0 }) & 0x0f;
+    let nibbles = hash.iter().flat_map(|h| [h >> 4, h & 0x0f]);
+    for (c, nibble) in lower.chars().zip(nibbles) {
         out.push(if c.is_ascii_alphabetic() && nibble >= 8 { c.to_ascii_uppercase() } else { c });
     }
     out
@@ -26,16 +27,10 @@ pub fn to_checksum(addr: &[u8; 20]) -> String {
 
 pub fn parse(input: &str) -> Result<[u8; 20]> {
     let hex = input.strip_prefix("0x").ok_or(CoreError::InvalidAddress)?;
-    if hex.len() != 40 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(CoreError::InvalidAddress);
-    }
-    let mut addr = [0u8; 20];
-    for (i, pair) in hex.as_bytes().chunks(2).enumerate() {
-        addr[i] = (nibble(pair[0]) << 4) | nibble(pair[1]);
-    }
+    let addr: [u8; 20] = crate::codec::hex_decode(hex).ok_or(CoreError::InvalidAddress)?;
     let has_lower = hex.bytes().any(|b| b.is_ascii_lowercase());
     let has_upper = hex.bytes().any(|b| b.is_ascii_uppercase());
-    if has_lower && has_upper && to_checksum(&addr)[2..] != *hex {
+    if has_lower && has_upper && to_checksum(&addr).strip_prefix("0x") != Some(hex) {
         return Err(CoreError::BadAddressChecksum);
     }
     Ok(addr)
@@ -47,14 +42,6 @@ pub fn invalid_reason(input: &str) -> &'static str {
         Some(hex) if !hex.bytes().all(|b| b.is_ascii_hexdigit()) => "not hexadecimal",
         Some(hex) if hex.len() != 40 => "wrong length",
         Some(_) => "invalid address",
-    }
-}
-
-fn nibble(c: u8) -> u8 {
-    match c {
-        b'0'..=b'9' => c - b'0',
-        b'a'..=b'f' => c - b'a' + 10,
-        _ => c - b'A' + 10,
     }
 }
 

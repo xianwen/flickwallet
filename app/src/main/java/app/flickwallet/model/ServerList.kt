@@ -1,6 +1,7 @@
 package app.flickwallet.model
 
 import java.time.ZoneId
+import app.flickwallet.R
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.health.ChainHealth
 import app.flickwallet.data.health.HostState
@@ -8,7 +9,12 @@ import app.flickwallet.data.health.HostState.State
 
 import app.flickwallet.data.live.StatusTimes
 object ServerList {
-    enum class RowPill(val word: String) { DOWN("Down"), BLOCKED("Blocked"), SLOW("Slow"), RATE_LIMITED("Rate limited"), STOPPED("Stopped") }
+    enum class RowPill(@androidx.annotation.StringRes private val words: Int) {
+        DOWN(R.string.server_pill_down), BLOCKED(R.string.server_pill_blocked), SLOW(R.string.server_pill_slow),
+        RATE_LIMITED(R.string.server_pill_rate_limited), STOPPED(R.string.server_pill_stopped);
+
+        val word: String get() = AppText(words)
+    }
 
     data class Own(val health: HostState, val on: Boolean, val plain: Boolean = false)
 
@@ -18,6 +24,7 @@ object ServerList {
         val second: String? = null,
         val own: ChainKind? = null,
         val dimmed: Boolean = false,
+        val warn: Boolean = false,
     )
 
     data class Group(val label: String, val sentence: String?, val rows: List<Row>)
@@ -56,17 +63,17 @@ object ServerList {
         ChainKind.SOLANA -> 3
     }
 
-    val TRON_ORDER = listOf("tron-rpc.publicnode.com", "api.tronstack.io", "api.trongrid.io")
+    val TRON_ORDER = listOf("tron-rpc.publicnode.com", "api.trongrid.io")
 
-    const val CHECKING = "Checking…"
-    const val USE_OWN = "Your own server"
-    const val YOUR_SERVER = "Your server"
+    val CHECKING: String get() = AppText(R.string.server_checking)
+    val USE_OWN: String get() = AppText(R.string.server_use_own)
+    val YOUR_SERVER: String get() = AppText(R.string.server_yours)
 
-    const val YOUR_SERVER_PLAIN = "Not encrypted"
-    const val NO_TRON = "No account yet"
+    val YOUR_SERVER_PLAIN: String get() = AppText(R.string.server_row_not_encrypted)
+    val NO_TRON: String get() = AppText(R.string.server_no_account)
 
-    const val PAUSED_LINE = "Sending paused"
-    const val OFFLINE = "Offline"
+    val PAUSED_LINE: String get() = AppText(R.string.server_sending_paused)
+    val OFFLINE: String get() = AppText(R.string.server_offline)
 
     const val MAX_HOST = 34
 
@@ -101,7 +108,7 @@ object ServerList {
             val publics = if (c.ownExclusive) emptyList() else c.servers
             val sentence = if (!quiet && paused(c)) PAUSED_LINE else null
             val ownRow = if (h.host.isBlank()) Row(YOUR_SERVER, if (quiet) null else pill(h), h.reason?.words, c.chain)
-            else row(h, quiet).copy(second = ownLine(own, quiet), own = c.chain)
+            else row(h, quiet).copy(second = ownLine(own, quiet), own = c.chain, warn = ownWarns(own, quiet))
             return Group(label, sentence, listOf(ownRow) + publics.map { row(it, quiet) } + history)
         }
         val sentence = if (!quiet && paused(c)) PAUSED_LINE else null
@@ -112,10 +119,10 @@ object ServerList {
     private fun prices(i: Input, at: (Long) -> String, quiet: Boolean): Group {
         val sentence = when {
             quiet -> null
-            i.prices.isNotEmpty() && i.prices.all { down(it) } -> i.pricesSavedMs?.let { "Prices from ${at(it)}" } ?: "No prices yet"
+            i.prices.isNotEmpty() && i.prices.all { down(it) } -> i.pricesSavedMs?.let { AppText(R.string.server_prices_from, at(it)) } ?: AppText(R.string.server_no_prices)
             else -> null
         }
-        return Group("Prices", sentence, i.prices.map { row(it, quiet) })
+        return Group(AppText(R.string.server_prices), sentence, i.prices.map { row(it, quiet) })
     }
 
     private fun down(h: HostState) = h.down
@@ -137,7 +144,9 @@ object ServerList {
         else -> YOUR_SERVER
     }
 
-    private fun entry(own: Own?, chain: ChainKind) = Row(USE_OWN, second = own?.takeIf { !it.on }?.let { "${shortHost(it.health.host)}, off" }, own = chain)
+    private fun ownWarns(o: Own, quiet: Boolean): Boolean = !(!quiet && o.health.state == State.STOPPED) && o.plain
+
+    private fun entry(own: Own?, chain: ChainKind) = Row(USE_OWN, second = own?.takeIf { !it.on }?.let { AppText(R.string.server_host_off, shortHost(it.health.host)) }, own = chain)
 
     fun shortHost(host: String): String {
         if (host.length <= MAX_HOST) return host
@@ -154,11 +163,11 @@ object ServerList {
             .map { label(it.chain) }
         val list = when (chains.size) {
             1 -> chains[0]
-            else -> chains.dropLast(1).joinToString(", ") + " and " + chains.last()
+            else -> AppText(R.string.list_and, chains.dropLast(1).joinToString(", "), chains.last())
         }
-        return "$list servers see your addresses."
+        return AppText(R.string.server_privacy, list)
     }
 
     fun when_(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        StatusTimes.clock(ms, nowMs, zone)
+        StatusTimes.clock(ms, nowMs, zone, AppFormatWords.current)
 }

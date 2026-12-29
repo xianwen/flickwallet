@@ -1,5 +1,6 @@
 package app.flickwallet.data.history
 
+import app.flickwallet.core.ChainKind
 import app.flickwallet.sync.history.BatchHistory
 import app.flickwallet.sync.provider.ArchiveWalk.Outcome
 import app.flickwallet.data.rpc.isArchiveRefused
@@ -7,6 +8,7 @@ import app.flickwallet.data.rpc.isRangeLimit
 import app.flickwallet.data.rpc.isRateLimit
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import app.flickwallet.data.eth.Abi
 import app.flickwallet.data.eth.EthParse
 import app.flickwallet.data.eth.EthReads
 import app.flickwallet.data.model.Hex
@@ -22,6 +24,7 @@ import app.flickwallet.data.store.WalletRepository
 import app.flickwallet.data.eth.TransferEvent
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.sync.BackfillLane
+import java.security.MessageDigest
 class LogBackfill(
     private val pool: BackfillLane,
     private val reads: EthReads,
@@ -79,16 +82,20 @@ class LogBackfill(
         if (errors.any { tooBig(it) }) return Outcome.RANGE_TOO_BIG
         if (errors.any { it.isArchiveRefused }) return Outcome.ARCHIVE_REFUSED
         if (errors.isNotEmpty() || results.any { it !is RpcResult.Ok }) return Outcome.FAILED
-        val logs = results.flatMap { (it as RpcResult.Ok).value.arr }
-        val events = logs.map { runCatching { EthParse.transfer(it) }.getOrNull() ?: return Outcome.FAILED }
+        val (events, unreadable) = split(results.flatMap { (it as RpcResult.Ok).value.arr })
         if (events.any { it.removed || it.blockNumber !in from..to }) return Outcome.FAILED
-        if (events.isEmpty()) return Outcome.OK
-        val times = blockTimes(logs, events) { blocks ->
-            count(state)
-            pool.read(state, blocks.map { reads.blockCall(it) }, reserve)
-        } ?: return Outcome.FAILED
-        repo.insertHistory(rowsOf(events, times), stage = false)
-        return Outcome.OK
+        if (unreadable.any { log -> EthLogSkip.removed(log) || EthLogSkip.block(log)?.let { it !in from..to } == true }) return Outcome.FAILED
+        if (events.isNotEmpty()) {
+            val times = blockTimes(events) { blocks ->
+                count(state)
+                pool.read(state, blocks.map { reads.blockCall(it) }, reserve)
+            } ?: return Outcome.FAILED
+            repo.insertHistory(rowsOf(events, times), stage = false)
+            clearRead(events)
+        }
+        if (unreadable.isEmpty()) return Outcome.OK
+        recordUnreadable(unreadable)
+        return Outcome.FAILED
     }
 
     private suspend fun walk(
@@ -111,29 +118,51 @@ class LogBackfill(
         if (errors.any { tooBig(it) }) return Outcome.RANGE_TOO_BIG
         if (errors.any { it.isArchiveRefused }) return Outcome.ARCHIVE_REFUSED
         if (errors.isNotEmpty()) return Outcome.FAILED
-        val events = results.flatMap { (it as RpcResult.Ok).value.arr }.mapNotNull { runCatching { EthParse.transfer(it) }.getOrNull() }
-            .filter { !it.removed }
-        if (events.isEmpty()) return Outcome.OK
-        val times = blockTimes(results.flatMap { (it as RpcResult.Ok).value.arr }, events) { blocks ->
-            count(state)
-            pool.read(state, blocks.map { reads.blockCall(it) }, reserve)
-        } ?: return Outcome.FAILED
-        repo.insertHistory(rowsOf(events, times))
+        val (parsed, unreadable) = split(results.flatMap { (it as RpcResult.Ok).value.arr })
+        val events = parsed.filter { !it.removed }
+        if (events.isNotEmpty()) {
+            val times = blockTimes(events) { blocks ->
+                count(state)
+                pool.read(state, blocks.map { reads.blockCall(it) }, reserve)
+            } ?: return Outcome.FAILED
+            repo.insertHistory(rowsOf(events, times))
+        }
+        if (!recordUnreadable(unreadable.filter { !EthLogSkip.removed(it) })) return Outcome.FAILED
         return Outcome.OK
     }
 
+    private fun split(logs: List<JsonValue>): Pair<List<TransferEvent>, List<JsonValue>> {
+        val events = ArrayList<TransferEvent>()
+        val unreadable = ArrayList<JsonValue>()
+        for (log in logs) {
+            val ev = runCatching { EthParse.transfer(log) }.getOrNull()
+            if (ev != null) events += ev else unreadable += log
+        }
+        return events to unreadable
+    }
+
+    private suspend fun recordUnreadable(logs: List<JsonValue>): Boolean {
+        val now = clock.nowMs()
+        return logs.all { log ->
+            val context = EthLogSkip.block(log)?.let { "block=$it" } ?: ""
+            HistorySkips.record(repo, ChainKind.ETH, reads.net.network, EthLogSkip.id(log), HistorySkips.Reason.UNREADABLE, now, context)
+        }
+    }
+
+    private suspend fun clearRead(events: List<TransferEvent>) {
+        val skips = HistorySkips.all(repo, ChainKind.ETH, reads.net.network)
+        if (skips.isEmpty()) return
+        val ids = events.mapNotNull(EthLogSkip::idOf).toSet()
+        skips.filter { it.id in ids }.forEach { HistorySkips.clear(repo, ChainKind.ETH, reads.net.network, it.id) }
+    }
+
     private suspend fun blockTimes(
-        logs: List<JsonValue>,
         events: List<TransferEvent>,
         fetch: suspend (List<Long>) -> List<RpcResult>,
     ): Map<Long, Long>? {
         val chain = reads.net.chainId
         val times = HashMap<Long, Long>()
-        logs.forEach { log ->
-            val b = log["blockNumber"].stringOrNull?.let(Hex::quantityLong)
-            val t = log["blockTimestamp"].stringOrNull?.let(Hex::quantityLong)
-            if (b != null && t != null) times[b] = t * 1000
-        }
+        events.forEach { ev -> ev.blockTime?.let { times[ev.blockNumber] = it } }
         times.putAll(repo.blockTimes(chain, events.map { it.blockNumber }.distinct().filter { it !in times }))
         val missing = events.map { it.blockNumber }.distinct().filter { it !in times }
         if (missing.isNotEmpty()) {
@@ -172,4 +201,28 @@ class LogBackfill(
         const val SOURCE = "logs"
         const val STREAM = "tokens"
     }
+}
+
+internal object EthLogSkip {
+    private val TX_HASH = Regex("0x[0-9a-fA-F]{64}")
+
+    fun id(log: JsonValue): String {
+        val hash = runCatching { log["transactionHash"].stringOrNull }.getOrNull()?.takeIf { TX_HASH.matches(it) }
+        val index = runCatching { log["logIndex"].stringOrNull?.let(Hex::quantityLong) }.getOrNull()?.takeIf { it >= 0 }
+        if (hash != null && index != null) return key(hash, index)
+        val digest = MessageDigest.getInstance("SHA-256").digest(JsonValue.toJson(log).toByteArray(Charsets.UTF_8))
+        return "log_" + Hex.encode(digest.copyOf(8)).removePrefix("0x")
+    }
+
+    fun idOf(ev: TransferEvent): String? = ev.txHash.takeIf { TX_HASH.matches(it) && ev.logIndex >= 0 }?.let { key(it, ev.logIndex) }
+
+    private fun key(hash: String, index: Long) = "${hash.lowercase()}_$index"
+
+    fun block(log: JsonValue): Long? = runCatching { Hex.quantityLong(log["blockNumber"].string) }.getOrNull()
+
+    fun removed(log: JsonValue): Boolean = runCatching { log["removed"] == JsonValue.Bool(true) }.getOrDefault(false)
+
+    fun named(log: JsonValue): Set<String> =
+        runCatching { log["topics"].arr }.getOrDefault(emptyList()).drop(1).take(2)
+            .mapNotNull { t -> runCatching { Abi.address(Hex.decode(t.string)).lowercase() }.getOrNull() }.toSet()
 }

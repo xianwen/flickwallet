@@ -2,6 +2,9 @@ package app.flickwallet.data.history
 
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.model.EthNetwork
+import app.flickwallet.data.net.NetFailure
+import app.flickwallet.data.net.refusal
+import app.flickwallet.data.rpc.RpcException
 
 enum class FirstFetch { PENDING, DONE, FAILED }
 
@@ -69,7 +72,31 @@ sealed interface FirstResult {
 
     data object More : FirstResult
 
-    data class Failed(val retryAfterMs: Long?, val failure: HistoryFailure = HistoryFailure.Unexpected, val sent: Boolean = true) : FirstResult
+    data class Failed(val retryAfterMs: Long?, val failure: HistoryFailure, val sent: Boolean = true) : FirstResult {
+        companion object {
+            fun from(e: Throwable): Failed = when (e) {
+                is RpcException.AllFailed -> e.last?.let { from(it) } ?: Failed(null, HistoryFailure.Timeout)
+                is RpcException.RateLimited -> Failed(e.retryAfterMs, HistoryFailure.RateLimited)
+                is RpcException.AllBackingOff -> Failed(null, HistoryFailure.RateLimited, sent = false)
+                is RpcException.WindowFull -> Failed(null, HistoryFailure.RateLimited, sent = false)
+                is RpcException.Timeout -> Failed(null, HistoryFailure.Timeout)
+                is RpcException.Network -> Failed(null, HistoryFailure.Offline)
+                is RpcException.Http -> Failed(null, http(e.status))
+                is NetFailure.RateLimited -> Failed(e.retryAfterMs, HistoryFailure.RateLimited)
+                is NetFailure.Timeout -> Failed(null, HistoryFailure.Timeout)
+                is NetFailure.Unreachable -> Failed(null, HistoryFailure.Offline)
+                is NetFailure.Server -> Failed(null, HistoryFailure.Server(e.status))
+                is NetFailure.Refused -> Failed(null, http(e.status))
+                else -> Failed(null, HistoryFailure.Unexpected)
+            }
+
+            private fun http(status: Int): HistoryFailure = when {
+                status == 429 -> HistoryFailure.RateLimited
+                refusal(status) -> HistoryFailure.Blocked
+                else -> HistoryFailure.Server(status)
+            }
+        }
+    }
 }
 
 sealed interface HistoryFailure {
@@ -79,19 +106,6 @@ sealed interface HistoryFailure {
     data object Offline : HistoryFailure
     data object Unexpected : HistoryFailure
     data object Blocked : HistoryFailure
-
-    fun message(host: String? = null): String {
-        val base = when (this) {
-            Timeout -> "History server not answering"
-            RateLimited -> "Rate limited by history server"
-            is Server -> "History server error (HTTP $code)"
-            Offline -> "No internet connection"
-            Unexpected -> "Unexpected response from history server"
-            Blocked -> "History server refused the request"
-        }
-        val safeHost = host?.takeIf { it.length <= 28 && it.matches(Regex("[A-Za-z0-9.-]+")) }
-        return if (safeHost == null || this == Offline) base else "$base ($safeHost)"
-    }
 
     fun code(): String = when (this) {
         Timeout -> "timeout"
@@ -103,8 +117,6 @@ sealed interface HistoryFailure {
     }
 
     companion object {
-        const val UNAVAILABLE = "Activity unavailable"
-
         fun decode(code: String): HistoryFailure = when {
             code == "timeout" -> Timeout
             code == "rate" -> RateLimited

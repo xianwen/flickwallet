@@ -23,23 +23,23 @@ impl Ed25519Key {
     }
 }
 
-fn master(seed: &[u8]) -> Ed25519Key {
-    let i = hmac512(b"ed25519 seed", &[seed]);
+fn master(seed: &[u8]) -> Result<Ed25519Key> {
+    let i = hmac512(b"ed25519 seed", &[seed])?;
     let (key, chain) = split(&i);
-    Ed25519Key { key, chain }
+    Ok(Ed25519Key { key, chain })
 }
 
 fn child(parent: &Ed25519Key, index: u32) -> Result<Ed25519Key> {
     if index < HARDENED {
         return Err(encoding("ed25519 derivation is hardened only"));
     }
-    let i = hmac512(&parent.chain[..], &[&[0u8], &parent.key[..], &index.to_be_bytes()]);
+    let i = hmac512(&parent.chain[..], &[&[0u8], &parent.key[..], &index.to_be_bytes()])?;
     let (key, chain) = split(&i);
     Ok(Ed25519Key { key, chain })
 }
 
 pub fn derive(seed: &[u8], path: &str) -> Result<Ed25519Key> {
-    let mut key = master(seed);
+    let mut key = master(seed)?;
     for index in parse_path(path)? {
         key = child(&key, index)?;
     }
@@ -154,7 +154,7 @@ mod tests {
         let seed = hex::decode(V1_SEED).unwrap();
         assert!(derive(&seed, "m/0").is_err());
         assert!(derive(&seed, "m/0'/1").is_err());
-        assert!(child(&master(&seed), HARDENED - 1).is_err());
+        assert!(child(&master(&seed).unwrap(), HARDENED - 1).is_err());
     }
 
     #[test]

@@ -67,17 +67,19 @@ pub fn message(n: Network, p: &SolanaPlan) -> Result<Vec<u8>> {
     let keys: Vec<_> = std::iter::once(payer).chain(writable).chain(readonly).collect();
     out.push(keys.len() as u8);
     for (i, k) in keys.iter().enumerate() {
-        if keys[..i].contains(k) {
+        if keys.iter().take(i).any(|x| x == k) {
             return Err(CoreError::InvalidAddress);
         }
         out.extend(k)
     }
     out.extend(key(&p.blockhash)?);
     out.push(instructions.len() as u8);
-    let index = |k: Key| keys.iter().position(|x| *x == k).expect("instruction key registered") as u8;
+    let index = |k: Key| keys.iter().position(|x| *x == k).map(|i| i as u8).ok_or(CoreError::Internal);
     for Ix(program, accounts, data) in instructions {
-        out.extend([index(program), accounts.len() as u8]);
-        out.extend(accounts.into_iter().map(index));
+        out.extend([index(program)?, accounts.len() as u8]);
+        for account in accounts {
+            out.push(index(account)?);
+        }
         out.push(data.len() as u8);
         out.extend(data)
     }
@@ -106,13 +108,18 @@ impl ChainSigner for Solana {
     }
     fn verify(n: Network, p: &SolanaPlan, id: &str, raw: &[u8]) -> Result<()> {
         let msg = message(n, p)?;
-        if raw.first() != Some(&1) || raw.get(65..) != Some(msg.as_slice()) {
+        let (sig, signed) = match raw.split_first() {
+            Some((1, rest)) => rest.split_first_chunk::<64>(),
+            _ => None,
+        }
+        .ok_or_else(|| mismatch("message"))?;
+        if signed != msg.as_slice() {
             return Err(mismatch("message"));
         }
-        if base58_encode(&raw[1..65]) != id {
+        if base58_encode(sig) != id {
             return Err(mismatch("id"));
         }
-        let sig = Signature::from_slice(&raw[1..65]).map_err(|_| mismatch("signature"))?;
+        let sig = Signature::from_slice(sig).map_err(|_| mismatch("signature"))?;
         VerifyingKey::from_bytes(&key(&p.from)?)
             .map_err(|_| CoreError::InvalidAddress)?
             .verify_strict(&msg, &sig)

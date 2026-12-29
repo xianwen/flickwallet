@@ -38,14 +38,14 @@ impl ExtendedKey {
     }
 }
 
-pub(crate) fn hmac512(key: &[u8], parts: &[&[u8]]) -> Zeroizing<[u8; 64]> {
-    let mut mac = <HmacSha512 as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
+pub(crate) fn hmac512(key: &[u8], parts: &[&[u8]]) -> Result<Zeroizing<[u8; 64]>> {
+    let mut mac = <HmacSha512 as KeyInit>::new_from_slice(key).map_err(|_| CoreError::Internal)?;
     for p in parts {
         mac.update(p);
     }
     let mut out = Zeroizing::new([0u8; 64]);
     out.copy_from_slice(&mac.finalize().into_bytes());
-    out
+    Ok(out)
 }
 
 pub(crate) fn split(i: &[u8; 64]) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
@@ -62,18 +62,19 @@ fn scalar(bytes: &[u8; 32]) -> Option<Scalar> {
 }
 
 pub fn master(seed: &[u8]) -> Result<ExtendedKey> {
-    let i = hmac512(b"Bitcoin seed", &[seed]);
+    let i = hmac512(b"Bitcoin seed", &[seed])?;
     let (key, chain) = split(&i);
     scalar(&key).ok_or(CoreError::Internal)?;
     Ok(ExtendedKey { key, chain })
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "scalar addition mod n: cannot overflow")]
 pub fn child(parent: &ExtendedKey, index: u32) -> Result<ExtendedKey> {
     let i = if index >= HARDENED {
-        hmac512(&parent.chain[..], &[&[0u8], &parent.key[..], &index.to_be_bytes()])
+        hmac512(&parent.chain[..], &[&[0u8], &parent.key[..], &index.to_be_bytes()])?
     } else {
         let point = parent.signing_key()?.verifying_key().to_sec1_point(true);
-        hmac512(&parent.chain[..], &[point.as_bytes(), &index.to_be_bytes()])
+        hmac512(&parent.chain[..], &[point.as_bytes(), &index.to_be_bytes()])?
     };
     let (il, chain) = split(&i);
     let tweak = scalar(&il).ok_or(CoreError::Internal)?;

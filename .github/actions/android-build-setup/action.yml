@@ -11,7 +11,7 @@ runs:
 
     - name: Android SDK packages
       shell: bash
-      run: |
+      run: | # zizmor: ignore[github-env] constant values only; exported workflows cannot use pull_request_target or workflow_run
         set -euo pipefail
         sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         yes | "$sdkmanager" --licenses > /dev/null || true

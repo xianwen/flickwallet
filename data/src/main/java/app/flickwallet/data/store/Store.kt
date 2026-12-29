@@ -184,6 +184,9 @@ class Store private constructor(
     internal val committedRevision get() = writer.revision
     val writeCount get() = writer.writeCount
 
+    @Volatile var generation = 0L
+        private set
+
     @JvmSynthetic
     internal suspend fun moveHistory(move: BatchHistory.Move, repo: WalletRepository,
         requireWallet: Boolean,
@@ -249,12 +252,16 @@ class Store private constructor(
             if (context != null && name != null) {
                 helper.close()
                 context.deleteDatabase(name)
+                val db = context.getDatabasePath(name)
+                val left = listOf("", "-wal", "-shm", "-journal").filter { java.io.File(db.path + it).exists() }
+                if (left.isNotEmpty()) throw java.io.IOException("database not deleted (${left.size} file(s) left)")
             } else {
                 val db = helper.writableDatabase
                 db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'", null)
                     .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
                     .forEach { db.delete(it, null, null) }
             }
+            generation++
         }
         changes.tryEmit(Change(Table.entries.toSet(), null))
         Unit

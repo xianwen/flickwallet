@@ -44,6 +44,7 @@ import app.flickwallet.model.AppModel
 import app.flickwallet.model.BtcServerSetup
 import app.flickwallet.model.BtcServerSetup.Outcome
 import app.flickwallet.model.OwnBtcServer
+import app.flickwallet.model.RpcServerSetup
 import app.flickwallet.model.ServerList
 import app.flickwallet.nav.Nav
 import app.flickwallet.ui.ConfirmDialog
@@ -56,6 +57,7 @@ import app.flickwallet.ui.Screen
 import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.Section
 import app.flickwallet.ui.Snack
+import app.flickwallet.ui.SnackSlot
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
@@ -77,7 +79,7 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
     var editing by remember { mutableStateOf(saved == null && !unreadable) }
     var host by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<BtcServerSetup.Failure?>(null) }
     var justConnected by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     var connectingTo by remember { mutableStateOf<String?>(null) }
@@ -98,9 +100,9 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
 
     fun connect(pin: String? = null, plainOk: Boolean = false, onlyPort: Int? = null) {
         host = BtcServerSetup.stripScheme(host).let { if (it != host.trim()) it else host }
-        val err = BtcServerSetup.fieldError(host, port, online)
+        val err = BtcServerSetup.fieldProblem(host, port, online)
         if (err != null) {
-            result = err
+            result = BtcServerSetup.Failure.of(err)
             return
         }
         val (h, ports) = BtcServerSetup.target(host, port) ?: return
@@ -119,7 +121,7 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                     justConnected = true
                     editing = false
                 }
-                is Outcome.Failed -> result = o.message
+                is Outcome.Failed -> result = BtcServerSetup.Failure.of(o)
                 is Outcome.AskCert, is Outcome.AskPlain -> ask = o
             }
         }
@@ -148,12 +150,14 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
             } else nav.back()
         },
         bottom = {
-            forgot?.let { h ->
-                Snack(BtcServerSetup.forgot(h), "Undo", { scope.launch { model.undoForgetOwnBtc(); forgot = null; editing = false } })
-                Gap(12.dp)
+            SnackSlot(forgot) { h ->
+                Column {
+                    Snack(BtcServerSetup.forgot(h), BtcServerSetup.UNDO, { scope.launch { model.undoForgetOwnBtc(); forgot = null; editing = false } })
+                    Gap(12.dp)
+                }
             }
             when {
-                connectingTo != null -> SecondaryButton("Cancel", { job?.cancel(); connectingTo = null }, Modifier.fillMaxWidth())
+                connectingTo != null -> SecondaryButton(BtcServerSetup.CANCEL, { job?.cancel(); connectingTo = null }, Modifier.fillMaxWidth())
                 ask is Outcome.AskCert -> {
                     val a = ask as Outcome.AskCert
                     if (!fingerprintSeen) { Txt(BtcServerSetup.SCROLL_FINGERPRINT, T.uiRegular, colors.ink2); Gap(8.dp) }
@@ -165,10 +169,10 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                     val a = ask as Outcome.AskPlain
                     PrimaryButton(BtcServerSetup.CONNECT_ANYWAY, { connect(plainOk = true, onlyPort = a.port) }, Modifier.fillMaxWidth())
                     Gap(12.dp)
-                    SecondaryButton("Cancel", { ask = null }, Modifier.fillMaxWidth())
+                    SecondaryButton(BtcServerSetup.CANCEL, { ask = null }, Modifier.fillMaxWidth())
                 }
                 editing -> {
-                    PrimaryButton("Connect", { connect() }, Modifier.fillMaxWidth(), enabled = host.isNotBlank(), disabledReason = "Enter a server first")
+                    PrimaryButton(BtcServerSetup.CONNECT, { connect() }, Modifier.fillMaxWidth(), enabled = host.isNotBlank(), disabledReason = RpcServerSetup.ENTER_FIRST)
                     if (s != null && s.on) Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
                         LinkButton(BtcServerSetup.keep(s.host), { editing = false; result = null })
                     }
@@ -176,10 +180,10 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                 showUnreadable -> {
                     PrimaryButton(BtcServerSetup.SET_UP_AGAIN, { startEdit(null) }, Modifier.fillMaxWidth())
                     Gap(12.dp)
-                    SecondaryButton("Use public servers", { confirmPublic = true }, Modifier.fillMaxWidth())
+                    SecondaryButton(BtcServerSetup.USE_PUBLIC_SERVERS, { confirmPublic = true }, Modifier.fillMaxWidth())
                 }
                 s != null && !s.on -> {
-                    PrimaryButton("Connect", { host = s.host; port = s.port.toString(); connect(pin = s.pin, plainOk = !s.tls, onlyPort = s.port) }, Modifier.fillMaxWidth())
+                    PrimaryButton(BtcServerSetup.CONNECT, { host = s.host; port = s.port.toString(); connect(pin = s.pin, plainOk = !s.tls, onlyPort = s.port) }, Modifier.fillMaxWidth())
                     Gap(4.dp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
                         LinkButton(BtcServerSetup.FORGET, { scope.launch { forgot = model.forgetOwnBtc(); startEdit(null) } }, colors.danger)
@@ -189,14 +193,14 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                     if (!fingerprintSeen) { Txt(BtcServerSetup.SCROLL_FINGERPRINT, T.uiRegular, colors.ink2); Gap(8.dp) }
                     SecondaryButton(BtcServerSetup.TRUST, { scope.launch { model.ownBtcTrustNew(stoppedSha) } }, Modifier.fillMaxWidth(), enabled = fingerprintSeen)
                     Gap(12.dp)
-                    SecondaryButton("Use public servers", { confirmPublic = true }, Modifier.fillMaxWidth())
+                    SecondaryButton(BtcServerSetup.USE_PUBLIC_SERVERS, { confirmPublic = true }, Modifier.fillMaxWidth())
                 }
                 down -> {
-                    SecondaryButton("Try now", { scope.launch { model.tryOwnBtcNow() } }, Modifier.fillMaxWidth())
+                    SecondaryButton(BtcServerSetup.TRY_NOW, { scope.launch { model.tryOwnBtcNow() } }, Modifier.fillMaxWidth())
                     Gap(12.dp)
-                    SecondaryButton("Use public servers", { confirmPublic = true }, Modifier.fillMaxWidth())
+                    SecondaryButton(BtcServerSetup.USE_PUBLIC_SERVERS, { confirmPublic = true }, Modifier.fillMaxWidth())
                 }
-                else -> SecondaryButton("Use public servers", { confirmPublic = true }, Modifier.fillMaxWidth())
+                else -> SecondaryButton(BtcServerSetup.USE_PUBLIC_SERVERS, { confirmPublic = true }, Modifier.fillMaxWidth())
             }
         },
     ) {
@@ -218,7 +222,7 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                 Fingerprint(a.sha256) { fingerprintSeen = true }
             } else if (editing || ask != null || connectingTo != null) {
                 val busy = connectingTo != null || ask != null
-                val errorField = BtcServerSetup.errorField(result)
+                val errorField = result?.field
                 val hostError = errorField == BtcServerSetup.Field.HOST || errorField == BtcServerSetup.Field.BOTH
                 val portError = errorField == BtcServerSetup.Field.PORT || errorField == BtcServerSetup.Field.BOTH
                 val hostField = @Composable { m: Modifier ->
@@ -228,7 +232,7 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                     }, m, error = hostError, placeholder = "node.example.com", enabled = !busy)
                 }
                 val portField = @Composable { m: Modifier ->
-                    ServerField("Port", port, { t -> port = t.filter { it.isDigit() }.take(5); result = null }, m, error = portError, number = true, placeholder = "50002", enabled = !busy)
+                    ServerField(BtcServerSetup.PORT_LABEL, port, { t -> port = t.filter { it.isDigit() }.take(5); result = null }, m, error = portError, number = true, placeholder = "50002", enabled = !busy)
                 }
                 if (fs >= 1.3f) {
                     hostField(Modifier.fillMaxWidth())
@@ -246,7 +250,7 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
                         Txt(BtcServerSetup.connecting(h), T.uiRegular, colors.ink2)
                     }
                 }
-                result?.let { ResultLine(it, danger = true) }
+                result?.let { ResultLine(it.text, danger = true) }
                 when (val a = ask) {
                     is Outcome.AskPlain -> {
                         Gap(16.dp)
@@ -264,7 +268,7 @@ fun BtcServerScreen(nav: Nav, model: AppModel) {
     }
     help?.let { p -> FingerprintHelp(p) { help = null } }
     if (confirmPublic) {
-        ConfirmDialog(BtcServerSetup.CONFIRM_TITLE, null, "Use public servers", onConfirm = {
+        ConfirmDialog(BtcServerSetup.CONFIRM_TITLE, null, BtcServerSetup.USE_PUBLIC_SERVERS, onConfirm = {
             confirmPublic = false
             justConnected = false
             scope.launch { model.ownBtcUsePublic() }
@@ -284,7 +288,7 @@ private fun SavedServer(model: AppModel, s: OwnBtcServer, stoppedSha: String?, d
     Gap(16.dp)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Txt(breakableHost(s.address), T.body, colors.ink, Modifier.weight(1f))
-        LinkButton("Change", onChange)
+        LinkButton(BtcServerSetup.CHANGE, onChange)
     }
     when {
         stoppedSha != null -> {
@@ -347,7 +351,7 @@ private fun Fingerprint(sha256: String, onSeen: () -> Unit) {
     val lines = BtcServerSetup.fingerprintLines(sha256)
     Column(
         Modifier.fillMaxWidth()
-            .clearAndSetSemantics { contentDescription = "Fingerprint: " + BtcServerSetup.fingerprintSpoken(sha256) }
+            .clearAndSetSemantics { contentDescription = BtcServerSetup.fingerprintSaid(sha256) }
             .onGloballyPositioned { c ->
                 if (c.size.height > 0 && c.boundsInWindow().height >= c.size.height - 1) onSeen()
             },

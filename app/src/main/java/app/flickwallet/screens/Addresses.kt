@@ -76,26 +76,26 @@ data class ChainAddress(val chain: ChainKind, val name: String, val symbol: Stri
     val tag: String get() = chain.name.lowercase()
 }
 
-private class ReceiveChain(val chain: ChainKind, val name: String, val symbol: String, val forLine: String, val clipLabel: Int)
+private class ReceiveChain(val chain: ChainKind, val name: String, val symbol: String, val forLine: Int, val clipLabel: Int)
 
 private val RECEIVE_CHAINS = listOf(
-    ReceiveChain(ChainKind.BTC, "Bitcoin", "BTC", "For BTC", R.string.send_address_btc),
-    ReceiveChain(ChainKind.ETH, "Ethereum", "ETH", "For ETH, USDT and USDC on Ethereum", R.string.send_address_eth),
-    ReceiveChain(ChainKind.TRON, "Tron", "TRX", "For TRX and USDT on Tron", R.string.send_address_tron),
-    ReceiveChain(ChainKind.SOLANA, "Solana", "SOL", "For SOL, USDC and USDT on Solana", R.string.send_address_sol),
+    ReceiveChain(ChainKind.BTC, "Bitcoin", "BTC", R.string.receive_for_btc, R.string.send_address_btc),
+    ReceiveChain(ChainKind.ETH, "Ethereum", "ETH", R.string.receive_for_eth, R.string.send_address_eth),
+    ReceiveChain(ChainKind.TRON, "Tron", "TRX", R.string.receive_for_tron, R.string.send_address_tron),
+    ReceiveChain(ChainKind.SOLANA, "Solana", "SOL", R.string.receive_for_sol, R.string.send_address_sol),
 )
 
 fun chainAddresses(byChain: Map<ChainKind, String?>): List<ChainAddress> =
-    RECEIVE_CHAINS.mapNotNull { c -> byChain[c.chain]?.let { ChainAddress(c.chain, c.name, c.symbol, it, c.forLine, AppText(c.clipLabel)) } }
+    RECEIVE_CHAINS.mapNotNull { c -> byChain[c.chain]?.let { ChainAddress(c.chain, c.name, c.symbol, it, AppText(c.forLine), AppText(c.clipLabel)) } }
 
 @Composable
 private fun walletAddresses(model: AppModel, id: Long, eth: String): Map<ChainKind, String?> {
-    val list by model.walletList.collectAsStateWithLifecycle()
     val solana by model.solanaAddresses.collectAsStateWithLifecycle()
     val tron by model.tronAddresses.collectAsStateWithLifecycle()
+    val btc by model.btcReceive.collectAsStateWithLifecycle()
     return mapOf(
         ChainKind.ETH to eth,
-        ChainKind.BTC to list.firstOrNull { it.id == id }?.btcAddress,
+        ChainKind.BTC to btc?.get(id),
         ChainKind.TRON to tron[id],
         ChainKind.SOLANA to solana[id],
     )
@@ -110,6 +110,7 @@ object ReceiveTags {
     const val ADDRESS = "receive-address"
     const val COPY_ADDRESS = "receive-copy-address"
     const val SHARE = "receive-share"
+    const val ROTATES = "receive-rotates"
 }
 
 internal const val COPIED_MS = 2_000L
@@ -120,17 +121,18 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
     val list by model.walletList.collectAsStateWithLifecycle()
     val w = wallet ?: return
     val testnet = testnetPill(model.net.testnetRowValue)
-    var sheet by remember { mutableStateOf<ChainKind?>(null) }
+    var sheet by remember { mutableStateOf<ChainAddress?>(null) }
     val chains = chainAddresses(walletAddresses(model, w.id, w.address))
     Screen(
         pane = stringResource(R.string.receive), title = stringResource(R.string.receive), onBack = { nav.back() }, gradient = true,
         actions = { if (testnet != null) { TestnetPill(testnet); Spacer(Modifier.width(12.dp)) } },
     ) {
         if (list.size >= 2) Section { Txt(w.name, T.uiRegular, colors.ink2); Gap(8.dp) }
-        chains.forEach { c -> ReceiveRow(c) { sheet = c.chain } }
+        chains.forEach { c -> ReceiveRow(c) { sheet = c } }
+        if (chains.any { it.chain == ChainKind.BTC }) BtcAddressesEntry { nav.push(Route.BtcAddresses) }
     }
-    chains.firstOrNull { it.chain == sheet }?.let { c ->
-        ReceiveQrSheet(w.name, c, testnet) { sheet = null }
+    sheet?.let { c ->
+        ReceiveQrSheet(w.name, c, testnet, rotates = c.chain == ChainKind.BTC) { sheet = null }
     }
 }
 
@@ -218,31 +220,31 @@ private fun RowAction(icon: androidx.compose.ui.graphics.vector.ImageVector, tin
 
 @Composable
 fun rememberReceiveSheet(nav: Nav, model: AppModel): (assets: List<AssetId>) -> Unit {
-    var open by remember { mutableStateOf<ChainKind?>(null) }
+    var open by remember { mutableStateOf<ChainAddress?>(null) }
     var token by remember { mutableStateOf<List<AssetId>>(emptyList()) }
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val w = wallet
+    val chains = if (w != null) chainAddresses(walletAddresses(model, w.id, w.address)) else emptyList()
     if (w != null) {
-        val chains = chainAddresses(walletAddresses(model, w.id, w.address))
         val testnet = testnetPill(model.net.testnetRowValue)
         token.firstOrNull()?.let { first ->
             OptionSheet(stringResource(R.string.receive_title, first.symbol), onClose = { token = emptyList() }) { close ->
                 token.forEach { a ->
                     chains.firstOrNull { it.chain == a.chain }?.let { c ->
-                        ReceiveRow(c, HomeFormat.coin(a), colors.raised) { open = c.chain; close() }
+                        ReceiveRow(c, HomeFormat.coin(a), colors.raised) { open = c; close() }
                     }
                 }
             }
         }
-        chains.firstOrNull { it.chain == open }?.let { c ->
-            ReceiveQrSheet(w.name, c, testnet) { open = null }
+        open?.let { c ->
+            ReceiveQrSheet(w.name, c, testnet, rotates = c.chain == ChainKind.BTC) { open = null }
         }
     }
     return { assets ->
         when {
             !model.keysMatch(model.activeId) -> nav.push(Route.Receive)
             assets.map { it.chain }.distinct().size > 1 -> token = assets
-            else -> open = assets.firstOrNull()?.chain
+            else -> open = assets.firstOrNull()?.chain?.let { k -> chains.firstOrNull { it.chain == k } }
         }
     }
 }

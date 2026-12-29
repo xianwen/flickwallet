@@ -47,13 +47,11 @@ internal class ActivityRows(
 
     private fun recentRows(id: Long, address: String): kotlinx.coroutines.flow.Flow<List<RowUi>> {
         val r = accounts.repoFor(id, address)
-        val eth = combine(r.observeRecent(RECENT_READ), r.observeActivityRows(), liveSync.head, minutes, combine(checkedMsOf(id), accounts.walletList, rowUsd, ::Triple)) { rows, view, h, now, (checked, list, usd) ->
+        val eth = combine(r.observeRecent(RECENT_READ), r.observeActivityRows(), liveSync.head, minutes, combine(checkedMsOf(id), ownNames, rowUsd, ::Triple)) { rows, view, h, now, (checked, nameOf, usd) ->
             val info = VisibleRows.info(view.rows, checked)
-            val nameOf = ownNameOf(list)
             rows.map { it to RowUi.of(it, h, now, info[it.id], Unsent.of(it, view.withPeers), nameOf, usd) }
         }
-        return combine(eth, chainInputsOf(id, btcw, tronw, solw), btcw.btcTip, minutes, combine(accounts.walletList, rowUsd, ::Pair)) { e, chains, tip, now, (list, usd) ->
-            val nameOf = ownNameOf(list)
+        return combine(eth, chainInputsOf(id, btcw, tronw, solw), btcw.btcTip, minutes, combine(ownNames, rowUsd, ::Pair)) { e, chains, tip, now, (nameOf, usd) ->
             val chainRows = chains.flatMap { c -> c.activity.filter { it.listed }.map { it to c.rowUi(it, tip, now, nameOf, usd) } }
             RowUi.ordered((e + chainRows).sortedWith(NEWEST_FIRST).map { it.second }).let { rows -> rows.take(maxOf(RECENT_ROWS, rows.count { it.group == RowUi.PENDING })) }
         }
@@ -61,20 +59,20 @@ internal class ActivityRows(
 
     val amountUsd: StateFlow<AmountUsd.Inputs> by lazy {
         savedUsd.filterNotNull()
-            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, savedUsd.value ?: AmountUsd.Inputs(net.showUsd, homeState.display.value, read = false))
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, savedUsd.value ?: AmountUsd.Inputs(net.showUsd, homeState.display.value, read = false, usdSymbol = UsdText.symbol))
     }
 
     val savedUsd: StateFlow<AmountUsd.Inputs?> by lazy {
         combine(market.prices.observeRows(), homeState.display, minutes) { rows, d, now ->
-            AmountUsd.Inputs(net.showUsd, d, UsdPrices.of(rows, now))
+            AmountUsd.Inputs(net.showUsd, d, UsdPrices.of(rows, now), usdSymbol = UsdText.symbol)
         }.distinctUntilChanged()
             .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
     }
 
     internal val rowUsd: kotlinx.coroutines.flow.Flow<AmountUsd.Inputs> get() = savedUsd.filterNotNull()
 
-    private fun ownNameOf(list: List<WalletEntry>): (String) -> String? =
-        { a -> WalletRules.ownWalletAt(a, list)?.name }
+    private val ownNames: kotlinx.coroutines.flow.Flow<(String) -> String?>
+        get() = combine(accounts.walletList, btcw.own) { list, btc -> { a: String -> WalletRules.ownWalletAt(a, list, btc)?.name } }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activityRows: StateFlow<StoreActivityRows> by lazy {
@@ -82,6 +80,11 @@ internal class ActivityRows(
             .flatMapLatest { (id, a) -> accounts.repoFor(id, a).observeActivityRows() }
             .stateIn(scope, SharingStarted.Eagerly, StoreActivityRows())
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun transaction(id: Long): kotlinx.coroutines.flow.Flow<TxRow?> =
+        accounts._wallet.filterNotNull().map { it.id to it.address }.distinctUntilChanged()
+            .flatMapLatest { (w, a) -> accounts.repoFor(w, a).observeTransaction(id) }
 
     val activity: StateFlow<List<TxRow>> by lazy {
         activityRows.map { it.rows }.stateIn(scope, SharingStarted.Eagerly, activityRows.value.rows)
@@ -115,17 +118,15 @@ internal class ActivityRows(
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun assetRowsLive(asset: AssetId?): kotlinx.coroutines.flow.Flow<Pair<Long, ActivityList>> =
         accounts._wallet.filterNotNull().map { it.id to it.address }.distinctUntilChanged().flatMapLatest { (id, a) ->
-            val eth = combine(accounts.repoFor(id, a).observeActivityRows(), liveSync.head, minutes, checkedMsOf(id), combine(accounts.walletList, rowUsd, ::Pair)) { view, h, now, checked, (list, usd) ->
+            val eth = combine(accounts.repoFor(id, a).observeActivityRows(), liveSync.head, minutes, checkedMsOf(id), combine(ownNames, rowUsd, ::Pair)) { view, h, now, checked, (nameOf, usd) ->
                 val all = view.rows
-                val nameOf = ownNameOf(list)
                 val info = VisibleRows.info(all, checked)
                 val shown = VisibleRows.of(all).filter { (asset == null || it.asset.token == asset) && !(it.direction == Direction.IN && it.amount.signum() == 0) }
                     .map { it to RowUi.of(it, h, now, info[it.id], Unsent.of(it, view.withPeers), nameOf, usd) }
                 val hidden = view.hidden.filter { (asset == null || it.row.asset.token == asset) && !(it.row.direction == Direction.IN && it.row.amount.signum() == 0) }.map { it.row to ActivityItems.hiddenRow(RowUi.of(it.row, h, now, nameOf = nameOf, usd = usd)) }
                 shown to hidden
             }
-            combine(eth, chainInputsOf(id, btcw, tronw, solw), btcw.btcTip, minutes, combine(accounts.walletList, rowUsd, ::Pair)) { (e, eHidden), chains, tip, now, (list, usd) ->
-                val nameOf = ownNameOf(list)
+            combine(eth, chainInputsOf(id, btcw, tronw, solw), btcw.btcTip, minutes, combine(ownNames, rowUsd, ::Pair)) { (e, eHidden), chains, tip, now, (nameOf, usd) ->
                 val only = asset
                 fun TxRow.on() = listed && (only == null || this.asset.token == only)
                 val chainRows = chains.flatMap { c -> c.activity.filter { it.on() }.map { it to c.rowUi(it, tip, now, nameOf, usd) } }

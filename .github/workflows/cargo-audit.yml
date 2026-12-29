@@ -24,7 +24,18 @@ jobs:
 
       - name: Install cargo-audit
         working-directory: ${{ runner.temp }}
-        run: cargo install --locked cargo-audit@0.23.0
+        env:
+          CARGO_AUDIT_VERSION: 0.23.0
+          CARGO_AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          set -euo pipefail
+          name="cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}"
+          curl -fsSLo cargo-audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/${name}.tgz"
+          echo "${CARGO_AUDIT_SHA256}  cargo-audit.tgz" | sha256sum -c -
+          mkdir -p bin
+          tar -xzf cargo-audit.tgz --strip-components=1 -C bin "${name}/cargo-audit"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bin/cargo-audit audit --version
 
       - name: cargo audit
         working-directory: ${{ runner.temp }}

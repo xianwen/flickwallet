@@ -1,11 +1,14 @@
 package app.flickwallet.fee
 
+import app.flickwallet.model.AppText
+import app.flickwallet.R
 import java.math.BigInteger
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.store.Direction
 import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.TxStatus
 import app.flickwallet.model.SendText
+import app.flickwallet.model.UsdText
 
 enum class FeeRowStyle {
     Split,
@@ -14,16 +17,16 @@ enum class FeeRowStyle {
 object TxFee {
     data class Shown(val label: String, val units: BigInteger?)
 
-    const val NOT_KNOWN = "Not known yet"
+    val NOT_KNOWN: String get() = AppText(R.string.fee_not_known)
 
     private const val NB = ' '
 
     private val FIT_LABEL: String get() = SendText.ESTIMATED_FEE
-    private const val FIT_VALUE_ETH = "0.000000${NB}ETH (<${NB}\$99.99)"
+    private val FIT_VALUE_ETH: String get() = "0.000000${NB}ETH (<${NB}${UsdText.symbol}99.99)"
 
-    private const val FIT_VALUE_TRX = "999.99${NB}TRX (\$999.99)"
+    private val FIT_VALUE_TRX: String get() = "999.99${NB}TRX (${UsdText.symbol}999.99)"
 
-    private const val FIT_VALUE_BTC = "0.0000${NB}0000${NB}BTC (\$99.99)"
+    private val FIT_VALUE_BTC: String get() = "0.0000${NB}0000${NB}BTC (${UsdText.symbol}99.99)"
 
     fun of(t: TxRow): Shown? {
         if (t.direction != Direction.OUT || t.error == TxRow.NOT_SENDER) return null
@@ -43,7 +46,7 @@ object TxFee {
         FeeAsset.BTC -> FIT_LABEL to FIT_VALUE_BTC
         FeeAsset.ETH -> FIT_LABEL to FIT_VALUE_ETH
         FeeAsset.TRX -> FIT_LABEL to FIT_VALUE_TRX
-        FeeAsset.SOL -> FIT_LABEL to "0.000006${NB}SOL (\$0.01)"
+        FeeAsset.SOL -> FIT_LABEL to "0.000006${NB}SOL (${UsdText.symbol}0.01)"
     }
 
     fun text(t: TxRow, prices: FeePrices, showUsd: Boolean): FeeRowText? {
@@ -56,7 +59,7 @@ object TxFee {
 data class FeeRowText(val label: String, val value: String, val suffix: String?, val stateSpoken: String, val suffixSpoken: String?) {
     companion object {
         fun of(label: String, fee: FeeDisplay?): FeeRowText =
-            if (fee == null) FeeRowText(label, TxFee.NOT_KNOWN, null, "$label, not known yet", null)
+            if (fee == null) FeeRowText(label, TxFee.NOT_KNOWN, null, AppText(R.string.fee_not_known_spoken, label), null)
             else FeeRowText(label, fee.native.replace(' ', ' '), fee.usd, "$label, ${fee.nativeSpoken}", fee.dollarsSpoken)
     }
 }

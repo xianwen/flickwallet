@@ -1,19 +1,20 @@
 package app.flickwallet.model
 
 
+import app.flickwallet.R
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.store.TxRow
 import app.flickwallet.ui.shortAddress
 object TxDetailText {
-    const val SHOW_ADDRESS = "Show full address"
-    const val HIDE_ADDRESS = "Hide full address"
-    const val SHOW_TX = "Show full transaction ID"
-    const val HIDE_TX = "Hide full transaction ID"
-    const val COLLAPSED = "Collapsed"
-    const val EXPANDED = "Expanded"
-    const val COPY_ADDRESS = "Copy full address"
-    const val COPY_TX = "Copy transaction ID"
-    const val TX_LABEL = "Transaction ID"
+    val SHOW_ADDRESS: String get() = AppText(R.string.detail_show_address)
+    val HIDE_ADDRESS: String get() = AppText(R.string.detail_hide_address)
+    val SHOW_TX: String get() = AppText(R.string.detail_show_tx)
+    val HIDE_TX: String get() = AppText(R.string.detail_hide_tx)
+    val COLLAPSED: String get() = AppText(R.string.state_collapsed)
+    val EXPANDED: String get() = AppText(R.string.state_expanded)
+    val COPY_ADDRESS: String get() = AppText(R.string.detail_copy_address)
+    val COPY_TX: String get() = AppText(R.string.detail_copy_tx)
+    val TX_LABEL: String get() = AppText(R.string.detail_tx_label)
 
     const val MAX_COLUMNS = 4
 
@@ -29,13 +30,13 @@ object TxDetailText {
     fun spell(s: String): String = s.toCharArray().joinToString(" ")
 
     fun spokenShort(v: String): String = short(v).let { s ->
-        if (s == v) spell(v) else "${spell(s.substringBefore('…'))}, ending ${spell(s.substringAfter('…'))}"
+        if (s == v) spell(v) else AppText(R.string.detail_short_spoken, spell(s.substringBefore('…')), spell(s.substringAfter('…')))
     }
 
     fun spokenFull(v: String): String = groups(v).joinToString(", ") { spell(it) }
 
     fun recipient(label: String, ownName: String?, address: String, expanded: Boolean): String =
-        "$label, " + (if (ownName != null) "your wallet, $ownName, " else "") +
+        "$label, " + (if (ownName != null) AppText(R.string.detail_your_wallet, ownName) + ", " else "") +
             (if (expanded) spokenFull(address) else spokenShort(address))
 
     fun txValue(hash: String, expanded: Boolean): String = if (expanded) spokenFull(hash) else spokenShort(hash)

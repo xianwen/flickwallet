@@ -418,6 +418,37 @@ internal object Schema {
                 )
                 SELECT r.n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY at, id) AS n FROM a) r WHERE r.id = wallet_group.id)""",
         ),
+        listOf(
+            "ALTER TABLE asset_pref ADD COLUMN show_zero INTEGER NOT NULL DEFAULT 0",
+        ),
+        listOf(
+            "ALTER TABLE notified ADD COLUMN pending INTEGER NOT NULL DEFAULT 0",
+            """INSERT OR IGNORE INTO notified (wallet_id, key, block, at)
+                SELECT n.wallet_id, t.asset || ':' || t.hash || ':' || t.direction, n.block, n.at
+                FROM notified n JOIN tx t ON t.wallet_id = n.wallet_id AND n.key = t.asset || ':' || t.hash || ':' || t.log_index""",
+            "DELETE FROM notified WHERE key NOT LIKE '%:IN' AND key NOT LIKE '%:OUT'",
+            """INSERT OR IGNORE INTO notified (wallet_id, key, block, at)
+                SELECT wallet_id, asset || ':' || hash || ':OUT', block, updated_at FROM tx
+                WHERE direction = 'OUT' AND status IN ('CONFIRMED', 'FINAL', 'FAILED')""",
+        ),
+        listOf(
+            "ALTER TABLE btc_scan ADD COLUMN receive_cursor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE btc_scan ADD COLUMN receive_address TEXT",
+            "ALTER TABLE btc_scan ADD COLUMN shown_receive TEXT NOT NULL DEFAULT ''",
+            """CREATE TABLE btc_address (
+                wallet_id INTEGER NOT NULL,
+                branch INTEGER NOT NULL,
+                idx INTEGER NOT NULL,
+                address TEXT NOT NULL,
+                PRIMARY KEY (wallet_id, branch, idx)
+            )""",
+            "CREATE INDEX btc_address_by_address ON btc_address (address)",
+            "CREATE VIEW IF NOT EXISTS btc_own AS SELECT wallet_id, address FROM btc_address UNION SELECT id, btc_address FROM wallets WHERE btc_address IS NOT NULL",
+        ),
+        listOf(
+            "ALTER TABLE wallets ADD COLUMN name_n INTEGER",
+            "ALTER TABLE wallet_group ADD COLUMN name_n INTEGER",
+        ),
     )
 
     val VERSION: Int get() = MIGRATIONS.size

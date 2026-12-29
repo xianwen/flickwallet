@@ -104,7 +104,9 @@ object ImportTags {
     const val MESSAGE = "import-message"
     const val COUNTER = "import-counter"
     const val STRIP = "import-strip"
-    const val BUTTON = "import-button"
+    const val PASTE = "import-paste"
+    const val ADD_ACCOUNT = "import-add-account"
+    const val IMPORT = "import-import"
     const val SCROLL = "import-scroll"
 
     fun chip(i: Int) = "${PhraseTags.PREFIX}import-chip:$i"
@@ -130,7 +132,7 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
     LaunchedEffect(Unit) { wordlist.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { FlickCore.wordlist } }
     val wordSet = remember(wordlist.value) { wordlist.value.toHashSet() }
     val parsed = remember(field.text, wordSet) { ImportPhrase.parse(field.text, wordSet) }
-    val groups by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groups by model.walletGroups.collectAsStateWithLifecycle()
 
     var checked by remember { mutableStateOf<Pair<List<String>, AppModel.PhraseState>?>(null) }
     LaunchedEffect(parsed.counted, parsed.ready) {
@@ -241,7 +243,7 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
             )
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = if (focused) 8.dp else 16.dp)) {
-            val bm = Modifier.fillMaxWidth().testTag(ImportTags.BUTTON)
+            val bm = Modifier.fillMaxWidth()
             when {
                 field.text.isEmpty() -> PrimaryButton(stringResource(R.string.action_paste), {
                     val cm = activity.getSystemService(ClipboardManager::class.java)
@@ -249,9 +251,9 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
                     val v = ImportPhrase.pasted(clip)
                     field = v
                     model.notePastedPhrase(v.text)
-                }, bm, icon = Icons.Paste)
-                duplicate?.groupId != null -> PrimaryButton(stringResource(R.string.import_add_account), { addAccount(duplicate.groupId!!) }, bm, enabled = !busy)
-                else -> PrimaryButton(stringResource(R.string.import_import), { doImport() }, bm, enabled = state == AppModel.PhraseState.Valid && !busy && !importing)
+                }, bm.testTag(ImportTags.PASTE), icon = Icons.Paste)
+                duplicate?.groupId != null -> PrimaryButton(stringResource(R.string.import_add_account), { addAccount(duplicate.groupId!!) }, bm.testTag(ImportTags.ADD_ACCOUNT), enabled = !busy)
+                else -> PrimaryButton(stringResource(R.string.import_import), { doImport() }, bm.testTag(ImportTags.IMPORT), enabled = state == AppModel.PhraseState.Valid && !busy && !importing)
             }
         }
         if (focused) {

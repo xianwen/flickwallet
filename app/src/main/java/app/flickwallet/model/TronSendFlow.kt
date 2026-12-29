@@ -171,7 +171,7 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
         get() {
             if (recipient == null || amount == null) return null
             val r = current()?.forAmount as? PlanResult.Refused ?: return null
-            return SendWords.of(r.reason)
+            return r.refusal.text()
         }
 
     fun max() {

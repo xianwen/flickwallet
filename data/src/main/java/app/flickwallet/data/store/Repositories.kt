@@ -73,12 +73,11 @@ class WalletRepository(
             val own = HashSet<String>().apply { if (address.isNotEmpty()) add(address) }
             own += list("SELECT address FROM account_key WHERE chain = ?", arrayOf(chain.name))
             own += list("SELECT DISTINCT address FROM balance WHERE asset IN $assets AND address <> ''", null)
-            val column = when (chain) {
-                ChainKind.ETH -> "address"
-                ChainKind.BTC -> "btc_address"
-                ChainKind.SOLANA, ChainKind.TRON -> null
+            when (chain) {
+                ChainKind.ETH -> own += list("SELECT address FROM wallets WHERE address IS NOT NULL", null)
+                ChainKind.BTC -> own += Wallets.btcOwners(db).keys
+                ChainKind.SOLANA, ChainKind.TRON -> Unit
             }
-            column?.let { col -> own += list("SELECT $col FROM wallets WHERE $col IS NOT NULL", null) }
             return SpamRules.Refs.of(chain, paid, own, unproven)
         }
 
@@ -98,7 +97,9 @@ class WalletRepository(
         const val META_GAP_BS_FROM = "hist_gap_bs_from"
 
         const val META_GAP_BS_FAILS = "hist_gap_bs_fails"
-        private val PER_WALLET = setOf("logs_scanned_to", "last_checked_ms", "last_finality_check", META_REJECTED_HORIZON, META_KEY_INVALIDATED, META_DEAD_HORIZON, "btc_scan_progress")
+        const val META_BTC_PENDING_LISTED_BY = "btc_pending_listed_by"
+
+        private val PER_WALLET = setOf("logs_scanned_to", "last_checked_ms", "last_finality_check", META_REJECTED_HORIZON, META_KEY_INVALIDATED, META_DEAD_HORIZON, "btc_scan_progress", META_BTC_PENDING_LISTED_BY)
 
         private const val SKIP_CAP = 400
 
@@ -155,13 +156,16 @@ class WalletRepository(
             put("address", address)
             put("created_block", createdBlock)
             put("created_at", nowMs)
-            if (name != null) put("name", name)
+            if (name != null) { put("name", name); putNull("name_n") }
             if (phraseId != null) put("phrase_id", phraseId)
         }
         if (db.update("wallets", values, "id = $walletId", null) == 0) {
             values.put("id", walletId)
             values.put("position", walletId)
-            if (name == null) values.put("name", WalletRules.defaultAccountName(accountIndex))
+            if (name == null) {
+                values.put("name", WalletRules.defaultAccountName(accountIndex))
+                values.put("name_n", (accountIndex ?: 0) + 1)
+            }
             db.insertOrThrow("wallets", null, values)
             db.execSQL(
                 "INSERT OR REPLACE INTO meta (key, value) SELECT 'next_wallet_id', CAST(MAX(COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'next_wallet_id'), 1), ?) AS TEXT)",
@@ -660,6 +664,10 @@ class WalletRepository(
 
     fun observeActivity(limit: Int = 200): Flow<List<TxRow>> = store.observe(setOf(Table.TX), walletId) { db -> readActivity(db, limit).rows }
 
+    fun observeTransaction(id: Long): Flow<TxRow?> = store.observe(setOf(Table.TX), walletId) { db ->
+        db.rawQuery("SELECT * FROM tx WHERE wallet_id = $walletId AND id = ?", arrayOf(id.toString())).use { c -> c.rows().firstOrNull() }
+    }
+
     fun observeActivityRows(limit: Int = 200): Flow<ActivityRows> = store.observe(setOf(Table.TX), walletId) { db ->
         val read = readActivity(db, limit)
         val rows = read.rows
@@ -1028,6 +1036,20 @@ class WalletRepository(
         }
     }
 
+    suspend fun hasRows(hash: String): Boolean = store.read { db ->
+        db.rawQuery("SELECT 1 FROM tx WHERE $w AND hash = ? LIMIT 1", arrayOf(hash)).use { it.moveToFirst() }
+    }
+
+    suspend fun metaPrefixed(prefix: String): Map<String, String> {
+        require(prefix.isNotEmpty() && perWallet(prefix)) { "only per-wallet keys" }
+        return store.read { db ->
+            val out = LinkedHashMap<String, String>()
+            db.rawQuery("SELECT key, value FROM wallet_meta WHERE $w AND substr(key, 1, ${prefix.length}) = ?", arrayOf(prefix))
+                .use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getString(1) }
+            out
+        }
+    }
+
     suspend fun historyFirst(net: EthNetwork) = store.read { db -> readHistoryFirst(db, net) }
 
     private fun readHistoryFirst(db: SQLiteDatabase, net: EthNetwork): HistoryFirstState {
@@ -1090,10 +1112,6 @@ class WalletRepository(
                     )
                 }
             }
-            val seen = rows.map { it.hash }.toSet()
-            db.rawQuery("SELECT hash FROM tx WHERE $w AND asset = 'BTC' AND direction = 'IN' AND status = 'PENDING'", null).use { c ->
-                buildList { while (c.moveToNext()) add(c.getString(0)) }
-            }.filter { it !in seen }.forEach { db.delete("tx", "$w AND hash = ? AND direction = 'IN'", arrayOf(it)) }
             db.insertWithOnConflict(
                 "balance", null,
                 ContentValues().apply {
@@ -1118,6 +1136,17 @@ class WalletRepository(
             )
             Saved(Disposition.WRITTEN, null)
         }
+    }
+
+    suspend fun btcPendingUnsigned(): List<String> = store.read { db ->
+        db.rawQuery("SELECT DISTINCT hash FROM tx WHERE $w AND asset = 'BTC' AND status = 'PENDING' AND raw IS NULL", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+    }
+
+    suspend fun removeBtcPending(hashes: Collection<String>) = store.write(setOf(Table.TX), walletId) { db ->
+        if (removed) return@write
+        for (h in hashes) db.delete("tx", "$w AND asset = 'BTC' AND hash = ? AND status = 'PENDING' AND raw IS NULL", arrayOf(h))
     }
 
     suspend fun insertBtcSigned(row: TxRow) = store.write(setOf(Table.TX), walletId) { db ->
@@ -1209,6 +1238,24 @@ class WalletRepository(
 
     internal suspend fun mergeTransfers(pages: List<TronSync.Transfers>) {
         saveTronHistory(pages.flatMap { it.rows })
+        removeTronOrphans(pages)
+    }
+
+    private suspend fun removeTronOrphans(pages: List<TronSync.Transfers>) {
+        val read = pages.filter { it.solidMs != null && it.coversMs != null }
+        if (read.isEmpty()) return
+        store.write(setOf(Table.TX), walletId) { db ->
+            if (removed || !currentTronKey(db)) return@write
+            for (p in read) {
+                val covers = p.coversMs!!
+                val listed = p.rows.map { it.hash }.toSet() + p.skippedTxids
+                val orphans = db.rawQuery(
+                    "SELECT hash FROM tx WHERE $w AND asset = ? AND status = 'PENDING' AND raw IS NULL AND log_index = ? AND block_time > ? AND block_time < ? AND block_time <= ?",
+                    arrayOf(p.asset.name, TronSync.HISTORY_LOG_INDEX.toString(), covers.first.toString(), covers.last.toString(), p.solidMs!!.toString()),
+                ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }.filter { it !in listed }
+                for (h in orphans) db.delete("tx", "$w AND asset = ? AND hash = ? AND status = 'PENDING' AND raw IS NULL", arrayOf(p.asset.name, h))
+            }
+        }
     }
 
     internal suspend fun applyPage(delta: HistoryDelta<WalletRepository, TronSync.Transfers>) {
@@ -1318,6 +1365,18 @@ class WalletRepository(
                 if (signed != true && SpamRules.dropAtWrite(row)) continue
                 if (signed != true && db.insertWithOnConflict("tx", null, row.toValues(), SQLiteDatabase.CONFLICT_IGNORE) != -1L) continue
                 val key = arrayOf(row.hash, at.toString(), row.direction.name, row.asset.name)
+                if (signed != true && row.status != TxStatus.PENDING) {
+                    db.update(
+                        "tx",
+                        ContentValues().apply {
+                            put("status", row.status.name)
+                            put("block", row.block)
+                            put("block_time", row.blockTime)
+                            put("updated_at", row.updatedAt)
+                        },
+                        "$w AND hash = ? AND log_index = ? AND direction = ? AND asset = ? AND status = 'PENDING' AND raw IS NULL", key,
+                    )
+                }
                 row.fee?.let { fee -> db.update("tx", ContentValues().apply { put("fee", fee.toString()) }, "$w AND hash = ? AND log_index = ? AND direction = ? AND asset = ? AND fee IS NULL", key) }
             }
             for (r in balances) {

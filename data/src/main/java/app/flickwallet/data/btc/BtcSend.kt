@@ -15,6 +15,7 @@ import app.flickwallet.data.send.CheckedTx
 import app.flickwallet.data.send.PlanResult
 import app.flickwallet.data.send.SendAdapter
 import app.flickwallet.data.send.SendPlan
+import app.flickwallet.data.send.SendRefusal
 import app.flickwallet.data.send.Validity
 import app.flickwallet.data.store.WalletEntry
 
@@ -45,7 +46,7 @@ data class BtcSendPlan(
 
     companion object {
         fun plan(entry: WalletEntry, network: Network, spendable: BtcSpendable, to: String, amountSat: Long?, rateSatVb: Long): PlanResult<BtcSendPlan> {
-            val xpub = entry.btcXpub ?: return PlanResult.Refused("no Bitcoin key")
+            val xpub = entry.btcXpub ?: return PlanResult.Refused(SendRefusal.NoBitcoinKey)
             val utxos = spendable.coins.map { BtcUtxo(it.txid, it.vout, it.valueSat, it.change, it.index) }
             return try {
                 val p = FlickCore.btcPlan(network, utxos, to, amountSat, rateSatVb)

@@ -36,11 +36,16 @@ sealed interface PlanResult<out P : SendPlan> {
     data class Ok<P : SendPlan>(val plan: P) : PlanResult<P>
 
     data class Refused(
-        val reason: String,
+        val refusal: SendRefusal,
         val cause: Throwable? = null,
         val setupCost: BigInteger? = null,
         val retryable: Boolean = false,
-    ) : PlanResult<Nothing>
+    ) : PlanResult<Nothing> {
+        constructor(reason: String, cause: Throwable? = null, setupCost: BigInteger? = null, retryable: Boolean = false) :
+            this(SendRefusal.AsGiven(reason), cause, setupCost, retryable)
+
+        val reason: String get() = (refusal as? SendRefusal.AsGiven)?.text ?: refusal.toString()
+    }
 }
 
 enum class NothingSentReason {

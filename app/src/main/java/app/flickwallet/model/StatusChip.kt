@@ -12,18 +12,21 @@ data class StatusChip(
     val words: String,
     val arc: Boolean = false,
     val said: String? = null,
+    val chains: List<ChainKind> = emptyList(),
 ) {
     enum class Mark { OFFLINE, NETWORKS }
+
+    val isCount: Boolean get() = mark == Mark.NETWORKS && chains.size > StatusChips.MAX_NAMES
 
     val spoken: String get() {
         said?.let { return it }
         val base = when (mark) {
             null -> return StatusChips.REFRESHING
-            Mark.OFFLINE -> "${StatusChips.OFFLINE}. Showing saved amounts"
-            Mark.NETWORKS -> if (StatusChips.isCount(words)) "$words. Showing saved amounts"
-                else "$words. Showing saved ${words.removeSuffix(" offline").replace(", ", " and ")} amounts"
+            Mark.OFFLINE -> AppText(R.string.chip_offline_spoken)
+            Mark.NETWORKS -> if (isCount || chains.isEmpty()) AppText(R.string.chip_count_spoken, words)
+                else AppText(R.string.chip_networks_spoken, words, StatusChips.joined(chains))
         }
-        return if (arc) "$base. Trying again" else base
+        return if (arc) AppText(R.string.chip_trying_again, base) else base
     }
 
     fun withArc(on: Boolean): StatusChip? = if (mark == null && !on) null else copy(arc = on)
@@ -38,12 +41,12 @@ enum class ChipPlace {
 }
 
 object StatusChips {
-    const val OFFLINE = "Offline"
-    const val REFRESHING = "Refreshing"
-    const val CHECKED = "Checked"
-    const val SERVERS = "Servers"
-    const val REFRESH = "Refresh"
-    const val REFRESHED = "Refreshed"
+    val OFFLINE: String get() = AppText(R.string.chip_offline)
+    val REFRESHING: String get() = AppText(R.string.chip_refreshing)
+    val CHECKED: String get() = AppText(R.string.chip_checked)
+    val SERVERS: String get() = AppText(R.string.servers_title)
+    val REFRESH: String get() = AppText(R.string.chip_refresh)
+    val REFRESHED: String get() = AppText(R.string.chip_refreshed)
 
     const val ARC_MIN_MS = 600L
 
@@ -58,7 +61,15 @@ object StatusChips {
         ChainKind.TRON -> "Tron"
     }
 
-    fun isCount(words: String): Boolean = words.endsWith(" networks offline")
+    fun joined(chains: List<ChainKind>): String {
+        val n = ORDER.filter { it in chains }.map { name(it) }
+        return if (n.size <= 1) n.firstOrNull().orEmpty() else AppText(R.string.list_and, n.dropLast(1).joinToString(", "), n.last())
+    }
+
+    fun networks(failed: List<ChainKind>): StatusChip {
+        val named = ORDER.filter { it in failed }
+        return StatusChip(StatusChip.Mark.NETWORKS, names(named), chains = named)
+    }
 
     fun inScope(verdict: WalletVerdict, scope: Collection<ChainKind>?): List<ChainKind> =
         ORDER.filter { c -> verdict.of(c) != null && (scope == null || c in scope) }
@@ -86,7 +97,7 @@ object StatusChips {
                 val failed = chains.filter { verdict.of(it)!!.net == Net.FAILED }
                 val base = when {
                     offline -> StatusChip(StatusChip.Mark.OFFLINE, OFFLINE)
-                    failed.isNotEmpty() -> StatusChip(StatusChip.Mark.NETWORKS, names(failed))
+                    failed.isNotEmpty() -> networks(failed)
                     else -> null
                 }
                 val refreshing = chains.any { verdict.of(it)!!.refreshing }
@@ -101,13 +112,14 @@ object StatusChips {
 
     private fun unreachable(offline: Boolean, c: ChainKind) =
         if (offline) sendOffline()
-        else StatusChip(StatusChip.Mark.NETWORKS, AppText(R.string.chip_network_offline, name(c)), said = AppText(R.string.chip_network_offline_spoken, name(c)))
+        else StatusChip(StatusChip.Mark.NETWORKS, AppText(R.string.chip_network_offline, name(c)), said = AppText(R.string.chip_network_offline_spoken, name(c)), chains = listOf(c))
 
     private fun sendOffline() = StatusChip(StatusChip.Mark.OFFLINE, AppText(R.string.chip_offline), said = AppText(R.string.chip_offline_spoken))
 
     fun names(chains: List<ChainKind>): String {
         val named = ORDER.filter { it in chains }
-        return if (named.size > MAX_NAMES) "${named.size} networks offline" else named.joinToString(", ") { name(it) } + " offline"
+        return if (named.size > MAX_NAMES) AppText(R.string.chip_networks_count, named.size)
+        else AppText(R.string.chip_network_offline, named.joinToString(", ") { name(it) })
     }
 
     fun sendAnnouncement(chip: StatusChip?, chain: ChainKind): String =
@@ -174,7 +186,7 @@ data class StatusSheet(
 
 object SheetTime {
     private val MINUTES = DateTimeFormatter.ofPattern("HH:mm")
-    private val DAY = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
+    private val DAY get() = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.getDefault())
 
     fun text(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val t = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)

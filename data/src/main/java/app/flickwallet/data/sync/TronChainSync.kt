@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import app.flickwallet.data.chain.tron.TronSync
+import app.flickwallet.data.diag.Diag
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.store.WalletEntry
 
@@ -45,7 +46,8 @@ class TronChainSync internal constructor(
                     if (order.current()) tron.backfillSenders(wallet.id)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    if (Diag.on) Diag.trace("tron backfill-senders failed (${e.javaClass.simpleName}); next read retries")
                 }
             }
             return tip

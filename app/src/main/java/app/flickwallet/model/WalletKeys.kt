@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import android.app.Activity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,11 +69,11 @@ internal class WalletKeys(
     suspend fun rekey(activity: Activity, phrase: String): String? = keyLock.withLock { rekeyLocked(activity, phrase) }
 
     private suspend fun rekeyLocked(activity: Activity, phrase: String): String? {
-        val w = accounts._wallet.value ?: return "No wallet."
+        val w = accounts._wallet.value ?: return AppText(R.string.rekey_no_wallet)
         val secret = try {
-            withContext(Dispatchers.Default) { FlickCore.importPhrase(phrase) }
+            withOwned(WalletSecret::close, Dispatchers.Default) { FlickCore.importPhrase(phrase) }
         } catch (_: CoreFailure) {
-            return "These words don't form a valid phrase. Check the order and spelling."
+            return AppText(R.string.rekey_invalid_phrase)
         }
         secret.use { s ->
             val (phraseId, own) = withContext(Dispatchers.Default) {
@@ -81,7 +82,7 @@ internal class WalletKeys(
             }
             val match = if (w.phraseId != null) phraseId.equals(w.phraseId, ignoreCase = true) else own.equals(w.address, ignoreCase = true)
             if (!match) {
-                return "This phrase is for a different wallet. Enter the 12 or 24 words you wrote down for this one."
+                return AppText(R.string.rekey_other_wallet)
             }
             if (w.phraseId == null) accounts.wallets.setPhraseId(w.id, phraseId)
             val others = withContext(Dispatchers.Default) {
@@ -98,7 +99,7 @@ internal class WalletKeys(
                     .map { accounts.vaultIds[it] ?: it }.distinct()
                     .filter { auth.gate.vault.seedStatus(it) != PinVault.SeedStatus.CURRENT }
             }
-            val key = if (targets.isEmpty()) null else auth.gate.unlock("Turn on Send") ?: return "Not saved. Try again."
+            val key = if (targets.isEmpty()) null else auth.gate.unlock(AppText(R.string.rekey_turn_on_send)) ?: return AppText(R.string.rekey_not_saved_retry)
             if (key != null) try {
                 withContext(Dispatchers.IO) {
                     for (v in targets) {
@@ -108,7 +109,7 @@ internal class WalletKeys(
                     auth.gate.vault.pruneOldVaults()
                 }
             } catch (e: Exception) {
-                return "Not saved. Free up storage."
+                return AppText(R.string.rekey_not_saved_storage)
             } finally {
                 key.close()
             }
@@ -121,12 +122,12 @@ internal class WalletKeys(
     }
 
     suspend fun useOldPin(): String? {
-        val old = auth.gate.request(PadRequest(PadKind.OLD_PIN, "Use old PIN")) ?: return "cancelled"
+        val old = auth.gate.request(PadRequest(PadKind.OLD_PIN, AppText(R.string.pin_use_old))) ?: return "cancelled"
         try {
-            val current = auth.gate.unlock("Turn on Send") ?: return "cancelled"
+            val current = auth.gate.unlock(AppText(R.string.rekey_turn_on_send)) ?: return "cancelled"
             current.use { c -> withContext(Dispatchers.IO) { auth.gate.vault.moveOldVault(old, c) } }
         } catch (e: Exception) {
-            return "Not saved. Free up storage."
+            return AppText(R.string.rekey_not_saved_storage)
         } finally {
             old.close()
         }
@@ -159,7 +160,7 @@ internal class WalletKeys(
         if (groupId != null && w == null) return PhraseReveal.Failed(PhraseReveal.NOT_SHOWN)
         val id = w?.id ?: accounts.activeId
         val secret = try {
-            auth.gate.openSecret(id, "Show recovery phrase", subtitle)
+            auth.gate.openSecret(id, AppText(R.string.phrase_show_title), subtitle)
         } catch (_: VaultException) {
             val vaultId = accounts.vaultIds[id] ?: id
             goneVaults += vaultId
@@ -167,8 +168,8 @@ internal class WalletKeys(
                 .forEach { e -> runCatching { accounts.repoFor(e.id, e.address).putMeta(WalletRepository.META_KEY_INVALIDATED, "1") } }
             loadKeyFlag()
             val hidden = w != null && accounts._walletList.value.firstOrNull { it.id == w.id }?.hidden == true
-            val why = if (auth.gate.stranded(id)) SendReasons.KEY_OLD_PIN else SendReasons.KEY_CHANGED
-            return if (hidden) PhraseReveal.Failed("$why.") else PhraseReveal.KeyChanged(w?.id)
+            val why = if (auth.gate.stranded(id)) SendReason.KEY_OLD_PIN else SendReason.KEY_CHANGED
+            return if (hidden) PhraseReveal.Failed(SendReasons.line(why)) else PhraseReveal.KeyChanged(w?.id)
         } ?: return PhraseReveal.Cancelled
         return withContext(Dispatchers.Default) {
             secret.use { secret ->

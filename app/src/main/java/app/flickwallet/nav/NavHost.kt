@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,7 +38,10 @@ private val StdDecel = CubicBezierEasing(0f, 0f, 0f, 1f)
 
 @Composable
 fun NavHost(nav: Nav, onIdle: (Boolean) -> Unit, content: @Composable (Route) -> Unit) {
-    remember(nav) { nav.animationsOn = { ValueAnimator.areAnimatorsEnabled() }; Unit }
+    DisposableEffect(nav) {
+        nav.animationsOn = { ValueAnimator.areAnimatorsEnabled() }
+        onDispose { }
+    }
     val tr = nav.transition
     val holder = rememberSaveableStateHolder()
     val known = remember { HashSet<String>() }
@@ -77,7 +82,7 @@ fun NavHost(nav: Nav, onIdle: (Boolean) -> Unit, content: @Composable (Route) ->
                 Box(
                     Modifier.fillMaxSize()
                         .graphicsLayer { motion(tr.motion, progress.value, isLeaving, originId?.let(RowOrigins::of), slidePx) }
-                        .then(if (isLeaving) LeavingModifier else Modifier),
+                        .then(if (isLeaving) LeavingModifier else Modifier.testTag(ScreenTags.of(route))),
                 ) {
                     CompositionLocalProvider(LocalLeaving provides isLeaving) {
                         holder.SaveableStateProvider(k) { content(route) }
@@ -86,6 +91,16 @@ fun NavHost(nav: Nav, onIdle: (Boolean) -> Unit, content: @Composable (Route) ->
             }
         }
     }
+}
+
+object ScreenTags {
+    const val LOCKED = "screen:Locked"
+
+    fun of(route: Route): String = of(route.javaClass)
+
+    fun of(kind: Class<out Route>): String = "screen:" + kind.simpleName
+
+    fun isScreen(tag: String?): Boolean = tag?.startsWith("screen:") == true
 }
 
 private val LeavingModifier = Modifier

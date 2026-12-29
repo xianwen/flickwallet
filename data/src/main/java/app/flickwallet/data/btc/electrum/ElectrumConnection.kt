@@ -33,6 +33,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import app.flickwallet.data.diag.Diag
 import app.flickwallet.data.json.JsonValue
 import okhttp3.internal.tls.OkHostnameVerifier
 
@@ -476,6 +477,7 @@ internal class RecordingTrustManager(private val pin: String?, private val deleg
 internal inline fun quietly(block: () -> Unit) {
     try {
         block()
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        if (Diag.on) Diag.trace("electrum close or listener failed (${e.javaClass.simpleName})")
     }
 }

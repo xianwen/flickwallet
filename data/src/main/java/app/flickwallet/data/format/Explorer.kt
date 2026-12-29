@@ -59,18 +59,20 @@ class ChainExplorer(
     val shows: (TxStatus, String) -> Boolean,
     val buttonLabel: (Network) -> String,
     val clipLabel: String,
+    val site: (Network) -> String,
 )
 
 object Explorers {
-    private val eth = ChainExplorer(Explorer::txUrl, Explorer::shows, Explorer::buttonLabel, Explorer.CLIP_LABEL)
-    private val btc = ChainExplorer(BtcExplorer::txUrl, BtcExplorer::shows, { BtcExplorer.BUTTON_LABEL }, BtcExplorer.CLIP_LABEL)
+    private val eth = ChainExplorer(Explorer::txUrl, Explorer::shows, Explorer::buttonLabel, Explorer.CLIP_LABEL) { n -> if (n == Network.MAINNET) "Etherscan" else "Sepolia Etherscan" }
+    private val btc = ChainExplorer(BtcExplorer::txUrl, BtcExplorer::shows, { BtcExplorer.BUTTON_LABEL }, BtcExplorer.CLIP_LABEL) { "mempool.space" }
     private val signature = Regex("[1-9A-HJ-NP-Za-km-z]{64,88}")
     private val solana = ChainExplorer(
         { n, id -> if (signature.matches(id)) "https://explorer.solana.com/tx/$id" + if (n == Network.TESTNET) "?cluster=devnet" else "" else null },
         { status, id -> signature.matches(id) && status in listOf(TxStatus.PENDING, TxStatus.CONFIRMED, TxStatus.FINAL, TxStatus.FAILED) },
         { "View on Solana Explorer, opens your browser" }, "Solana Explorer link",
+        { "Solana Explorer" },
     )
-    private val tron = ChainExplorer(TronExplorer::txUrl, TronExplorer::shows, TronExplorer::buttonLabel, TronExplorer.CLIP_LABEL)
+    private val tron = ChainExplorer(TronExplorer::txUrl, TronExplorer::shows, TronExplorer::buttonLabel, TronExplorer.CLIP_LABEL) { n -> if (n == Network.MAINNET) "Tronscan" else "Nile Tronscan" }
 
     fun of(chain: ChainKind): ChainExplorer = when (chain) {
         ChainKind.ETH -> eth

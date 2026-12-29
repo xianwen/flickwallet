@@ -21,6 +21,8 @@ android {
 dependencies {
     implementation(project(":core-rust"))
     testImplementation(libs.junit)
+    testImplementation(project(":sync-runtime", configuration = "testClock"))
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.jna)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)

@@ -1,5 +1,6 @@
 package app.flickwallet
 
+import app.flickwallet.core.security.SecretWipe
 import android.os.Build
 import android.os.Bundle
 import android.os.StrictMode
@@ -15,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,7 +36,7 @@ import app.flickwallet.screens.HomeScreen
 import app.flickwallet.screens.ImportScreen
 import app.flickwallet.screens.ImportConfirmScreen
 import app.flickwallet.screens.LockScreen
-import app.flickwallet.screens.NotYetScreen
+import app.flickwallet.screens.ProvideUiWords
 import app.flickwallet.screens.PhraseViewScreen
 import app.flickwallet.screens.SettingsScreen
 import app.flickwallet.screens.WelcomeScreen
@@ -86,6 +88,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        app.republishNames()
         window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         val startup = app.startup(50)
@@ -100,8 +103,7 @@ class MainActivity : ComponentActivity() {
         val nav = model.navFor(startup) {
             val old = StrictMode.allowThreadDiskReads()
             try {
-                KeyVault.exists(noBackupFilesDir, ActiveWallet.read(getSharedPreferences(FlickApp.PREFS, MODE_PRIVATE))) ||
-                    KeyVault.storedIds(noBackupFilesDir).isNotEmpty()
+                SecretWipe.hasStored(noBackupFilesDir, ActiveWallet.read(getSharedPreferences(FlickApp.PREFS, MODE_PRIVATE)))
             } finally {
                 StrictMode.setThreadPolicy(old)
             }
@@ -111,7 +113,9 @@ class MainActivity : ComponentActivity() {
         applySecure(nav, idle = nav.idle)
         setContent {
             FlickTheme {
-                AppContent(nav, model, this, startup, onLockChange = { runOnUiThread { applySecure(nav, idle = false) } }, onIdle = { idle -> runOnUiThread { applySecure(nav, idle) } })
+                ProvideUiWords {
+                    AppContent(nav, model, this, startup, onLockChange = { runOnUiThread { applySecure(nav, idle = false) } }, onIdle = { idle -> runOnUiThread { applySecure(nav, idle) } })
+                }
             }
         }
         if (savedInstanceState == null) TxNotifier.tapOf(intent, this)?.let(model::openTap)
@@ -191,7 +195,9 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
             return@MainActivity
         }
         if (locked) {
-            LockScreen(model, this@MainActivity)
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.testTag(app.flickwallet.nav.ScreenTags.LOCKED)) {
+                LockScreen(model, this@MainActivity)
+            }
             return@MainActivity
         }
         val pad by model.gate.pad.collectAsStateWithLifecycle()
@@ -213,9 +219,11 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 is Route.Import -> ImportScreen(nav, model, this@MainActivity)
                 Route.ImportConfirm -> ImportConfirmScreen(nav, model)
                 Route.Home -> HomeScreen(nav, model, startup?.snapshot, this@MainActivity)
-                Route.Receive if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, "Receive")
-                is Route.Send if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, "Send")
+                Route.Receive if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, app.flickwallet.model.AppText(R.string.receive))
+                is Route.Send if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, app.flickwallet.model.AppText(R.string.send_title))
                 Route.Receive -> ReceiveListScreen(nav, model)
+                Route.BtcAddresses if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, app.flickwallet.model.AppText(R.string.receive))
+                Route.BtcAddresses -> app.flickwallet.screens.BtcAddressesScreen(nav, model)
                 Route.Settings -> SettingsScreen(nav, model, this@MainActivity)
                 is Route.PhraseView -> PhraseViewScreen(nav, model, this@MainActivity, top.groupId)
                 Route.Assets -> AssetsScreen(nav, model)
@@ -275,7 +283,6 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 is Route.Rename -> RenameScreen(nav, model, top.groupId)
                 Route.EditAccounts -> EditAccountsScreen(nav, model, this@MainActivity)
                 Route.AddWallet -> AddWalletScreen(nav, model, this@MainActivity)
-                else -> NotYetScreen(nav, "Flick Wallet")
             }
         }
         }
@@ -296,12 +303,12 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 model.gate.wrongTries.value = null
             }
         }
-        if (onHome) wrongTries?.let { n ->
-            Snack(
-                "$n wrong PIN tries",
-                androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding()
-                    .padding(start = Shapes.gutter, end = Shapes.gutter, bottom = 96.dp),
-            )
+        if (onHome) app.flickwallet.ui.SnackSlot(
+            wrongTries,
+            androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding()
+                .padding(start = Shapes.gutter, end = Shapes.gutter, bottom = 96.dp),
+        ) { n ->
+            Snack(app.flickwallet.model.AppText(R.string.pin_wrong_tries, n))
         }
         pad?.let { req ->
             androidx.compose.foundation.layout.Box(

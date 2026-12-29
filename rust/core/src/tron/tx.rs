@@ -40,13 +40,8 @@ pub struct Parsed {
 }
 
 fn parse_block_id(num: u64, id: &str) -> Result<([u8; 2], [u8; 8])> {
-    if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(encoding("ref block id must be 64 hex characters"));
-    }
-    let mut bytes = [0u8; 32];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&id[2 * i..2 * i + 2], 16).map_err(|_| encoding("bad ref block id"))?;
-    }
+    let bytes: [u8; 32] =
+        crate::codec::hex_decode(id).ok_or_else(|| encoding("ref block id must be 64 hex characters"))?;
     if bytes[..8] != num.to_be_bytes() {
         return Err(encoding("ref block id does not start with its number"));
     }
@@ -118,6 +113,7 @@ pub fn trc20_transfer(to: &Address, amount: u64) -> Vec<u8> {
     crate::eth::abi::erc20_transfer(&address::evm_bytes(to), &value)
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "capacities of a few hundred bytes")]
 pub fn raw_data(p: &Parsed) -> Vec<u8> {
     #[cfg(test)]
     let faulty = fault::apply(p);
@@ -159,6 +155,7 @@ pub fn txid(raw_data: &[u8]) -> [u8; 32] {
     Sha256::digest(raw_data).into()
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "the recovery id is 0 to 3; capacity from a slice length")]
 pub fn sign(p: &Parsed, key: &SigningKey) -> Result<(String, Vec<u8>)> {
     let raw = raw_data(p);
     let id = txid(&raw);

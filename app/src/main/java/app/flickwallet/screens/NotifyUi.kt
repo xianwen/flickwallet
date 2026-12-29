@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,7 +38,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.notify.NotifyPrefs
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
@@ -133,9 +136,9 @@ internal fun NotificationsRowFor(state: NotifyRow, turnOff: () -> Unit, turnOn: 
     )
 }
 
-internal const val NOTIFICATIONS_TITLE = "Notifications"
+internal val NOTIFICATIONS_TITLE: String get() = AppText(R.string.notify_settings_title)
 
-internal const val NOTIFICATIONS_ANDROID_OFF = "Off in Android settings"
+internal val NOTIFICATIONS_ANDROID_OFF: String get() = AppText(R.string.notify_android_off)
 
 private fun rowOf(c: Context) = NotifyRow.of(
     NotifyPrefs.enabled(c), NotifyPrefs.systemAllowed(c), Build.VERSION.SDK_INT,
@@ -166,11 +169,12 @@ fun NotifyPromptBar(model: AppModel, prompt: NotifyPrompt = rememberNotifyPrompt
 
 @Composable
 internal fun NotifyPromptRow(onTurnOn: () -> Unit, onClose: () -> Unit) =
-    HomePromptRow("Get notified when money arrives", "Turn on", "Turn on notifications", onTurnOn, onClose)
+    HomePromptRow(stringResource(R.string.notify_prompt), stringResource(R.string.notify_turn_on), stringResource(R.string.notify_turn_on_spoken), onTurnOn, onClose)
 
 @Composable
 internal fun HomePromptRow(text: String, action: String, actionSpoken: String, onAction: () -> Unit, onClose: () -> Unit) {
     val c = colors
+    val close = stringResource(R.string.action_close)
     Row(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(16.dp)).background(c.raised).border(1.dp, c.line, RoundedCornerShape(16.dp))
@@ -186,7 +190,7 @@ internal fun HomePromptRow(text: String, action: String, actionSpoken: String, o
         ) { Txt(action, T.ui, c.accentText) }
         Box(
             Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClose)
-                .semantics { contentDescription = "Close"; role = Role.Button },
+                .semantics { contentDescription = close; role = Role.Button },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Close, c.ink2, 20.dp) }
     }

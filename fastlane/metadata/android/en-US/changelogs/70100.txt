@@ -1,0 +1,5 @@
+- Bitcoin addresses list on Receive, with a QR code per address.
+- Home hides zero balances behind an arrow in the Assets header.
+- Bitcoin shows Pending, 1 conf and 2 confs.
+- Notifications for every new transaction.
+- Solana history no longer stops on newer transactions.

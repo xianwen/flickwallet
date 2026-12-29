@@ -1,0 +1,3 @@
+Snackbars slide in and out.
+More text in Spanish and Brazilian Portuguese.
+One unreadable history item no longer blocks a chain's history.

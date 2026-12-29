@@ -35,34 +35,60 @@ fn hrp_expand(hrp: &str) -> Vec<u8> {
     v
 }
 
-fn convert_bits(data: &[u8], from: u32, to: u32, pad: bool) -> Option<Vec<u8>> {
+#[expect(clippy::arithmetic_side_effects, reason = "bits stays below 13; capacity from a slice length")]
+fn to_base32(data: &[u8]) -> Vec<u8> {
     let (mut acc, mut bits) = (0u32, 0u32);
-    let maxv = (1u32 << to) - 1;
-    let mut out = Vec::with_capacity(data.len() * from as usize / to as usize + 1);
+    let mut out = Vec::with_capacity(data.len() / 5 * 8 + 8);
     for &v in data {
-        if (v as u32) >> from != 0 {
-            return None;
-        }
-        acc = (acc << from) | v as u32;
-        bits += from;
-        while bits >= to {
-            bits -= to;
-            out.push(((acc >> bits) & maxv) as u8);
+        acc = (acc << 8) | u32::from(v);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(((acc >> bits) & 31) as u8);
         }
     }
-    if pad {
-        if bits > 0 {
-            out.push(((acc << (to - bits)) & maxv) as u8);
+    if bits > 0 {
+        out.push(((acc << (5 - bits)) & 31) as u8);
+    }
+    out
+}
+
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "bits stays below 13 and is below 8 after the loop; capacity from a slice length"
+)]
+fn from_base32(data: &[u8]) -> Option<Vec<u8>> {
+    let (mut acc, mut bits) = (0u32, 0u32);
+    let mut out = Vec::with_capacity(data.len() / 8 * 5 + 5);
+    for &v in data {
+        if v > 31 {
+            return None;
         }
-    } else if bits >= from || ((acc << (to - bits)) & maxv) != 0 {
+        acc = (acc << 5) | u32::from(v);
+        bits += 5;
+        while bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xff) as u8);
+        }
+    }
+    if bits >= 5 || ((acc << (8 - bits)) & 0xff) != 0 {
         return None;
     }
     Some(out)
 }
 
+#[expect(clippy::indexing_slicing, reason = "d & 31 is below 32, the table's length")]
+fn charset(d: u8) -> char {
+    CHARSET[usize::from(d & 31)] as char
+}
+
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "hrp is a 2-byte constant and the program at most 40 bytes; 5 * (5 - i) for i in 0..6"
+)]
 pub fn segwit_encode(hrp: &str, version: u8, program: &[u8]) -> String {
     let mut data = vec![version];
-    data.extend(convert_bits(program, 8, 5, true).expect("8-bit input always converts"));
+    data.extend(to_base32(program));
     let mut values = hrp_expand(hrp);
     values.extend(&data);
     values.extend([0u8; 6]);
@@ -71,8 +97,8 @@ pub fn segwit_encode(hrp: &str, version: u8, program: &[u8]) -> String {
     let mut s = String::with_capacity(hrp.len() + 1 + data.len() + 6);
     s.push_str(hrp);
     s.push('1');
-    s.extend(data.iter().map(|&d| CHARSET[d as usize] as char));
-    s.extend((0..6).map(|i| CHARSET[((m >> (5 * (5 - i))) & 31) as usize] as char));
+    s.extend(data.iter().map(|&d| charset(d)));
+    s.extend((0..6).map(|i| charset(((m >> (5 * (5 - i))) & 31) as u8)));
     s
 }
 
@@ -81,11 +107,11 @@ pub fn segwit_decode(hrp: &str, s: &str) -> Result<(u8, Vec<u8>)> {
         return Err(encoding("bad bech32 case or length"));
     }
     let s = s.to_ascii_lowercase();
-    let pos = s.rfind('1').ok_or_else(|| encoding("no bech32 separator"))?;
-    if &s[..pos] != hrp || s.len() - pos - 1 < 7 {
+    let (prefix, chars) = s.rsplit_once('1').ok_or_else(|| encoding("no bech32 separator"))?;
+    if prefix != hrp || chars.len() < 7 {
         return Err(encoding("wrong bech32 prefix"));
     }
-    let data: Vec<u8> = s[pos + 1..]
+    let data: Vec<u8> = chars
         .bytes()
         .map(|c| CHARSET.iter().position(|&a| a == c).map(|p| p as u8))
         .collect::<Option<_>>()
@@ -93,7 +119,8 @@ pub fn segwit_decode(hrp: &str, s: &str) -> Result<(u8, Vec<u8>)> {
     let mut values = hrp_expand(hrp);
     values.extend(&data);
     let check = polymod(&values);
-    let version = data[0];
+    let (&version, rest) = data.split_first().ok_or_else(|| encoding("wrong bech32 prefix"))?;
+    let (program, _checksum) = rest.split_last_chunk::<6>().ok_or_else(|| encoding("wrong bech32 prefix"))?;
     let expected = if version == 0 { BECH32_CONST } else { BECH32M_CONST };
     if check != expected {
         return Err(encoding("bech32 checksum"));
@@ -101,7 +128,7 @@ pub fn segwit_decode(hrp: &str, s: &str) -> Result<(u8, Vec<u8>)> {
     if version > 16 {
         return Err(encoding("bad witness version"));
     }
-    let program = convert_bits(&data[1..data.len() - 6], 5, 8, false).ok_or_else(|| encoding("bad bech32 padding"))?;
+    let program = from_base32(program).ok_or_else(|| encoding("bad bech32 padding"))?;
     if program.len() < 2 || program.len() > 40 || (version == 0 && program.len() != 20 && program.len() != 32) {
         return Err(encoding("bad witness program length"));
     }

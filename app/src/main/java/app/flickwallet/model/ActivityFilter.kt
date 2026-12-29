@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.saveable.Saver
 import java.time.Instant
@@ -10,12 +11,16 @@ import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.store.AssetSort
 
 import app.flickwallet.data.btc.BtcLedger
-enum class TimeRange(val days: Int?, val sheet: String, val chip: String) {
-    ALL(null, "All time", "All time"),
-    D7(7, "Last 7 days", "7 days"),
-    D30(30, "Last 30 days", "30 days"),
-    D90(90, "Last 90 days", "90 days"),
-    M12(365, "Last 12 months", "12 months"),
+enum class TimeRange(val days: Int?, @androidx.annotation.StringRes private val sheetRes: Int, @androidx.annotation.StringRes private val chipRes: Int) {
+    ALL(null, R.string.time_all, R.string.time_all),
+    D7(7, R.string.time_last_7, R.string.time_7),
+    D30(30, R.string.time_last_30, R.string.time_30),
+    D90(90, R.string.time_last_90, R.string.time_90),
+    M12(365, R.string.time_last_12m, R.string.time_12m),
+    ;
+
+    val sheet: String get() = AppText(sheetRes)
+    val chip: String get() = AppText(chipRes)
 }
 
 @Immutable

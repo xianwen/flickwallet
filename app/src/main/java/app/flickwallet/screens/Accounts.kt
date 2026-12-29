@@ -71,7 +71,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.flickwallet.data.store.WalletRules
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.model.InlineRename
 import app.flickwallet.model.SheetRow
 import app.flickwallet.model.WalletSheet
@@ -89,12 +91,15 @@ import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.Sheet
 import app.flickwallet.ui.SheetTextButton
 import app.flickwallet.ui.Snack
+import app.flickwallet.ui.SnackSlot
+import app.flickwallet.ui.rememberSnackClearance
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.spokenAmount
 
 import app.flickwallet.core.ChainKind
+import app.flickwallet.model.SendReason
 import app.flickwallet.model.SendReasons
 import app.flickwallet.ui.LocalSheetSettled
 object AccountTags {
@@ -136,7 +141,7 @@ fun AccountsSheet(model: AppModel, onClose: () -> Unit, onSwitch: (Long) -> Unit
     val accounts by model.walletList.collectAsStateWithLifecycle()
     val active by model.wallet.collectAsStateWithLifecycle()
     Sheet(
-        "Accounts", onClose, capped = true, draggable = true, openExpanded = WalletSheet.opensExpandedFor(accounts),
+        AppText(R.string.accounts_title), onClose, capped = true, draggable = true, openExpanded = WalletSheet.opensExpandedFor(accounts),
         titleAction = { SheetTextButton("Edit", "Edit accounts", onEdit, Modifier.testTag(AccountTags.EDIT)) },
         centred = true,
     ) {
@@ -255,9 +260,9 @@ private fun AccountRow(item: WalletSheet.Item.Account, onClick: () -> Unit) {
 
 private fun spokenRow(r: SheetRow, hidden: Boolean = false): String = listOfNotNull(
     r.name,
-    r.total?.let(::spokenAmount) ?: "balance not read yet",
-    if (hidden) "hidden" else null,
-    "address ${r.shortAddress.substringBefore('…')} ending ${r.shortAddress.substringAfter('…')}",
+    r.total?.let(::spokenAmount) ?: AppText(R.string.accounts_balance_not_read),
+    if (hidden) AppText(R.string.accounts_hidden_spoken) else null,
+    AppText(R.string.accounts_address_spoken, r.shortAddress.substringBefore('…'), r.shortAddress.substringAfter('…')),
     r.pending?.let(::spokenAmount),
 ).joinToString(", ")
 
@@ -280,7 +285,7 @@ private fun ShowHideButton(name: String, hidden: Boolean, tag: String, onClick: 
         role = Role.Button,
         modifier = Modifier.testTag(tag),
         said = {
-            contentDescription = if (hidden) "Show $name" else "Hide $name"
+            contentDescription = if (hidden) AppText(R.string.accounts_show_named, name) else AppText(R.string.accounts_hide_named, name)
             onClick { onClick(); true }
         },
         onClick = onClick,
@@ -292,24 +297,28 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
     val accounts by model.walletList.collectAsStateWithLifecycle()
     val solana by model.solanaAddresses.collectAsStateWithLifecycle()
     val tron by model.tronAddresses.collectAsStateWithLifecycle()
+    val btcReceive by model.btcReceive.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     var hideAsk by remember { mutableStateOf<SheetRow?>(null) }
     var adding by remember { mutableStateOf(false) }
     var added by remember { mutableStateOf<Long?>(null) }
     var snack by remember { mutableStateOf<RemovedSnack?>(null) }
+    val clearance = rememberSnackClearance()
     snack?.let { s -> LaunchedEffect(s) { runCatching { s.result.await() }; kotlinx.coroutines.delay(UNDO_MS); if (snack === s) snack = null } }
     var undoing by remember { mutableStateOf<kotlinx.coroutines.Deferred<AppModel.AccountAdd?>?>(null) }
-    var failed by remember { mutableStateOf<String?>(null) }
-    failed?.let { f -> LaunchedEffect(f) { kotlinx.coroutines.delay(UNDO_MS); if (failed == f) failed = null } }
+    var failed by remember { mutableStateOf<AddFailed?>(null) }
+    failed?.let { f -> LaunchedEffect(f) { kotlinx.coroutines.delay(UNDO_MS); if (failed === f) failed = null } }
     val headers = items.count { it is WalletSheet.EditItem.Header } >= 2
-    val groups by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groups by model.walletGroups.collectAsStateWithLifecycle()
     val rename = rememberRenameState()
     fun namesOf(t: InlineRename.Target): Pair<String, List<String>>? = when (t) {
         is InlineRename.Target.Account -> accounts.firstOrNull { it.id == t.id }?.let { e ->
-            e.name to accounts.filter { it.id != e.id && e.groupId != null && it.groupId == e.groupId }.map { it.name }
+            e.name to WalletRules.taken(WalletRules.NameKind.ACCOUNT, accounts.filter { it.id != e.id && e.groupId != null && it.groupId == e.groupId }.map { it.stored })
         }
-        is InlineRename.Target.Wallet -> groups.firstOrNull { it.id == t.groupId }?.let { g -> g.name to groups.filter { it.id != g.id }.map { it.name } }
+        is InlineRename.Target.Wallet -> groups.firstOrNull { it.id == t.groupId }?.let { g ->
+            g.name to WalletRules.taken(WalletRules.NameKind.WALLET, groups.filter { it.id != g.id }.map { it.stored })
+        }
     }
     val target = rename.target
     val names = target?.let(::namesOf)
@@ -331,7 +340,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                 is InlineRename.Target.Account -> model.renameAccount(t.id, name)
                 is InlineRename.Target.Wallet -> model.renameWallet(t.groupId, name)
             }
-            if (r == WalletRules.NameCheck.Ok) view.announceForAccessibility("Renamed to ${name.trim()}")
+            if (r == WalletRules.NameCheck.Ok) view.announceForAccessibility(AppText(R.string.accounts_renamed_to, name.trim()))
         }
     }
     fun done() {
@@ -365,7 +374,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
     val listScroll = rememberScrollState()
     val drag = remember { WalletDrag() }
     Box(Modifier.fillMaxSize().renameOutsideTaps(rename, onTopBar = { rename.close() }, onOutside = ::outside)) {
-        Screen(pane = "Edit accounts", title = "Edit accounts", onBack = { if (rename.target != null) rename.close() else nav.back() }, scrollState = listScroll) {
+        Screen(pane = AppText(R.string.accounts_edit), title = AppText(R.string.accounts_edit), onBack = { if (rename.target != null) rename.close() else nav.back() }, scrollState = listScroll) {
             WalletList(
                 items, drag, listScroll,
                 save = { ids -> scope.launch { if (!runCatching { model.reorderWallets(ids) }.getOrDefault(false) && drag.held == null) drag.work = null } },
@@ -373,7 +382,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                 when (item) {
                     is WalletSheet.EditItem.Header -> {
                         val t = InlineRename.Target.Wallet(item.groupId)
-                        WalletHeader(item, editing = target == t, rename = rename, grip = grip, onRename = { rename.open(t, item.name) }) { field("Wallet name", "", 4.dp) }
+                        WalletHeader(item, editing = target == t, rename = rename, grip = grip, onRename = { rename.open(t, item.name) }) { field(AppText(R.string.accounts_wallet_name), "", 4.dp) }
                     }
                     is WalletSheet.EditItem.Account -> {
                         val e = accounts.firstOrNull { it.id == item.row.id }
@@ -381,12 +390,12 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                         EditRow(
                             item,
                             eth = e?.address,
-                            btc = e?.btcAddress,
+                            btc = btcReceive?.get(item.row.id),
                             tron = tron[item.row.id], sol = solana[item.row.id],
                             bring = added == item.row.id,
                             editing = target == t,
                             rename = rename,
-                            field = { field("Account name", item.row.shortAddress, 13.dp) },
+                            field = { field(AppText(R.string.accounts_account_name), item.row.shortAddress, 13.dp) },
                             onRename = { rename.open(t, e?.name ?: item.row.name) },
                             onAction = { a ->
                                 val r = item.row
@@ -427,24 +436,24 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SecondaryButton("Add wallet", { nav.push(Route.AddWallet) }, Modifier.weight(1f).testTag(AccountTags.ADD_WALLET))
             }
-            if (snack != null || failed != null) Spacer(Modifier.height(68.dp))
+            Spacer(Modifier.height(clearance.height))
         }
-        snack?.let { s ->
-            Snack(
-                "${s.name} removed", "Undo",
+        SnackSlot(
+            snack ?: failed,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(start = Shapes.gutter, end = Shapes.gutter, bottom = 16.dp).testTag(AccountTags.SNACK),
+            clipBelow = 16.dp, clearance = clearance, clearanceGap = 16.dp,
+        ) { m ->
+            if (m is RemovedSnack) Snack(
+                AppText(R.string.accounts_removed, m.name), AppText(R.string.server_undo),
                 onAction = {
                     snack = null
-                    val u = model.undoRemove(s.result)
+                    val u = model.undoRemove(m.result)
                     undoing = u
-                    scope.launch { (u.await() as? AppModel.AccountAdd.Failed)?.let { failed = it.message } }
+                    scope.launch { (u.await() as? AppModel.AccountAdd.Failed)?.let { failed = AddFailed(it.message) } }
                 },
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                    .padding(start = Shapes.gutter, end = Shapes.gutter, bottom = 16.dp).testTag(AccountTags.SNACK),
-                actionLabel = "Undo removing ${s.name}",
-            )
-        }
-        if (snack == null) failed?.let { f ->
-            Snack(f, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = Shapes.gutter, end = Shapes.gutter, bottom = 16.dp).testTag(AccountTags.SNACK))
+                actionLabel = AppText(R.string.accounts_undo_removing, m.name),
+            ) else Snack((m as AddFailed).text)
         }
     }
     hideAsk?.let { r ->
@@ -456,6 +465,8 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
 }
 
 internal const val UNDO_MS = 5_000L
+
+private class AddFailed(val text: String)
 
 private class RemovedSnack(val id: Long, val name: String, val result: kotlinx.coroutines.Deferred<AppModel.AccountRemove>)
 
@@ -487,7 +498,7 @@ private fun EditRow(
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag(AccountTags.ROW + r.id)
                     .bringIntoViewRequester(requester)
-                    .then(if (addresses) Modifier.clickable(onClickLabel = "Addresses for ${r.name}", role = Role.Button) { open = true } else Modifier)
+                    .then(if (addresses) Modifier.clickable(onClickLabel = AppText(R.string.accounts_addresses_for, r.name), role = Role.Button) { open = true } else Modifier)
                     .semantics(mergeDescendants = true) { contentDescription = spokenRow(r, item.hidden) }
                     .padding(start = Shapes.gutter, end = 8.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -517,7 +528,7 @@ private fun EditRow(
                     when (item.action) {
                         WalletSheet.Action.SHOW -> ShowHideButton(r.name, hidden = true, AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.SHOW) }
                         WalletSheet.Action.HIDE -> ShowHideButton(r.name, hidden = false, AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.HIDE) }
-                        WalletSheet.Action.REMOVE -> ActionLink("Remove", colors.danger, "Remove ${r.name}", AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.REMOVE) }
+                        WalletSheet.Action.REMOVE -> ActionLink(AppText(R.string.action_remove), colors.danger, AppText(R.string.accounts_remove_named, r.name), AccountTags.ACTION + r.id) { onAction(WalletSheet.Action.REMOVE) }
                         null -> {}
                     }
                 }
@@ -542,8 +553,8 @@ private fun WalletHeader(item: WalletSheet.EditItem.Header, editing: Boolean, re
             ) {
                 if (grip != null) GripLead(grip, AccountTags.GRIP + item.groupId)
                 val moves = if (grip == null) emptyList() else listOfNotNull(
-                    grip.up?.let { up -> CustomAccessibilityAction("Move up") { up(); true } },
-                    grip.down?.let { down -> CustomAccessibilityAction("Move down") { down(); true } },
+                    grip.up?.let { up -> CustomAccessibilityAction(AppText(R.string.assets_move_up)) { up(); true } },
+                    grip.down?.let { down -> CustomAccessibilityAction(AppText(R.string.assets_move_down)) { down(); true } },
                 )
                 Txt(
                     item.name, T.group, colors.ink2,
@@ -570,7 +581,7 @@ private fun Pencil(name: String, tag: String, onClick: () -> Unit) {
     ) {
         Box(
             Modifier.size(48.dp).clip(CircleShape).testTag(tag).clickable(role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "Rename $name" },
+                .semantics { contentDescription = AppText(R.string.accounts_rename_named, name) },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Edit20, colors.ink2, 20.dp) }
     }
@@ -582,7 +593,7 @@ private fun AddAccountRow(item: WalletSheet.EditItem.AddAccount, headers: Boolea
         Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag(AccountTags.ADD + item.groupId)
             .clickable(role = Role.Button, onClick = onClick)
             .clearAndSetSemantics {
-                contentDescription = if (headers) "Add account to ${item.walletName}" else "Add account"
+                contentDescription = if (headers) AppText(R.string.accounts_add_to, item.walletName) else AppText(R.string.accounts_add)
                 role = Role.Button
                 onClick { onClick(); true }
             }
@@ -591,26 +602,26 @@ private fun AddAccountRow(item: WalletSheet.EditItem.AddAccount, headers: Boolea
     ) {
         Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Icon(Icons.Plus, colors.accentText, 24.dp) }
         Spacer(Modifier.width(12.dp))
-        Txt("Add account", T.ui.copy(fontWeight = FontWeight.Medium), colors.accentText)
+        Txt(AppText(R.string.accounts_add), T.ui.copy(fontWeight = FontWeight.Medium), colors.accentText)
     }
 }
 
 @Composable
 internal fun HideDialog(r: SheetRow, onCancel: () -> Unit, onHide: () -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    app.flickwallet.ui.ModalWindow(onDismiss = onCancel) {
         Column(
             Modifier.statusBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp).imePadding().fillMaxWidth()
                 .clip(RoundedCornerShape(Shapes.sheet)).background(colors.raised).padding(24.dp)
                 .testTag(AccountTags.HIDE_ASK)
-                .semantics { paneTitle = "Hide ${r.name}?" },
+                .semantics { paneTitle = AppText(R.string.accounts_hide_question, r.name) },
         ) {
-            Heading("Hide ${r.name}?", T.title)
+            Heading(AppText(R.string.accounts_hide_question, r.name), T.title)
             Gap(12.dp)
             val total = r.total ?: "—"
             Txt(
                 total, T.body.copy(fontWeight = FontWeight.Medium), colors.ink,
                 Modifier.clearAndSetSemantics {
-                    contentDescription = (if (r.total != null) "Total ${spokenAmount(r.total)}" else "Total not known yet") + ". It gets no notifications while hidden."
+                    contentDescription = if (r.total != null) AppText(R.string.accounts_hide_total, spokenAmount(r.total)) else AppText(R.string.accounts_hide_total_unknown)
                 },
             )
             r.pending?.let { Txt(it, T.uiRegular, colors.warn) }
@@ -625,8 +636,8 @@ internal fun HideDialog(r: SheetRow, onCancel: () -> Unit, onHide: () -> Unit) {
 @Composable
 private fun PlainPair(onCancel: () -> Unit, onHide: () -> Unit, name: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SecondaryButton("Cancel", onCancel, Modifier.weight(1f))
-        Box(Modifier.weight(1f).semantics { contentDescription = "Hide $name" }) { SecondaryButton("Hide", onHide, Modifier.fillMaxWidth()) }
+        SecondaryButton(AppText(R.string.action_cancel), onCancel, Modifier.weight(1f))
+        Box(Modifier.weight(1f).semantics { contentDescription = AppText(R.string.accounts_hide_named, name) }) { SecondaryButton(AppText(R.string.accounts_hide), onHide, Modifier.fillMaxWidth()) }
     }
 }
 
@@ -635,7 +646,7 @@ fun KeysDifferScreen(nav: Nav, title: String) {
     Screen(pane = title, title = title, onBack = { nav.back() }) {
         Section {
             Gap(8.dp)
-            Txt(SendReasons.helper(SendReasons.KEYS_DIFFER)!!, T.body, colors.ink2)
+            Txt(SendReasons.line(SendReason.KEYS_DIFFER), T.body, colors.ink2)
         }
     }
 }

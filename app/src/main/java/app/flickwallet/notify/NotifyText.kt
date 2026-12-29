@@ -1,19 +1,26 @@
 package app.flickwallet.notify
 
+import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.format.Money
 import app.flickwallet.data.notify.Incoming
 
 object NotifyText {
-    fun title(i: Incoming): String = "Received " + amount(i)
+    fun title(i: Incoming): String = AppText(if (i.out) R.string.notify_sent else R.string.notify_received, amount(i))
 
     fun body(i: Incoming, walletName: String, nowMs: Long, zone: ZoneId): String {
         val at = i.knownAt ?: return walletLabel(walletName)
         return walletLabel(walletName) + if (nowMs - at > LATE_MS) ", " + whenText(at, nowMs, zone) else ""
     }
 
-    fun summaryTitle(count: Int): String = "$count received"
+    fun summaryTitle(count: Int, anyOut: Boolean = false): String {
+        require(count >= 2) { "a summary is for two or more" }
+        return AppText(if (anyOut) R.string.notify_count else R.string.notify_received_count, count)
+    }
 
     fun line(i: Incoming): String = amount(i)
 
@@ -21,16 +28,22 @@ object NotifyText {
 
     const val LATE_MS = 60 * 60_000L
 
-    const val PUBLIC_TITLE = "New transaction"
+    val PUBLIC_TITLE: String get() = AppText(R.string.notify_public_title)
+
+    val CHANNEL_NAME: String get() = AppText(R.string.notify_channel)
+
+    val PENDING: String get() = AppText(R.string.notify_pending)
 
     fun walletLabel(name: String): String = name
 
     fun whenText(ms: Long, nowMs: Long, zone: ZoneId): String {
         val clock = HomeFormat.clock(ms, zone)
-        return when (val day = HomeFormat.group(ms, nowMs, zone)) {
-            "Today" -> clock
-            "Yesterday" -> "yesterday $clock"
-            else -> "$day, $clock"
+        val day = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).toLocalDate()
+        val today = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone).toLocalDate()
+        return when (day) {
+            today -> clock
+            today.minusDays(1) -> AppText(R.string.notify_yesterday_at, clock)
+            else -> HomeFormat.group(ms, nowMs, zone) + ", " + clock
         }
     }
 }

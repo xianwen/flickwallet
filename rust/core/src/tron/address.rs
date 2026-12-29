@@ -33,6 +33,7 @@ pub fn evm_bytes(addr: &Address) -> [u8; 20] {
 
 const B58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
+#[expect(clippy::arithmetic_side_effects, reason = "carry < 58 + 255 * 58 < 2^32")]
 fn decode(input: &str) -> core::result::Result<Address, (CoreError, &'static str)> {
     let invalid = |why| (CoreError::InvalidAddress, why);
     if input.is_empty() {

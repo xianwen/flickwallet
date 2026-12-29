@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import android.content.SharedPreferences
 import java.math.BigInteger
 import app.flickwallet.data.format.HomeFormat
@@ -42,7 +43,7 @@ object WalletSheet {
         nowMs: Long,
     ): List<SheetRow> = list.filter { it.address != null }.map { e ->
         val t = totals[e.id]
-        val view = t?.takeIf { it.balances.isNotEmpty() }?.let { HomeFormat.build(AssetId.all(net), it.balances, prices, it.inFlight, net.showUsd, nowMs) }
+        val view = t?.takeIf { it.balances.isNotEmpty() }?.let { HomeFormat.build(AssetId.all(net), it.balances, prices, it.inFlight, net.showUsd, nowMs, usdSymbol = UsdText.symbol, words = AppFormatWords.current) }
         SheetRow(
             id = e.id,
             name = e.name,
@@ -162,8 +163,8 @@ object WalletSheet {
         val parts = HomeFormat.inFlight(t.inFlight).flatMap { (asset, p) ->
             val (sending, unseen) = p
             buildList {
-                if (sending.signum() > 0) add("${Money.amountWithUnit(sending, asset)} sending")
-                if (unseen > BigInteger.ZERO) add("${Money.amountWithUnit(unseen, asset)} no answer yet")
+                if (sending.signum() > 0) add(AppText(R.string.pending_sending, Money.amountWithUnit(sending, asset)))
+                if (unseen > BigInteger.ZERO) add(AppText(R.string.pending_no_answer, Money.amountWithUnit(unseen, asset)))
             }
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")

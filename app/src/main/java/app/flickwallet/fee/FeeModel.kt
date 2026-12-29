@@ -1,5 +1,8 @@
 package app.flickwallet.fee
 
+import app.flickwallet.model.AppText
+import app.flickwallet.R
+import app.flickwallet.model.UsdText
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -8,7 +11,7 @@ import app.flickwallet.data.format.AmountUsd
 import app.flickwallet.data.format.Money
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.price.PricePair
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.spokenAmount
 
 import app.flickwallet.model.FeeTiers
 enum class FeeAsset(val asset: AssetId, val pair: PricePair) {
@@ -68,8 +71,8 @@ object FeeModel {
         val (dollars, said) = when {
             !showUsd || units.signum() <= 0 -> null to null
             value == null || shown == null -> null to null
-            shown.signum() == 0 -> Money.usd(value) to "less than 1 cent"
-            else -> Money.usd(shown) to dollarsSpoken(shown)
+            shown.signum() == 0 -> UsdText.usd(value) to AppText(R.string.fee_less_than_cent_spoken)
+            else -> UsdText.usd(shown) to dollarsSpoken(shown)
         }
         return FeeDisplay(native, dollars, spokenAmount(native), said)
     }
@@ -84,13 +87,13 @@ object FeeModel {
         val c = v.setScale(2, RoundingMode.DOWN).movePointRight(2).toBigInteger().toLong()
         val d = c / 100
         val r = c % 100
-        fun cents(n: Long) = "$n cent${if (n == 1L) "" else "s"}"
+        fun cents(n: Long) = if (n == 1L) AppText(R.string.fee_spoken_cent_one) else AppText(R.string.fee_spoken_cents, n)
         if (d == 0L) return cents(r)
-        val dollars = "$d dollar${if (d == 1L) "" else "s"}"
+        val dollars = if (d == 1L) AppText(R.string.fee_spoken_dollar_one) else AppText(R.string.fee_spoken_dollars, d)
         return when {
             r == 0L -> dollars
-            r < 10 -> "$dollars ${cents(r)}"
-            else -> "$dollars $r"
+            r < 10 -> AppText(R.string.fee_spoken_dollars_cents, dollars, cents(r))
+            else -> AppText(R.string.fee_spoken_dollars_short, dollars, r)
         }
     }
 }

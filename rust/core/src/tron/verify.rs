@@ -19,9 +19,10 @@ const HALF_N: [u8; 32] = [
     0x73, 0x57, 0xa4, 0x50, 0x1d, 0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
 ];
 
-fn shape<'a>(bytes: &'a [u8], numbers: &[u64], field: &str) -> Result<Vec<Field<'a>>> {
+fn shape<'a, const N: usize>(bytes: &'a [u8], numbers: [u64; N], field: &str) -> Result<[Field<'a>; N]> {
     let fields = read_fields(bytes).map_err(|_| mismatch("protobuf"))?;
-    if fields.len() != numbers.len() || fields.iter().zip(numbers).any(|(f, n)| f.number != *n) {
+    let fields: [Field<'a>; N] = fields.try_into().map_err(|_| mismatch(field))?;
+    if fields.iter().zip(numbers).any(|(f, n)| f.number != n) {
         return Err(mismatch(field));
     }
     Ok(fields)
@@ -63,36 +64,43 @@ pub struct Decoded {
 }
 
 pub fn decode_signed(raw: &[u8]) -> Result<Decoded> {
-    let top = shape(raw, &[1, 2], "protobuf")?;
-    let raw_data = bytes(&top[0], "protobuf")?;
-    let signature: [u8; 65] = bytes(&top[1], "signature")?.try_into().map_err(|_| mismatch("signature"))?;
+    let [raw_data, signature] = shape(raw, [1, 2], "protobuf")?;
+    let raw_data = bytes(&raw_data, "protobuf")?;
+    let signature: [u8; 65] = bytes(&signature, "signature")?.try_into().map_err(|_| mismatch("signature"))?;
 
     let fields = read_fields(raw_data).map_err(|_| mismatch("protobuf"))?;
-    let with_fee = fields.len() == 6;
-    let r = shape(raw_data, if with_fee { &[1, 4, 8, 11, 14, 18] } else { &[1, 4, 8, 11, 14] }, "protobuf")?;
+    let ([ref_block_bytes, ref_block_hash, expiration, contract, timestamp], fee_limit) = if fields.len() == 6 {
+        let [a, b, c, d, e, fee] = shape(raw_data, [1, 4, 8, 11, 14, 18], "protobuf")?;
+        ([a, b, c, d, e], Some(fee))
+    } else {
+        (shape(raw_data, [1, 4, 8, 11, 14], "protobuf")?, None)
+    };
 
-    let contract = shape(bytes(&r[3], "contract")?, &[1, 2], "contract")?;
-    let kind = varint(&contract[0], "contract")?;
-    let any = shape(bytes(&contract[1], "contract")?, &[1, 2], "contract")?;
-    let type_url = bytes(&any[0], "contract")?.to_vec();
-    let value = bytes(&any[1], "contract")?;
+    let [kind, any] = shape(bytes(&contract, "contract")?, [1, 2], "contract")?;
+    let kind = varint(&kind, "contract")?;
+    let [type_url, value] = shape(bytes(&any, "contract")?, [1, 2], "contract")?;
+    let type_url = bytes(&type_url, "contract")?.to_vec();
+    let value = bytes(&value, "contract")?;
     let (owner, target, amount, data) = match kind {
         TRANSFER_CONTRACT => {
-            let c = shape(value, &[1, 2, 3], "contract")?;
-            (addr(&c[0], "from")?, addr(&c[1], "to")?, Some(varint(&c[2], "amount")?), None)
+            let [from, to, amount] = shape(value, [1, 2, 3], "contract")?;
+            (addr(&from, "from")?, addr(&to, "to")?, Some(varint(&amount, "amount")?), None)
         }
         TRIGGER_SMART_CONTRACT => {
-            let c = shape(value, &[1, 2, 4], "contract")?;
-            (addr(&c[0], "from")?, addr(&c[1], "token")?, None, Some(bytes(&c[2], "data")?.to_vec()))
+            let [from, token, data] = shape(value, [1, 2, 4], "contract")?;
+            (addr(&from, "from")?, addr(&token, "token")?, None, Some(bytes(&data, "data")?.to_vec()))
         }
         _ => return Err(mismatch("contract")),
     };
     Ok(Decoded {
-        ref_block_bytes: bytes(&r[0], "ref_block")?.to_vec(),
-        ref_block_hash: bytes(&r[1], "ref_block")?.to_vec(),
-        expiration: varint(&r[2], "expiration")?,
-        timestamp: varint(&r[4], "timestamp")?,
-        fee_limit: if with_fee { Some(varint(&r[5], "fee_limit")?) } else { None },
+        ref_block_bytes: bytes(&ref_block_bytes, "ref_block")?.to_vec(),
+        ref_block_hash: bytes(&ref_block_hash, "ref_block")?.to_vec(),
+        expiration: varint(&expiration, "expiration")?,
+        timestamp: varint(&timestamp, "timestamp")?,
+        fee_limit: match fee_limit {
+            Some(f) => Some(varint(&f, "fee_limit")?),
+            None => None,
+        },
         kind,
         type_url,
         owner,
@@ -154,8 +162,8 @@ fn compare(network: Network, p: &Parsed, d: &Decoded) -> Result<()> {
                 Some(f) if f == p.fee_limit && (1..=MAX_FEE_LIMIT_SUN).contains(&f) => {}
                 _ => return Err(mismatch("fee_limit")),
             }
-            let data = d.data.as_deref().unwrap_or_default();
-            if data.len() != 68 || data[..4] != TRANSFER_SELECTOR || data[4..16] != [0u8; 12] {
+            let data: &[u8; 68] = d.data.as_deref().unwrap_or_default().try_into().map_err(|_| mismatch("data"))?;
+            if data[..4] != TRANSFER_SELECTOR || data[4..16] != [0u8; 12] {
                 return Err(mismatch("data"));
             }
             if data[16..36] != p.to[1..] {
@@ -164,7 +172,7 @@ fn compare(network: Network, p: &Parsed, d: &Decoded) -> Result<()> {
             if data[36..60] != [0u8; 24] || data[60..68] != p.amount.to_be_bytes() {
                 return Err(mismatch("amount"));
             }
-            if data != tx::trc20_transfer(&p.to, p.amount) {
+            if data[..] != tx::trc20_transfer(&p.to, p.amount) {
                 return Err(mismatch("data"));
             }
         }

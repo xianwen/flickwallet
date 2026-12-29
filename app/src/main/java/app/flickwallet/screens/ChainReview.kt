@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.model.UsdText
 import app.flickwallet.model.WalletLabels
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
@@ -41,7 +42,7 @@ import app.flickwallet.ui.Section
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import app.flickwallet.ui.speaksAmount
+import app.flickwallet.model.speaksAmount
 
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.format.AmountUsd
@@ -86,6 +87,8 @@ fun ChainReviewScreen(nav: Nav, f: ChainSendFlow<*>, model: AppModel) {
 
 @Composable
 private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: AppModel, spec: ReviewSpec) {
+    val walletList by model.walletList.collectAsStateWithLifecycle()
+    val groupsNow by model.groupsNow.collectAsStateWithLifecycle()
     val to = f.recipient ?: return
     val amt = spec.amount
     val phase = f.phase
@@ -146,7 +149,7 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
         }
         Gap(16.dp)
         Card(rowPad = 16.dp) {
-            if (model.walletList.value.size >= 2) LabelValue(stringResource(R.string.label_from), WalletLabels.withWallet(f.entry, model.groupsNow.value), centered = true)
+            if (walletList.size >= 2) LabelValue(stringResource(R.string.label_from), WalletLabels.withWallet(f.entry, groupsNow), centered = true)
             LabelValue(stringResource(R.string.label_network), DetailRows.network(f.chain, model.coreNetwork), centered = true)
             spec.cardRows.forEach { r ->
                 if (r.value == null) LabelValue(r.label, AmountUsd.DASH, centered = true)
@@ -173,7 +176,7 @@ private fun btcReviewSpec(f: BtcSendFlow): ReviewSpec? {
     if ((pick != f.tier || movedFrom != f.tierMovedFrom) && f.phase == null) androidx.compose.runtime.SideEffect { f.tier = pick; f.tierMovedFrom = movedFrom }
     return ReviewSpec(
         amount = amt,
-        usd = f.usd(amt)?.let { Money.usd(it) },
+        usd = f.usd(amt)?.let { UsdText.usd(it) },
         usdFirst = false,
         chainName = "Bitcoin",
         fee = {
@@ -227,7 +230,7 @@ private fun tronReviewSpec(f: TronSendFlow, model: AppModel): ReviewSpec? {
     fun usdPrices(asset: AssetId) = UsdPrices.forSend(saved?.prices, asset, PricePair.TRX_USD, answer)
     return ReviewSpec(
         amount = amt,
-        usd = if (model.net.showUsd) usdPrices(f.asset)?.let { Money.usdValue(amt, f.asset, it) }?.let { Money.usd(it) } else null,
+        usd = if (model.net.showUsd) usdPrices(f.asset)?.let { Money.usdValue(amt, f.asset, it) }?.let { UsdText.usd(it) } else null,
         usdFirst = true,
         chainName = "Tron",
         cardRows = listOfNotNull(
@@ -255,7 +258,7 @@ private fun solanaReviewSpec(f: SolanaSendFlow, model: AppModel): ReviewSpec? {
         return ReviewRow(r.label, r.value, r.suffix, r.suffixSpoken, r.stateSpoken)
     }
     return ReviewSpec(
-        amount = amt, usd = usd.usdValue(amt, f.asset)?.let(Money::usd), usdFirst = true, chainName = "Solana",
+        amount = amt, usd = usd.usdValue(amt, f.asset)?.let(UsdText::usd), usdFirst = true, chainName = "Solana",
         cardRows = if (p == null) listOf(ReviewRow(stringResource(R.string.label_fee), null)) else buildList {
             add(row(AppText(R.string.label_fee), p.fee))
             if (p.rent.signum() > 0) add(row(AppText(R.string.send_account_setup), p.rent))

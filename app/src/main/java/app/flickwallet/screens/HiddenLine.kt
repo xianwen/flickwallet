@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import app.flickwallet.model.ActivityItems
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
+import app.flickwallet.ui.LocalCardPad
+import app.flickwallet.ui.LocalInCard
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
@@ -40,7 +44,7 @@ object HiddenTags {
 @Composable
 fun HiddenLine(count: Int, expanded: Boolean, onToggle: () -> Unit) {
     val c = colors
-    val state = if (expanded) "Expanded" else "Collapsed"
+    val state = AppText(if (expanded) R.string.state_expanded else R.string.state_collapsed)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag(HiddenTags.LINE)
             .clickable(role = Role.Button, onClick = onToggle)
@@ -51,7 +55,7 @@ fun HiddenLine(count: Int, expanded: Boolean, onToggle: () -> Unit) {
                 onClick { onToggle(); true }
                 if (expanded) collapse { onToggle(); true } else expand { onToggle(); true }
             }
-            .padding(horizontal = Shapes.gutter, vertical = 8.dp),
+            .padding(horizontal = if (LocalInCard.current) LocalCardPad.current else Shapes.gutter, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.05f)), contentAlignment = Alignment.Center) {

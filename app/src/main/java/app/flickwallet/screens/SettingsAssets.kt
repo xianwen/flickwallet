@@ -71,7 +71,11 @@ import app.flickwallet.data.format.forAsset
 import app.flickwallet.data.format.AssetLine
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.store.AssetSort
+import androidx.annotation.StringRes
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
+import app.flickwallet.model.UsdText
 import app.flickwallet.nav.Nav
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.CoinIcon
@@ -93,7 +97,8 @@ fun AssetsScreen(nav: Nav, model: AppModel) {
     val prefOrNull by model.assetSort.collectAsStateWithLifecycle()
     val display by model.display.collectAsStateWithLifecycle()
     val rows = home?.takeIf { wallet == null || it.walletId == wallet?.id }?.view?.rows?.takeIf { home?.view?.loading == false }
-    Screen(pane = "Assets", title = "Assets", onBack = { nav.back() }) {
+    val title = AppText(R.string.settings_assets)
+    Screen(pane = title, title = title, onBack = { nav.back() }) {
         val pref = prefOrNull
         if (rows != null && pref != null) {
             AssetsBody(rows, pref, display, update = { model.updateAssetSort(it) }, cycle = { a -> model.setDisplay(a, display.forAsset(a).next()) })
@@ -102,20 +107,33 @@ fun AssetsScreen(nav: Nav, model: AppModel) {
     }
 }
 
-internal const val HIDE_SMALL_TITLE = "Hide balances under \$1"
+internal val HIDE_SMALL_TITLE: String get() = AppText(R.string.assets_hide_small, AssetState.ONE_DOLLAR)
 
 internal object AssetState {
-    const val ALWAYS_SHOWN = "Always shown"
-    const val ALWAYS_HIDDEN = "Always hidden"
-    const val HIDDEN_UNDER = "Hidden, under \$1"
-    const val SHOWN_UNDER = "Shown, under \$1"
-    const val RECEIVING = "Receiving"
-    const val SENDING = "Sending"
+    val ONE_DOLLAR: String get() = UsdText.symbol + "1"
+
+    enum class Vis(@StringRes private val words: Int, private val withAmount: Boolean = false) {
+        ALWAYS_SHOWN(R.string.assets_always_shown),
+        ALWAYS_HIDDEN(R.string.assets_always_hidden),
+        HIDDEN_UNDER(R.string.assets_hidden_under, withAmount = true),
+        SHOWN_UNDER(R.string.assets_shown_under, withAmount = true),
+        RECEIVING(R.string.assets_receiving),
+        SENDING(R.string.assets_sending);
+
+        val text: String get() = if (withAmount) AppText(words, ONE_DOLLAR) else AppText(words)
+    }
+
+    val ALWAYS_SHOWN: String get() = Vis.ALWAYS_SHOWN.text
+    val ALWAYS_HIDDEN: String get() = Vis.ALWAYS_HIDDEN.text
+    val HIDDEN_UNDER: String get() = Vis.HIDDEN_UNDER.text
+    val SHOWN_UNDER: String get() = Vis.SHOWN_UNDER.text
+    val RECEIVING: String get() = Vis.RECEIVING.text
+    val SENDING: String get() = Vis.SENDING.text
 
     enum class Glyph { EYE, EYE_OFF, PIN }
 
     fun label(c: AssetSort.Choice): String = when (c) {
-        AssetSort.Choice.AUTO -> "Auto"
+        AssetSort.Choice.AUTO -> AppText(R.string.assets_auto)
         AssetSort.Choice.SHOWN -> ALWAYS_SHOWN
         AssetSort.Choice.HIDDEN -> ALWAYS_HIDDEN
     }
@@ -126,7 +144,7 @@ internal object AssetState {
         AssetSort.Choice.HIDDEN -> Glyph.EYE_OFF
     }
 
-    data class Look(val choice: AssetSort.Choice, val glyph: Glyph, val dim: Boolean, val state: String?) {
+    data class Look(val choice: AssetSort.Choice, val glyph: Glyph, val dim: Boolean, val state: Vis?) {
         val fixed: Boolean get() = choice != AssetSort.Choice.AUTO
     }
 
@@ -134,13 +152,13 @@ internal object AssetState {
         val c = pref.choice(line.asset)
         val onHome = seen?.onHome ?: true
         val state = when (c) {
-            AssetSort.Choice.SHOWN -> ALWAYS_SHOWN
-            AssetSort.Choice.HIDDEN -> if (grouped) null else ALWAYS_HIDDEN
+            AssetSort.Choice.SHOWN -> Vis.ALWAYS_SHOWN
+            AssetSort.Choice.HIDDEN -> if (grouped) null else Vis.ALWAYS_HIDDEN
             AssetSort.Choice.AUTO -> when {
                 !pref.hideSmall -> null
-                seen == AssetSort.Seen.UNDER_ONE -> HIDDEN_UNDER
-                line.underOne && onHome -> SHOWN_UNDER
-                line.busy && line.underOneSettled -> if (line.sending) SENDING else RECEIVING
+                seen == AssetSort.Seen.UNDER_ONE -> Vis.HIDDEN_UNDER
+                line.underOne && onHome -> Vis.SHOWN_UNDER
+                line.busy && line.underOneSettled -> if (line.sending) Vis.SENDING else Vis.RECEIVING
                 else -> null
             }
         }
@@ -148,10 +166,10 @@ internal object AssetState {
     }
 
     fun spoken(name: String, look: Look): String =
-        "$name: ${label(look.choice)}" + if (look.state == HIDDEN_UNDER) ", $HIDDEN_UNDER" else ""
+        "$name: ${label(look.choice)}" + if (look.state == Vis.HIDDEN_UNDER) ", ${Vis.HIDDEN_UNDER.text}" else ""
 
     fun said(name: String, value: String, look: Look): String =
-        "$name, $value" + (look.state?.let { ", ${it.lowercase()}" } ?: "")
+        "$name, $value" + (look.state?.let { ", ${it.text.replaceFirstChar { c -> c.lowercaseChar() }}" } ?: "")
 }
 
 @Composable
@@ -309,8 +327,8 @@ private fun AssetSettingsRow(
     val v = display.value(line)
     val name = line.name
     val actions = if (!grip) emptyList() else buildList {
-        if (!first) add(CustomAccessibilityAction("Move up") { onMove(-1); true })
-        if (!last) add(CustomAccessibilityAction("Move down") { onMove(1); true })
+        if (!first) add(CustomAccessibilityAction(AppText(R.string.assets_move_up)) { onMove(-1); true })
+        if (!last) add(CustomAccessibilityAction(AppText(R.string.assets_move_down)) { onMove(1); true })
     }
     val ink = if (look.dim) colors.ink2 else colors.ink
     var open by remember { mutableStateOf(false) }
@@ -357,8 +375,8 @@ private fun VisibilityControl(name: String, look: AssetState.Look, open: Boolean
         look.glyph, look.fixed, Role.DropdownList, modifier,
         said = {
             contentDescription = AssetState.spoken(name, look)
-            stateDescription = if (open) "Expanded" else "Collapsed"
-            onClick("Change visibility") { onClick(); true }
+            stateDescription = AppText(if (open) R.string.state_expanded else R.string.state_collapsed)
+            onClick(AppText(R.string.assets_change_visibility)) { onClick(); true }
         },
         onClick = onClick,
     )
@@ -454,7 +472,7 @@ private fun ValueChip(v: AssetDisplay.Value, name: String, spec: ChipSpec, dim: 
                 else Modifier.clip(shape).clickable(role = Role.Button, onClick = onClick).testTag(tag).clearAndSetSemantics {
                     contentDescription = "$name, ${spokenValue(v)}"
                     role = Role.Button
-                    onClick("Change the value shown") { onClick(); true }
+                    onClick(AppText(R.string.assets_change_value)) { onClick(); true }
                 },
             ),
         contentAlignment = Alignment.CenterEnd,

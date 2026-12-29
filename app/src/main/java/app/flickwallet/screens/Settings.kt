@@ -3,6 +3,30 @@ package app.flickwallet.screens
 import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.PrimaryButton
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
+import app.flickwallet.Clipboard
+import app.flickwallet.R
+import app.flickwallet.ui.Shapes
+import app.flickwallet.ui.Snack
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.Role
@@ -13,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +51,7 @@ import kotlinx.coroutines.withContext
 import app.flickwallet.BuildConfig
 import app.flickwallet.auth.Auth
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.model.LockTimeout
 import app.flickwallet.model.PhraseGate
 import app.flickwallet.model.PhraseReveal
@@ -59,6 +85,10 @@ import app.flickwallet.ui.NavBarSpace
 import app.flickwallet.ui.Sheet
 import app.flickwallet.ui.ToggleRow
 object SettingsTags {
+    const val REMOVE_BLOCKED_GONE = "remove-blocked-gone"
+
+    const val REMOVE_BLOCKED_PENDING = "remove-blocked-pending"
+
     const val VERSION = "settings-version"
     const val FINALITY = "settings-finality-sheet"
     const val LOCK_SHEET = "settings-lock-sheet"
@@ -67,6 +97,9 @@ object SettingsTags {
     const val GENERAL_CARD = "settings-general-card"
     const val ADVANCED_CARD = "settings-advanced-card"
     const val ABOUT_CARD = "settings-about-card"
+    const val CONTACT = "settings-contact"
+    const val CONTACT_COPIED = "settings-contact-copied"
+    const val CONTACT_MANUAL = "settings-contact-manual"
 }
 
 @Composable
@@ -87,7 +120,7 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
         val w = wallet
         value = if (w == null) null else withContext(Dispatchers.IO) { model.finalityEvidence(w.id, w.address) }
     }
-    val groupList by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groupList by model.walletGroups.collectAsStateWithLifecycle()
     val sort by model.assetSort.collectAsStateWithLifecycle()
     val home = model.home.collectAsStateWithLifecycle()
     val assetsValue by remember {
@@ -100,7 +133,8 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
     LaunchedEffect(Unit) { model.updates.resetManual() }
     val update by model.updates.state.collectAsStateWithLifecycle()
     var updateCopied by remember { mutableStateOf(false) }
-    Screen(pane = "Settings", title = "Settings", onBack = { nav.back() }) {
+    val title = AppText(R.string.settings_title)
+    Screen(pane = title, title = title, onBack = { nav.back() }) {
         SettingsContent(
             assetsValue = assetsValue,
             wallets = SettingsWallets.rows(list, groupList, wallet?.id),
@@ -122,12 +156,13 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
                 )
             },
         )
+        app.flickwallet.diag.Diagnostics.ExportCard()
         NavBarSpace()
     }
     if (lockSheet) {
-        Sheet("App lock", onClose = { lockSheet = false }) {
+        Sheet(AppText(R.string.settings_app_lock), onClose = { lockSheet = false }) {
             Box(Modifier.testTag(SettingsTags.LOCK_SHEET)) {
-                RadioGroup("App lock", LockTimeout.entries, lock, { t ->
+                RadioGroup(AppText(R.string.settings_app_lock), LockTimeout.entries, lock, { t ->
                     if (t.ms <= lock.ms) {
                         lock = t
                         model.setLockTimeout(t)
@@ -135,7 +170,7 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
                     } else {
                         lockSheet = false
                         scope.launch {
-                            if (model.promptPresence(activity, "Change app lock") is Auth.Result.Ok) {
+                            if (model.promptPresence(activity, AppText(R.string.settings_change_app_lock)) is Auth.Result.Ok) {
                                 lock = t
                                 model.setLockTimeout(t)
                             }
@@ -151,7 +186,7 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
         if (text == null) {
             LaunchedEffect(Unit) { finalitySheet = false }
         } else {
-            Sheet("Finality check", onClose = { finalitySheet = false }) {
+            Sheet(FinalityRows.TITLE, onClose = { finalitySheet = false }) {
                 Column(Modifier.testTag(SettingsTags.FINALITY)) {
                     FinalityRows.of(text).forEach { (label, value) -> LabelValue(label, value) }
                 }
@@ -179,29 +214,29 @@ internal fun SettingsContent(
 ) {
     Gap(16.dp)
     Card(tag = SettingsTags.ASSETS_CARD) {
-        NavRow("Assets", assetsValue, onClick = onAssets, leading = { RowTile(Icons.Assets) })
+        NavRow(AppText(R.string.settings_assets), assetsValue, onClick = onAssets, leading = { RowTile(Icons.Assets) })
     }
     if (wallets.isNotEmpty()) {
-        GroupTitle("Wallets")
+        GroupTitle(AppText(R.string.settings_wallets))
         Card(tag = SettingsTags.WALLETS_CARD) {
             wallets.forEach { (id, name) ->
                 val l = SettingsWallets.letter(name)
                 NavRow(name, onClick = { onWallet(id) }, leading = { if (l != null) RowTile(l) else RowTile(Icons.Wallet) })
             }
-            NavRow("Add wallet", onClick = onAddWallet, leading = { RowTile(Icons.Plus) })
+            NavRow(AppText(R.string.add_wallet), onClick = onAddWallet, leading = { RowTile(Icons.Plus) })
         }
     }
-    GroupTitle("General")
+    GroupTitle(AppText(R.string.settings_general))
     Card(tag = SettingsTags.GENERAL_CARD) {
         notifications()
-        NavRow("App lock", lock, onClick = onLock, leading = { RowTile(Icons.Lock) })
+        NavRow(AppText(R.string.settings_app_lock), lock, onClick = onLock, leading = { RowTile(Icons.Lock) })
         pinRows()
     }
-    GroupTitle("Advanced")
+    GroupTitle(AppText(R.string.settings_advanced))
     Card(tag = SettingsTags.ADVANCED_CARD) {
         val tone = SettingsWallets.endpointsTone(health)
         NavRow(
-            "Servers", health.text, onClick = onEndpoints,
+            AppText(R.string.servers_title), health.text, onClick = onEndpoints,
             valueColor = when (tone) {
                 TileTone.Accent -> colors.ink2
                 TileTone.Danger -> colors.danger
@@ -210,10 +245,108 @@ internal fun SettingsContent(
             leading = { RowTile(Icons.Endpoints, tone) },
         )
     }
-    GroupTitle("About")
+    var contact by remember { mutableStateOf<AboutContact.Result?>(null) }
+    var contactTap by remember { mutableIntStateOf(0) }
+    GroupTitle(stringResource(R.string.about_title))
     Card(tag = SettingsTags.ABOUT_CARD) {
+        val context = LocalContext.current
+        ContactRow(onClick = {
+            contact = AboutContact.open(context)
+            contactTap++
+        })
         updateRows?.invoke()
         VersionRow(onLongPress = onVersionLongPress)
+    }
+    ContactFallback(contact, contactTap, onDone = { contact = null })
+}
+
+internal object AboutContact {
+    const val COPIED_MS = 4_000L
+
+    enum class Result {
+        OPENED,
+        COPIED,
+        MANUAL,
+    }
+
+    fun intent(address: String): Intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$address"))
+
+    fun open(
+        context: Context,
+        start: (Intent) -> Unit = { i ->
+            context.startActivity(if (context is Activity) i else i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        },
+        copy: (label: String, value: String) -> Unit = { label, value -> Clipboard.copyText(context, label, value) },
+    ): Result {
+        val address = context.getString(R.string.about_contact_address)
+        try {
+            start(intent(address))
+            return Result.OPENED
+        } catch (_: ActivityNotFoundException) {
+        } catch (_: RuntimeException) {
+            return Result.MANUAL
+        }
+        return try {
+            copy(context.getString(R.string.about_contact_clip_label), address)
+            Result.COPIED
+        } catch (_: RuntimeException) {
+            Result.MANUAL
+        }
+    }
+
+    val Mail: ImageVector = ImageVector.Builder("mail", 24.dp, 24.dp, 24f, 24f).apply {
+        listOf(
+            "M5 5.5 H19 A1.5 1.5 0 0 1 20.5 7 V17 A1.5 1.5 0 0 1 19 18.5 H5 A1.5 1.5 0 0 1 3.5 17 V7 A1.5 1.5 0 0 1 5 5.5 Z",
+            "M4 7 L12 13 L20 7",
+        ).forEach { d ->
+            addPath(
+                PathParser().parsePathString(d).toNodes(),
+                stroke = SolidColor(Color.Black), strokeLineWidth = Shapes.iconStroke,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+    }.build()
+}
+
+@Composable
+internal fun ContactRow(onClick: () -> Unit) {
+    NavRow(
+        stringResource(R.string.about_contact), onClick = onClick, chevron = false,
+        leading = { RowTile(AboutContact.Mail) },
+        modifier = Modifier.testTag(SettingsTags.CONTACT),
+    )
+}
+
+@Composable
+internal fun ContactFallback(result: AboutContact.Result?, tap: Int, onDone: () -> Unit) {
+    app.flickwallet.ui.SnackSlot(result.takeIf { it == AboutContact.Result.COPIED }) {
+        Column {
+            Gap(26.dp)
+            Section { Snack(stringResource(R.string.about_contact_copied), Modifier.testTag(SettingsTags.CONTACT_COPIED)) }
+        }
+    }
+    when (result) {
+        AboutContact.Result.COPIED -> {
+            LaunchedEffect(result, tap) {
+                delay(AboutContact.COPIED_MS)
+                onDone()
+            }
+        }
+        AboutContact.Result.MANUAL -> {
+            Gap(26.dp)
+            Section {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.snackBg)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(SettingsTags.CONTACT_MANUAL),
+                ) {
+                    Txt(stringResource(R.string.about_contact_manual), T.uiRegular, colors.snackInk)
+                    SelectionContainer { Txt(stringResource(R.string.about_contact_address), T.uiRegular, colors.snackInk) }
+                }
+            }
+        }
+        AboutContact.Result.OPENED, null -> Unit
     }
 }
 
@@ -221,13 +354,13 @@ internal fun SettingsContent(
 internal fun VersionRow(onLongPress: () -> Unit) {
     var dialog by remember { mutableStateOf(false) }
     NavRow(
-        "Version", BuildConfig.VERSION_NAME, onClick = null, chevron = false,
+        stringResource(R.string.about_version), BuildConfig.VERSION_NAME, onClick = null, chevron = false,
         leading = { RowTile(Icons.Info) },
         modifier = Modifier.testTag(SettingsTags.VERSION)
             .combinedClickable(
                 role = Role.Button,
-                onClickLabel = "Version info",
-                onLongClickLabel = "Finality check",
+                onClickLabel = stringResource(R.string.about_version_open),
+                onLongClickLabel = stringResource(R.string.about_finality_check),
                 onLongClick = onLongPress,
                 onClick = { dialog = true },
             ),
@@ -262,10 +395,19 @@ object SettingsWallets {
 }
 
 object FinalityRows {
+    val TITLE: String get() = AppText(R.string.finality_title)
+
+    private val LABELS = mapOf(
+        "At" to R.string.finality_at, "Wallet" to R.string.finality_account, "Mode" to R.string.finality_mode,
+        "Endpoint" to R.string.finality_endpoint, "Finalized" to R.string.finality_finalized,
+        "Canonical" to R.string.finality_canonical, "Rows" to R.string.finality_rows, "Head" to R.string.finality_head,
+    )
+
     fun of(evidence: String): List<Pair<String, String>> = evidence.lines().mapNotNull { line ->
         val i = line.indexOf(": ")
         if (i <= 0) return@mapNotNull null
-        val label = line.substring(0, i).trim().let { if (it == "Wallet") "Account" else it }
+        val stored = line.substring(0, i).trim()
+        val label = LABELS[stored]?.let { AppText(it) } ?: stored
         val raw = line.substring(i + 2).trim()
         val value = if (raw.substringBefore(' ').all { it.isLetter() || it == '-' }) raw.replaceFirstChar { it.uppercaseChar() } else raw
         label to value
@@ -274,35 +416,54 @@ object FinalityRows {
 
 @Composable
 fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
-    val groupList by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groupList by model.walletGroups.collectAsStateWithLifecycle()
     val list by model.walletList.collectAsStateWithLifecycle()
     val sheetRows by model.sheetRows.collectAsStateWithLifecycle()
     val group = groupList.firstOrNull { it.id == groupId }
     val name = group?.name ?: list.firstOrNull { it.groupId == groupId }?.name ?: ""
     var confirm by remember { mutableStateOf(false) }
     var needsTyping by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(false) }
+    var removeFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Screen(pane = name.ifEmpty { "Wallet" }, title = name, onBack = { nav.back() }) {
+    Screen(pane = name.ifEmpty { AppText(R.string.wallet_screen_pane) }, title = name, onBack = { nav.back() }) {
         Gap(8.dp)
         Card {
-            NavRow("Rename", onClick = { nav.push(Route.Rename(groupId)) })
-            NavRow("Recovery phrase", onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.push(Route.PhraseView(groupId)) })
+            NavRow(AppText(R.string.wallet_rename), onClick = { nav.push(Route.Rename(groupId)) })
+            NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.push(Route.PhraseView(groupId)) })
             var stranded by remember { mutableStateOf(false) }
             LaunchedEffect(list) { stranded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { model.walletAccounts(groupId).any { model.gate.stranded(it.id) } } }
-            if (!stranded) NavRow("Remove wallet", onClick = {
+            if (!stranded) NavRow(AppText(R.string.wallet_remove), onClick = {
+                pending = false
+                removeFailed = false
                 scope.launch {
-                    if (model.promptPresence(activity, "Remove $name") is Auth.Result.Ok) {
+                    if (model.promptPresence(activity, AppText(R.string.wallet_remove_named, name)) is Auth.Result.Ok) {
                         needsTyping = model.walletHasFunds(groupId) || model.walletHasSendInProgress(groupId)
                         confirm = true
                     }
                 }
             }, titleColor = colors.danger, chevron = false)
         }
+        app.flickwallet.ui.SnackSlot(if (pending) Unit else null) {
+            Column {
+                Gap(12.dp)
+                Section { Snack(AppText(R.string.wallet_remove_pending), Modifier.testTag(SettingsTags.REMOVE_BLOCKED_PENDING)) }
+            }
+        }
+        if (removeFailed) {
+            Gap(12.dp)
+            Section {
+                Txt(
+                    AppText(R.string.wallet_remove_failed), T.uiRegular, colors.danger,
+                    Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }.testTag("wallet-remove-failed"),
+                )
+            }
+        }
     }
     if (confirm) {
         val members = model.walletAccounts(groupId)
         val only = list.filter { it.address != null }.all { it.groupId == groupId }
-        val body = if (only) "Only wallet. Needs its recovery phrase to restore." else "Needs its recovery phrase to restore."
+        val body = AppText(if (only) R.string.wallet_remove_only_body else R.string.wallet_remove_body)
         val sheet = sheetRows.associateBy { it.id }
         val removed = members.map { it.name to (sheet[it.id]?.total ?: "—") }
         RemoveWalletDialog(
@@ -313,7 +474,9 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
                     when (model.removeWalletGroup(groupId)) {
                         AppModel.RemoveResult.Wiped -> nav.reset(Route.Welcome)
                         is AppModel.RemoveResult.Removed -> nav.reset(Route.Home)
-                        AppModel.RemoveResult.Blocked -> Unit
+                        AppModel.RemoveResult.AlreadyGone -> { model.noteWalletGone(); nav.reset(Route.Home) }
+                        AppModel.RemoveResult.OtherWalletPending -> pending = true
+                        AppModel.RemoveResult.NotRemoved -> removeFailed = true
                     }
                 }
             },
@@ -324,14 +487,14 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
 
 @Composable
 fun PhraseViewScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long? = null) {
-    val groups by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groups by model.walletGroups.collectAsStateWithLifecycle()
     val w by model.wallet.collectAsStateWithLifecycle()
     val walletName = groupId?.let { g -> groups.firstOrNull { it.id == g }?.name }
     val lead = when {
-        walletName != null -> "These words restore $walletName. Anyone who has them can take your funds."
-        w == null -> "Anyone who has these words can take your funds."
-        w!!.index > 0 -> "Account ${w!!.index + 1} of this phrase. Anyone with it can take your funds."
-        else -> "These words restore ${w!!.name}. Anyone who has them can take your funds."
+        walletName != null -> AppText(R.string.phrase_lead_named, walletName)
+        w == null -> AppText(R.string.phrase_lead_plain)
+        w!!.index > 0 -> AppText(R.string.phrase_lead_account, w!!.index + 1)
+        else -> AppText(R.string.phrase_lead_named, w!!.name)
     }
     PhraseGateScreen(
         lead,
@@ -368,8 +531,8 @@ internal object PhraseGateTags {
 }
 
 internal object PhraseGateText {
-    const val WARNING = "Anyone who sees your recovery phrase can take all the funds in this wallet."
-    const val ADVICE = "Never share it. Make sure no one is watching and nothing is recording your screen."
+    val WARNING: String get() = AppText(R.string.phrase_gate_warning)
+    val ADVICE: String get() = AppText(R.string.phrase_gate_advice)
 }
 
 @Composable
@@ -388,12 +551,12 @@ internal fun PhraseGateScreen(lead: String, onLeave: () -> Unit, onKeyChanged: (
     val step = gate.step
     if (step is PhraseGate.Step.Shown) {
         Screen(
-            pane = "Recovery phrase",
+            pane = AppText(R.string.recovery_phrase),
             onBack = onLeave,
-            bottom = { PrimaryButton("Done", onLeave, Modifier.fillMaxWidth().testTag(PhraseGateTags.DONE)) },
+            bottom = { PrimaryButton(AppText(R.string.action_done), onLeave, Modifier.fillMaxWidth().testTag(PhraseGateTags.DONE)) },
         ) {
             Section {
-                Heading("Recovery phrase")
+                Heading(AppText(R.string.recovery_phrase))
                 Gap(12.dp)
                 Txt(lead, T.body, colors.ink2)
                 Gap(20.dp)
@@ -404,10 +567,10 @@ internal fun PhraseGateScreen(lead: String, onLeave: () -> Unit, onKeyChanged: (
     }
     val asking = step == PhraseGate.Step.Authenticating
     Screen(
-        pane = "Before you see your phrase",
+        pane = AppText(R.string.phrase_gate_title),
         onBack = onLeave,
         bottom = {
-            PrimaryButton("Show phrase", {
+            PrimaryButton(AppText(R.string.phrase_gate_show), {
                 if (gate.confirm()) {
                     scope.launch {
                         val result = reveal()
@@ -421,11 +584,11 @@ internal fun PhraseGateScreen(lead: String, onLeave: () -> Unit, onKeyChanged: (
                 }
             }, Modifier.fillMaxWidth().testTag(PhraseGateTags.SHOW), enabled = !asking)
             Gap(12.dp)
-            SecondaryButton("Cancel", onLeave, Modifier.fillMaxWidth().testTag(PhraseGateTags.CANCEL), enabled = !asking)
+            SecondaryButton(AppText(R.string.action_cancel), onLeave, Modifier.fillMaxWidth().testTag(PhraseGateTags.CANCEL), enabled = !asking)
         },
     ) {
         Section {
-            Heading("Before you see your phrase", modifier = Modifier.testTag(PhraseGateTags.WARNING))
+            Heading(AppText(R.string.phrase_gate_title), modifier = Modifier.testTag(PhraseGateTags.WARNING))
             Gap(12.dp)
             Note(PhraseGateText.WARNING, colors.warnSoft, colors.warn, Icons.Alert, Modifier.testTag(PhraseGateTags.NOTE))
             Gap(12.dp)
@@ -438,20 +601,10 @@ internal fun PhraseGateScreen(lead: String, onLeave: () -> Unit, onKeyChanged: (
     }
 }
 
-@Composable
-fun NotYetScreen(nav: Nav, title: String) {
-    Screen(pane = title, title = title, onBack = { nav.back() }) {
-        Section {
-            Gap(24.dp)
-            Txt("This screen comes in the next build.", T.body, colors.ink2, Modifier.padding(top = 8.dp))
-        }
-    }
-}
-
 internal object AssetsSubtitle {
     fun of(pref: AssetSort.Pref?, under: Map<AssetId, Boolean>?): String? {
         pref ?: return null
-        val n = if (under == null) pref.hidden.size else AssetSort.visibility(pref, under).values.count { !it.onHome }
+        val n = if (under == null) pref.hidden.size else AssetSort.visibility(pref, under).values.count { it == AssetSort.Seen.HIDDEN || (it == AssetSort.Seen.UNDER_ONE && !pref.showZero) }
         return if (n > 0) "$n hidden" else null
     }
 }
@@ -463,9 +616,9 @@ private fun PinRows(nav: Nav, model: AppModel, activity: Activity, lockOff: Bool
     val scope = rememberCoroutineScope()
     var fpOn by remember { mutableStateOf(gate.fingerprintOn) }
     var checksOn by remember { mutableStateOf(gate.pinCheck.on) }
-    NavRow("Change PIN", onClick = {
+    NavRow(AppText(R.string.settings_change_pin), onClick = {
         scope.launch {
-            val req = PadRequest(PadKind.ACTION, "Change PIN", pinOnly = true)
+            val req = PadRequest(PadKind.ACTION, AppText(R.string.settings_change_pin), pinOnly = true)
             val key = gate.request(req) ?: return@launch
             if (req.byReset) return@launch key.close()
             model.holdSetPinKey(key)
@@ -473,21 +626,21 @@ private fun PinRows(nav: Nav, model: AppModel, activity: Activity, lockOff: Bool
         }
     }, leading = { RowTile(Icons.Keypad) })
     if (gate.biometricReady()) {
-        ToggleRow("Fingerprint unlock", fpOn, { on ->
+        ToggleRow(AppText(R.string.settings_fingerprint_unlock), fpOn, { on ->
             scope.launch {
                 if (!on) {
                     gate.turnFingerprintOff()
                 } else {
-                    gate.unlock("Fingerprint unlock")?.use { k -> gate.offerFingerprint(activity, k) }
+                    gate.unlock(AppText(R.string.settings_fingerprint_unlock))?.use { k -> gate.offerFingerprint(activity, k) }
                 }
                 fpOn = gate.fingerprintOn
             }
         }, leading = { RowTile(Icons.Fingerprint) })
     }
     if (fpOn && !lockOff) {
-        ToggleRow("PIN checks", checksOn, { on ->
+        ToggleRow(AppText(R.string.settings_pin_checks), checksOn, { on ->
             scope.launch {
-                if (on || gate.unlockByPin("PIN checks")?.also { it.close() } != null) {
+                if (on || gate.unlockByPin(AppText(R.string.settings_pin_checks))?.also { it.close() } != null) {
                     gate.setChecksOn(on)
                     checksOn = on
                 }

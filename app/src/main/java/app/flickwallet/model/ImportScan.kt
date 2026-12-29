@@ -93,7 +93,8 @@ internal class ImportScan(
             scanner?.invoke(list) ?: syncOf().scanAccounts(list)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("FlickImport", "import scan: not read (${e.javaClass.simpleName}); stays owed")
             return
         }
         if (scanned.size != indexes.size || scanned.any { !it.complete }) return

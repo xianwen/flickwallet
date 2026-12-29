@@ -9,6 +9,7 @@ check(!(unsignedRelease && releaseKeystore != null)) {
     "-Pflick.unsigned=true and FLICK_KEYSTORE_FILE are both set; choose one"
 }
 val internalKeystore: String? = providers.environmentVariable("FLICK_INTERNAL_KEYSTORE_FILE").orNull
+val releaseShots: Boolean = providers.gradleProperty("flickReleaseShots").orNull == "true"
 
 val appVersionName: String =
     providers.fileContents(rootProject.layout.projectDirectory.file("VERSION")).asText.get().trim()
@@ -39,6 +40,7 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("boolean", "MAINNET", "true")
+        buildConfigField("boolean", "DIAGNOSTIC_LOGS", "false")
         testInstrumentationRunner = "app.flickwallet.FlickTestRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
         ndk { abiFilters += "arm64-v8a" }
@@ -76,6 +78,7 @@ android {
                 buildConfigField("boolean", "MAINNET", "false")
             }
             buildConfigField("boolean", "ALLOW_CLEARTEXT_ENDPOINTS", "true")
+            buildConfigField("boolean", "DIAGNOSTIC_LOGS", "true")
         }
         release {
             isMinifyEnabled = true
@@ -94,6 +97,7 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".internal"
             manifestPlaceholders["appLabel"] = "Flick Internal"
+            buildConfigField("boolean", "DIAGNOSTIC_LOGS", "true")
             signingConfig = signingConfigs.getByName(if (internalKeystore != null) "internal" else "debug")
             matchingFallbacks += "release"
         }
@@ -129,6 +133,12 @@ android {
     testOptions {
         execution = "ANDROIDX_TEST_ORCHESTRATOR"
         unitTests.isIncludeAndroidResources = true
+    }
+
+    sourceSets {
+        getByName("test").kotlin.directories += "src/sharedTest/java"
+        getByName("androidTest").kotlin.directories += "src/sharedTest/java"
+        if (releaseShots) getByName("androidTest").kotlin.directories += "src/androidTestShots/java"
     }
 
     packaging {
@@ -179,6 +189,7 @@ dependencies {
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(project(":sync-runtime", configuration = "testClock"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.jna)
 }

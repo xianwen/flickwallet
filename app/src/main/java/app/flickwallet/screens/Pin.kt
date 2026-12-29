@@ -102,6 +102,7 @@ import app.flickwallet.core.security.PinLimiter
 import app.flickwallet.core.security.PinVault
 import app.flickwallet.core.security.VaultKey
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.Lease
 import app.flickwallet.model.PadKind
 import app.flickwallet.model.PadRequest
 import app.flickwallet.model.PhraseMask
@@ -550,12 +551,14 @@ internal fun SetPinSteps(onBack: () -> Unit, onDone: suspend (ByteArray) -> Stri
             return
         }
         busy = true
+        val p = f.copyOf()
         scope.launch {
-            val e = onDone(f)
-            f.fill(0)
+            val e = try { onDone(p) } finally { f.fill(0) }
             first = null
             busy = false
             error = e
+        }.invokeOnCompletion {
+            p.fill(0)
         }
     }
     PinPad(
@@ -594,13 +597,13 @@ internal fun PadHost(req: PadRequest, model: AppModel, activity: Activity) {
     val view = LocalView.current
     var checking by remember(req) { mutableStateOf(false) }
     var waitMs by remember(req) { mutableLongStateOf(0L) }
-    var phraseReset by remember(req) { mutableStateOf<Pair<WalletSecret, List<Long>>?>(null) }
+    var phraseReset by remember(req) { mutableStateOf<Pair<Lease<WalletSecret>, List<Long>>?>(null) }
     var askPhrase by remember(req) { mutableStateOf(false) }
     var fpUsable by remember(req) { mutableStateOf(gate.fingerprintFor(req)) }
     val fpLabel = remember { gate.biometricLabel() }
 
     fun dropForgot() {
-        phraseReset?.first?.close()
+        phraseReset?.first?.discard()
         phraseReset = null
         askPhrase = false
     }
@@ -686,24 +689,30 @@ internal fun PadHost(req: PadRequest, model: AppModel, activity: Activity) {
 
     val pr = phraseReset
     if (pr != null) {
-        SetPinSteps(onBack = { dropForgot() }, onDone = { pin ->
-            when (val end = finishForgot(gate, pin, pr)) {
-                is ForgotEnd.Done -> {
-                    PinHaptics.confirm(view)
-                    pr.first.close()
-                    phraseReset = null
-                    model.afterNewPin(end.key)
-                    req.byReset = true
-                    gate.finish(req, end.key)
-                    null
+        SetPinSteps(onBack = { dropForgot() }, onDone = done@{ pin ->
+            val lease = pr.first
+            val secret = lease.acquire() ?: return@done null
+            try {
+                when (val end = finishForgot(gate, pin, secret to pr.second)) {
+                    is ForgotEnd.Done -> {
+                        PinHaptics.confirm(view)
+                        lease.discard()
+                        phraseReset = null
+                        model.afterNewPin(end.key)
+                        req.byReset = true
+                        gate.finish(req, end.key)
+                        null
+                    }
+                    ForgotEnd.Storage -> PinText.STORAGE
+                    ForgotEnd.Failed -> {
+                        dropForgot()
+                        message = PinText.NOT_RESET
+                        wrongDots = false
+                        null
+                    }
                 }
-                ForgotEnd.Storage -> PinText.STORAGE
-                ForgotEnd.Failed -> {
-                    dropForgot()
-                    message = PinText.NOT_RESET
-                    wrongDots = false
-                    null
-                }
+            } finally {
+                lease.release()
             }
         })
         return
@@ -715,7 +724,7 @@ internal fun PadHost(req: PadRequest, model: AppModel, activity: Activity) {
             onBack = { askPhrase = false },
             onSubmit = { text ->
                 when (val m = model.matchPhrase(text)) {
-                    is AppModel.PhraseMatch.Ok -> { phraseReset = m.secret to m.vaults; askPhrase = false; null }
+                    is AppModel.PhraseMatch.Ok -> { phraseReset = Lease(m.secret) to m.vaults; askPhrase = false; null }
                     is AppModel.PhraseMatch.Error -> m.text
                 }
             },
@@ -918,9 +927,12 @@ internal suspend fun finishForgot(gate: KeyGate, pin: ByteArray, phrase: Pair<Wa
         throw e
     } catch (_: java.io.IOException) {
         ForgotEnd.Storage
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        android.util.Log.w("FlickPin", "forgot PIN: phrase reset failed (${e.javaClass.simpleName})")
         ForgotEnd.Failed
     }
+
+internal fun updateConfirmed(result: String?, stillMigrating: Boolean): Boolean = result == null && !stillMigrating
 
 @Composable
 internal fun UpdateScreen(model: AppModel, activity: Activity) {
@@ -950,7 +962,7 @@ internal fun UpdateScreen(model: AppModel, activity: Activity) {
     if (setting) {
         SetPinSteps(
             onBack = { model.dropMigration(); activity.finish() },
-            onDone = { pin -> model.finishMigration(activity, pin).also { if (it == null) PinHaptics.confirm(view) } },
+            onDone = { pin -> model.finishMigration(activity, pin).also { if (updateConfirmed(it, model.migrating.value)) PinHaptics.confirm(view) } },
         )
         return
     }

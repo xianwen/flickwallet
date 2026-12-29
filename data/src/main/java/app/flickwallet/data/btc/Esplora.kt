@@ -2,6 +2,7 @@ package app.flickwallet.data.btc
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import app.flickwallet.data.json.JsonShapeException
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.net.HttpCall
 import app.flickwallet.data.net.NetFailure
@@ -25,7 +26,22 @@ data class BtcTx(
     val timeSec: Long?,
 )
 
+data class BtcSkippedTx(val id: String, val confirmed: Boolean) {
+    companion object {
+        fun isTxid(s: String) = s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' }
+
+        fun hashId(text: String): String =
+            "json-" + java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+    }
+}
+
+data class BtcHistory(val txs: List<BtcTx>, val skipped: List<BtcSkippedTx> = emptyList()) {
+    val complete: Boolean get() = skipped.isEmpty()
+}
+
 data class BtcIndexedUtxo(val txid: String, val vout: Int, val valueSat: Long, val height: Long?)
+
+enum class BtcTxState { MINED, MEMPOOL, UNKNOWN }
 
 class BtcIndexerException(message: String, val retryAfterMs: Long? = null, val rejected: Boolean = false, val unreachable: Boolean = false, val serverError: Boolean = false, cause: Throwable? = null, val host: String? = null, val retryAfterGuessed: Boolean = false) : Exception(message, cause) {
     fun from(server: String): BtcIndexerException =
@@ -49,11 +65,16 @@ interface BtcIndexer {
     suspend fun counts(address: String): BtcAddressCounts? = null
 
     suspend fun txs(address: String, maxConfirmed: Int = 200): List<BtcTx>
+
+    suspend fun history(address: String, maxConfirmed: Int = 200): BtcHistory = BtcHistory(txs(address, maxConfirmed))
+
     suspend fun utxos(address: String): List<BtcIndexedUtxo>
 
     suspend fun feeEstimates(): Map<Int, Double>
 
     suspend fun broadcast(rawHex: String): String
+
+    suspend fun txState(txid: String): BtcTxState? = null
 
     fun busyForMs(): Long = 0
 
@@ -67,19 +88,35 @@ interface BtcIndexer {
 }
 
 class FailoverIndexer(
-    private val primary: BtcIndexer,
-    private val fallback: BtcIndexer,
+    servers: List<BtcIndexer>,
     private val now: () -> Long = System::currentTimeMillis,
     private val holdMs: Long = 5 * 60_000L,
     private val hedgeMs: Long = HEDGE_MS,
     private val hasBudget: ((String) -> Boolean)? = null,
     private val serverHoldMs: Long = SERVER_HOLD_MS,
 ) : BtcIndexer {
-    override val members: List<BtcIndexer> get() = listOf(primary, fallback)
+    constructor(
+        primary: BtcIndexer,
+        fallback: BtcIndexer,
+        now: () -> Long = System::currentTimeMillis,
+        holdMs: Long = 5 * 60_000L,
+        hedgeMs: Long = HEDGE_MS,
+        hasBudget: ((String) -> Boolean)? = null,
+        serverHoldMs: Long = SERVER_HOLD_MS,
+    ) : this(listOf(primary, fallback), now, holdMs, hedgeMs, hasBudget, serverHoldMs)
 
-    private val downUntil = longArrayOf(0L, 0L)
+    init {
+        require(servers.size >= 2) { "a failover indexer needs at least two servers" }
+    }
 
-    private val healths = List(2) {
+    override val members: List<BtcIndexer> = servers.toList()
+
+    private val count = members.size
+    private val all = members.indices.toList()
+
+    private val downUntil = LongArray(count)
+
+    private val healths = List(count) {
         ProviderHealth(object : Clock {
             override fun nowMs() = now()
             override fun monoMs() = now()
@@ -88,28 +125,52 @@ class FailoverIndexer(
 
     override fun health(host: String) = members.indexOfFirst { it.host == host }.takeIf { it >= 0 }?.let { healths[it] }
 
-    private val startedAt = longArrayOf(0L, 0L)
+    private val startedAt = LongArray(count)
 
-    private val rateHeld = booleanArrayOf(false, false)
+    private val rateHeld = BooleanArray(count)
 
-    private val unreachableStreak = intArrayOf(0, 0)
+    private val unreachableStreak = IntArray(count)
 
-    private val serverErrorStreak = intArrayOf(0, 0)
+    private val serverErrorStreak = IntArray(count)
 
     @Volatile private var inUse: Int? = null
 
+    @Volatile private var lastResortAnswered: Int? = null
+
     private fun held(i: Int) = now() < downUntil[i]
 
+    private fun firstFree() = all.firstOrNull { !held(it) } ?: 1
+
     fun roles(): List<BtcServerRole> {
-        val use = inUse ?: if (held(0)) 1 else 0
+        val use = inUse ?: firstFree()
         val until = downUntil[0].takeIf { held(0) }
         return members.mapIndexed { i, m -> BtcServerRole(m.host, i == use, until) }
     }
 
-    override val host: String get() = members[inUse ?: if (held(0)) 1 else 0].host
+    override val host: String get() = members[inUse ?: lastResortAnswered ?: firstFree()].host
+
+    val primaries: List<BtcIndexer> get() = members.take(COLD_RACE)
+
+    val lastResorts: List<BtcIndexer> get() = members.drop(COLD_RACE)
+
+    private val listedBy = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?) = size > PROVENANCE_MAX
+    }
+
+    private fun noteListed(server: BtcIndexer, txs: List<BtcTx>) {
+        val i = members.indexOf(server).takeIf { it >= 0 } ?: return
+        val bit = if (lastResort(i)) LISTED_BY_LAST_RESORT else LISTED_BY_FIRST
+        synchronized(listedBy) { for (t in txs) listedBy[t.txid] = (listedBy[t.txid] ?: 0) or bit }
+    }
+
+    fun listedByLastResort(txid: String): Boolean = synchronized(listedBy) { (listedBy[txid] ?: 0) and LISTED_BY_LAST_RESORT != 0 }
+
+    fun listedByPublic(txid: String): Boolean = synchronized(listedBy) { (listedBy[txid] ?: 0) != 0 }
+
+    internal val lastResortAsks = AskHolds(now)
 
     fun busyUntilMs(): Long? =
-        if (held(0) && held(1) && (rateHeld[0] || rateHeld[1])) minOf(downUntil[0], downUntil[1]) else null
+        if (all.all { held(it) } && all.any { rateHeld[it] }) all.minOf { downUntil[it] } else null
 
     override fun busyForMs(): Long = maxOf(busyUntilMs()?.minus(now()) ?: 0L, members.minOf { it.busyForMs() })
 
@@ -120,7 +181,7 @@ class FailoverIndexer(
 
     override fun onNetworkBack() {
         healths.forEach { it.reset() }
-        for (i in 0..1) {
+        for (i in all) {
             if (unreachableStreak[i] > 0 && !rateHeld[i] && serverErrorStreak[i] == 0) downUntil[i] = 0L
             unreachableStreak[i] = 0
         }
@@ -145,6 +206,7 @@ class FailoverIndexer(
         downUntil[i] = now() + hold
         rateHeld[i] = rate
         if (inUse == i) inUse = null
+        if (lastResortAnswered == i) lastResortAnswered = null
     }
 
     private fun noteSuccess(i: Int) {
@@ -157,22 +219,24 @@ class FailoverIndexer(
 
     private fun routable(e: Throwable) = e !is BtcIndexerException || e.unreachable || e.retryAfterMs != null || e.serverError
 
+    private fun lastResort(i: Int) = i >= COLD_RACE
+
     private suspend fun <T> race(block: suspend (BtcIndexer) -> T): T = kotlinx.coroutines.coroutineScope {
-        val notHeld = listOf(0, 1).filter { !held(it) }
+        val notHeld = all.filter { !held(it) }
         if (notHeld.isEmpty()) {
             val t = now()
-            val rate = listOf(0, 1).filter { rateHeld[it] }.minOfOrNull { downUntil[it] - t }
+            val rate = all.filter { rateHeld[it] }.minOfOrNull { downUntil[it] - t }
             if (rate != null) throw BtcIndexerException("HTTP 429 (held)", retryAfterMs = rate.coerceAtLeast(1_000))
         }
-        val free = notHeld.ifEmpty { listOf(listOf(0, 1).minBy { downUntil[it] }) }
+        val free = notHeld.ifEmpty { listOf(all.minBy { downUntil[it] }) }
         val budgeted = inUse?.takeIf { it in free }?.let { u ->
-            val other = free.firstOrNull { it != u }
+            val other = free.firstOrNull { it != u && !lastResort(it) }
             if (hasBudget != null && other != null && !hasBudget.invoke(members[u].host) && hasBudget.invoke(members[other].host)) other else u
         }
         val use = budgeted
-        val order = (if (use == null) free else listOf(use) + free.filter { it != use }) + listOf(0, 1).filter { it !in free && notHeld.isNotEmpty() }
-        val coldStart = if (use == null) free.size.coerceAtLeast(1) else 1
-        val results = kotlinx.coroutines.channels.Channel<Pair<Int, Result<T>>>(2)
+        val order = (if (use == null) free else listOf(use) + free.filter { it != use }) + all.filter { it !in free && notHeld.isNotEmpty() }
+        val coldStart = if (use == null) free.count { !lastResort(it) }.coerceAtLeast(1) else 1
+        val results = kotlinx.coroutines.channels.Channel<Pair<Int, Result<T>>>(count)
         val jobs = ArrayList<kotlinx.coroutines.Job>()
         fun start(i: Int) {
             startedAt[i] = now()
@@ -193,7 +257,8 @@ class FailoverIndexer(
             val (i, r) = next
             val e = r.exceptionOrNull()
             if (e == null) {
-                inUse = i
+                inUse = if (lastResort(i)) null else i
+                lastResortAnswered = if (lastResort(i)) i else null
                 noteSuccess(i)
                 jobs.forEach { it.cancel() }
                 @Suppress("UNCHECKED_CAST")
@@ -221,24 +286,41 @@ class FailoverIndexer(
     override suspend fun txCount(address: String): Int = race { it.txCount(address) }
     override val hasCounts: Boolean get() = members.all { it.hasCounts }
     override suspend fun counts(address: String): BtcAddressCounts? = race { it.counts(address) }
-    override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = race { it.txs(address, maxConfirmed) }
+    override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = race { m -> m.txs(address, maxConfirmed).also { noteListed(m, it) } }
+
+    override suspend fun history(address: String, maxConfirmed: Int): BtcHistory {
+        val first = race { m -> m.history(address, maxConfirmed).also { noteListed(m, it.txs) } }
+        if (first.complete) return first
+        val other = 1 - (inUse ?: return first)
+        if (held(other)) return first
+        startedAt[other] = now()
+        val second = try {
+            members[other].history(address, maxConfirmed).also { noteSuccess(other); noteListed(members[other], it.txs) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            noteFailure(other, e)
+            return first
+        }
+        return if (second.skipped.size < first.skipped.size) second else first
+    }
+
     override suspend fun utxos(address: String): List<BtcIndexedUtxo> = race { it.utxos(address) }
     override suspend fun feeEstimates(): Map<Int, Double> = race { it.feeEstimates() }
 
     override suspend fun broadcast(rawHex: String): String {
-        val first = inUse ?: if (held(0)) 1 else 0
-        startedAt[first] = now()
-        return try {
-            members[first].broadcast(rawHex).also { healths[first].onSuccess((now() - startedAt[first]).coerceAtLeast(0)) }
-        } catch (e: BtcIndexerException) {
-            if (!routable(e)) throw e.from(members[first].host)
-            noteFailure(first, e)
+        val first = inUse ?: firstFree()
+        val order = listOf(first) + all.filter { it != first }
+        for ((n, i) in order.withIndex()) {
+            startedAt[i] = now()
             try {
-                members[1 - first].broadcast(rawHex)
-            } catch (x: BtcIndexerException) {
-                throw x.from(members[1 - first].host)
+                return members[i].broadcast(rawHex).also { healths[i].onSuccess((now() - startedAt[i]).coerceAtLeast(0)) }
+            } catch (e: BtcIndexerException) {
+                if (!routable(e) || n == order.lastIndex) throw e.from(members[i].host)
+                noteFailure(i, e)
             }
         }
+        throw IllegalStateException()
     }
 
 
@@ -251,6 +333,15 @@ class FailoverIndexer(
         const val SERVER_HOLD_MS = 60_000L
 
         const val HEDGE_MS = 2_500L
+
+        const val COLD_RACE = 2
+
+        const val PROVENANCE_MAX = 4_096
+        private const val LISTED_BY_FIRST = 1
+        private const val LISTED_BY_LAST_RESORT = 2
+
+        const val LAST_RESORT_ASK_MS = 15 * 60_000L
+        const val LAST_RESORT_ASK_MAX_MS = 4 * 60 * 60_000L
     }
 }
 
@@ -259,10 +350,11 @@ class EsploraIndexer(
     private val client: OkHttpClient = Http.client,
     private val timeoutMs: Long = 20_000,
     private val nextPage: (suspend (host: String) -> Unit)? = null,
+    now: (() -> Long)? = null,
 ) : BtcIndexer {
     override val host: String get() = baseUrl.toHttpUrl().host
 
-    private val http = HttpCall(client)
+    private val http = now?.let { HttpCall(client, it) } ?: HttpCall(client)
 
     private suspend fun request(path: String, post: String? = null): String {
         val url = baseUrl.trimEnd('/') + path
@@ -303,20 +395,26 @@ class EsploraIndexer(
     }
 
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> {
-        val first = json("/address/$address/txs").arr.map(EsploraJson::tx)
-        val out = first.toMutableList()
-        var confirmed = first.count { it.height != null }
-        var last = first.lastOrNull { it.height != null }?.txid
+        val h = history(address, maxConfirmed)
+        if (!h.complete) throw JsonShapeException("unreadable transaction ${h.skipped.first().id}")
+        return h.txs
+    }
+
+    override suspend fun history(address: String, maxConfirmed: Int): BtcHistory {
+        val first = json("/address/$address/txs").arr
+        val items = first.toMutableList()
+        var confirmed = first.count(EsploraJson::confirmed)
+        var last = EsploraJson.cursor(first, chain = false)
         while (last != null && confirmed in 25 until maxConfirmed) {
             nextPage?.invoke(host)
-            val page = json("/address/$address/txs/chain/$last").arr.map(EsploraJson::tx)
+            val page = json("/address/$address/txs/chain/$last").arr
             if (page.isEmpty()) break
-            out += page
+            items += page
             confirmed += page.size
-            last = page.last().txid
+            last = EsploraJson.cursor(page, chain = true)
             if (page.size < 25) break
         }
-        return out.distinctBy { it.txid }
+        return EsploraJson.history(items)
     }
 
     override suspend fun utxos(address: String): List<BtcIndexedUtxo> = json("/address/$address/utxo").arr.map(EsploraJson::utxo)
@@ -325,6 +423,13 @@ class EsploraIndexer(
         json("/fee-estimates").obj.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to EsploraJson.double(v) } }.toMap()
 
     override suspend fun broadcast(rawHex: String): String = request("/tx", post = rawHex).trim()
+
+    override suspend fun txState(txid: String): BtcTxState = try {
+        if (json("/tx/$txid/status")["confirmed"] == JsonValue.Bool(true)) BtcTxState.MINED else BtcTxState.MEMPOOL
+    } catch (e: BtcIndexerException) {
+        val refused = e.cause as? NetFailure.Refused
+        if (refused?.status == 404 && refused.body.contains("not found", ignoreCase = true)) BtcTxState.UNKNOWN else throw e
+    }
 
     internal companion object {
         const val DEFAULT_429_MS = 10_000L
@@ -351,9 +456,49 @@ object EsploraJson {
         )
     }
 
+    fun confirmed(v: JsonValue): Boolean =
+        ((v as? JsonValue.Obj)?.fields?.get("status") as? JsonValue.Obj)?.fields?.get("confirmed") == JsonValue.Bool(true)
+
+    private fun txidOf(v: JsonValue): String? = (v as? JsonValue.Obj)?.fields?.get("txid")?.stringOrNull
+
+    fun cursor(page: List<JsonValue>, chain: Boolean): String? =
+        (if (chain) page else page.filter { confirmed(it) }).asReversed().firstNotNullOfOrNull { txidOf(it) }
+
+    fun history(items: List<JsonValue>): BtcHistory {
+        val txs = ArrayList<BtcTx>()
+        val skipped = ArrayList<BtcSkippedTx>()
+        for (v in items) {
+            try {
+                txs += tx(v)
+            } catch (_: JsonShapeException) {
+                skipped += BtcSkippedTx(skipId(v), confirmed(v))
+            }
+        }
+        val read = txs.distinctBy { it.txid }
+        val ids = read.map { it.txid }.toSet()
+        return BtcHistory(read, skipped.distinctBy { it.id }.filter { it.id !in ids })
+    }
+
+    fun skipId(v: JsonValue): String = txidOf(v)?.lowercase()?.takeIf { BtcSkippedTx.isTxid(it) } ?: BtcSkippedTx.hashId(v.toString())
+
     fun utxo(v: JsonValue): BtcIndexedUtxo {
         val status = v["status"]
         val confirmed = status["confirmed"] == JsonValue.Bool(true)
         return BtcIndexedUtxo(v["txid"].string, int(v["vout"]), long(v["value"]) ?: 0, if (confirmed) long(status["block_height"]) else null)
+    }
+}
+
+internal class AskHolds(private val now: () -> Long) {
+    private class Hold(val until: Long, val wait: Long)
+
+    private val holds = HashMap<String, Hold>()
+
+    @Synchronized fun mayAsk(txid: String): Boolean = holds[txid]?.let { now() >= it.until } ?: true
+
+    @Synchronized fun answered(txid: String) {
+        val t = now()
+        holds.values.removeAll { t >= it.until + FailoverIndexer.LAST_RESORT_ASK_MAX_MS }
+        val wait = holds[txid]?.let { minOf(it.wait * 2, FailoverIndexer.LAST_RESORT_ASK_MAX_MS) } ?: FailoverIndexer.LAST_RESORT_ASK_MS
+        holds[txid] = Hold(t + wait, wait)
     }
 }

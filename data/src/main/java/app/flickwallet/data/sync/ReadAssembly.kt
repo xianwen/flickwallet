@@ -44,6 +44,7 @@ internal fun registerReads(
         override fun retired(id: Long) = reader.retired(id)
         override fun failure(error: Throwable) = when (error) {
             is NetFailure.RateLimited -> ReadFailure.RATE_LIMITED
+            is app.flickwallet.data.btc.BtcIndexerException -> if (BtcChainSync.isRateLimit(error)) ReadFailure.RATE_LIMITED else ReadFailure.OTHER
             is NetFailure.Timeout -> ReadFailure.TIMEOUT
             else -> ReadFailure.OTHER
         }

@@ -12,7 +12,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -22,10 +21,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import app.flickwallet.ui.LocalLeaving
 import app.flickwallet.R
 import app.flickwallet.data.eth.ScannedAccount
@@ -61,7 +56,6 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
     val step by model.importStep.collectAsStateWithLifecycle()
     val committing = step == WalletOnboarding.ImportStep.Committing
     var leaving by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     var failure by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(step) {
@@ -82,24 +76,13 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
     fun leave() {
         if (committing || leaving) return
         leaving = true
-        scope.launch(NonCancellable) {
-            try {
-                when (val l = model.leaveImport()) {
-                    is WalletOnboarding.Leave.Opened -> Unit
-                    is WalletOnboarding.Leave.Abandoned -> withContext(Dispatchers.Main) {
-                        if (l.first) {
-                            model.forgetPastedPhrase()
-                            nav.popTo { it == Route.Welcome }
-                        } else if (nav.top == Route.ImportConfirm) {
-                            nav.back()
-                        }
-                    }
-                }
-            } catch (e: Throwable) {
-                leaving = false
-                throw e
+        model.startLeave { l ->
+            when (l) {
+                is WalletOnboarding.Leave.Opened -> Unit
+                is WalletOnboarding.Leave.Abandoned ->
+                    if (l.first) nav.popTo { it == Route.Welcome } else if (nav.top == Route.ImportConfirm) nav.back()
             }
-        }
+        }.invokeOnCompletion { if (it != null) leaving = false }
     }
 
     val accounts = plan?.accounts
@@ -146,7 +129,7 @@ private fun ConfirmRow(a: ScannedAccount) {
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
-            Txt(WalletRules.poolAccountName(a.index, emptyList()), T.body, maxLines = 1)
+            Txt(stringResource(R.string.name_generated_account, WalletRules.poolAccountN(a.index, emptyList())), T.body, maxLines = 1)
             Txt(shortAddress(a.address).replace("…", "…​"), T.uiRegular, colors.ink2)
         }
         Spacer(Modifier.width(12.dp))

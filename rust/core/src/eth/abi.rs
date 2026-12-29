@@ -16,12 +16,13 @@ fn address_word(addr: &[u8; 20]) -> [u8; 32] {
 }
 
 fn word_to_address(word: &[u8]) -> Result<[u8; 20]> {
-    if word.len() != 32 || word[..12].iter().any(|&b| b != 0) {
-        return Err(encoding("not an ABI-encoded address"));
+    let bad = || encoding("not an ABI-encoded address");
+    let word: &[u8; 32] = word.try_into().map_err(|_| bad())?;
+    let (pad, addr) = word.split_first_chunk::<12>().ok_or_else(bad)?;
+    if pad.iter().any(|&b| b != 0) {
+        return Err(bad());
     }
-    let mut a = [0u8; 20];
-    a.copy_from_slice(&word[12..]);
-    Ok(a)
+    addr.try_into().map_err(|_| bad())
 }
 
 pub fn erc20_transfer(to: &[u8; 20], amount: &U256) -> Vec<u8> {
@@ -52,14 +53,14 @@ pub struct TransferLog {
 }
 
 pub fn decode_transfer_log(topics: &[Vec<u8>], data: &[u8]) -> Result<TransferLog> {
-    if topics.len() != 3 {
+    let [topic0, from, to] = topics else {
         return Err(encoding("an ERC-20 Transfer log has 3 topics"));
-    }
-    if topics[0].as_slice() != TRANSFER_TOPIC {
+    };
+    if topic0.as_slice() != TRANSFER_TOPIC {
         return Err(encoding("topic0 is not Transfer(address,address,uint256)"));
     }
-    let from = word_to_address(&topics[1])?;
-    let to = word_to_address(&topics[2])?;
+    let from = word_to_address(from)?;
+    let to = word_to_address(to)?;
     Ok(TransferLog { from: address::to_checksum(&from), to: address::to_checksum(&to), amount: decode_uint256(data)? })
 }
 

@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,8 +111,9 @@ import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
+import app.flickwallet.ui.AddressText
 import app.flickwallet.ui.shortAddress
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.spokenAmount
 
 import app.flickwallet.LocalPull
 import app.flickwallet.model.ActivityItem
@@ -117,22 +121,24 @@ import app.flickwallet.model.ActivityItems
 import app.flickwallet.nav.RowOrigins
 import app.flickwallet.ui.FlickTextField
 import app.flickwallet.ui.NavBarSpace
+internal enum class ActivitySheet { ASSET, TIME }
+
 object ActivityFilterText {
-    const val ALL_ASSETS = "All assets"
-    const val ASSET = "Asset"
-    const val TIME = "Time"
-    const val PLACEHOLDER = "Address or ID"
-    const val PASTE = "Paste"
-    const val NO_MATCH = "No matching transactions"
-    const val CLEAR_FILTERS = "Clear filters"
-    const val CLEAR_SEARCH = "Clear search"
-    const val SEARCH = "Search activity"
-    const val FILTER_ON = "Filter on"
-    const val CLEAR_ASSET = "Clear asset filter"
-    const val CLEAR_TIME = "Clear time filter"
-    const val NETWORK = "Network"
-    const val ALL_NETWORKS = "All networks"
-    const val CLEAR_NETWORK = "Clear network filter"
+    val ALL_ASSETS: String get() = AppText(R.string.activity_all_assets)
+    val ASSET: String get() = AppText(R.string.activity_asset)
+    val TIME: String get() = AppText(R.string.activity_time)
+    val PLACEHOLDER: String get() = AppText(R.string.activity_search_placeholder)
+    val PASTE: String get() = AppText(R.string.action_paste)
+    val NO_MATCH: String get() = AppText(R.string.activity_no_match)
+    val CLEAR_FILTERS: String get() = AppText(R.string.activity_clear_filters)
+    val CLEAR_SEARCH: String get() = AppText(R.string.activity_clear_search)
+    val SEARCH: String get() = AppText(R.string.activity_search)
+    val FILTER_ON: String get() = AppText(R.string.activity_filter_on)
+    val CLEAR_ASSET: String get() = AppText(R.string.activity_clear_asset)
+    val CLEAR_TIME: String get() = AppText(R.string.activity_clear_time)
+    val NETWORK: String get() = AppText(R.string.activity_network)
+    val ALL_NETWORKS: String get() = AppText(R.string.activity_all_networks)
+    val CLEAR_NETWORK: String get() = AppText(R.string.activity_clear_network)
 
     const val MAX_QUERY = 256
 }
@@ -193,7 +199,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
         snapshotFlow { filter.copy(searching = false) }.drop(1).collect { list.scrollToItem(0) }
     }
 
-    var sheet by remember { mutableStateOf<String?>(null) }
+    var sheet by remember { mutableStateOf<ActivitySheet?>(null) }
     val chipScope = filter.asset?.let { setOf(it.chain) }
     val (_, chip) = rememberScreenChip(model, chipScope)
     var statusSheet by remember { mutableStateOf(false) }
@@ -209,8 +215,8 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
     val closeSearch = { filter = filter.copy(searching = false, query = "") }
 
     Screen(
-        pane = "Activity",
-        title = if (filter.searching) null else "Activity",
+        pane = AppText(R.string.activity_title),
+        title = if (filter.searching) null else AppText(R.string.activity_title),
         onBack = if (filter.searching) null else ({ nav.back() }),
         onSystemBack = if (filter.searching) closeSearch else null,
         scroll = false,
@@ -230,8 +236,8 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
         } else if (rows.isNotEmpty()) {
             FilterBar(
                 filter = filter,
-                onAsset = { sheet = ActivityFilterText.ASSET },
-                onTime = { sheet = ActivityFilterText.TIME },
+                onAsset = { sheet = ActivitySheet.ASSET },
+                onTime = { sheet = ActivitySheet.TIME },
                 onClearAsset = { filter = filter.copy(asset = null) },
                 onClearTime = { filter = filter.copy(time = TimeRange.ALL) },
                 onSearch = {
@@ -281,7 +287,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
     }
 
     when (sheet) {
-        ActivityFilterText.ASSET -> OptionSheet(ActivityFilterText.ASSET, onClose = { sheet = null }) { close ->
+        ActivitySheet.ASSET -> OptionSheet(ActivityFilterText.ASSET, onClose = { sheet = null }) { close ->
             SheetOption(
                 selected = filter.asset == null,
                 onClick = { filter = filter.copy(asset = null); close() },
@@ -292,7 +298,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                 SheetOption(
                     selected = filter.asset == a,
                     onClick = { filter = filter.copy(asset = a); close() },
-                    said = HomeFormat.fullName(a),
+                    said = HomeFormat.fullName(a, app.flickwallet.model.AppFormatWords.current),
                     lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp, ring = colors.raised) },
                 ) {
                     Txt(HomeFormat.name(a), T.body, colors.ink, maxLines = 1)
@@ -303,13 +309,14 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                 }
             }
         }
-        ActivityFilterText.TIME -> OptionSheet(ActivityFilterText.TIME, onClose = { sheet = null }) { close ->
+        ActivitySheet.TIME -> OptionSheet(ActivityFilterText.TIME, onClose = { sheet = null }) { close ->
             TimeRange.entries.forEach { t ->
                 SheetOption(selected = filter.time == t, onClick = { filter = filter.copy(time = t); close() }, said = t.sheet) {
                     Txt(t.sheet, T.body, colors.ink)
                 }
             }
         }
+        null -> Unit
     }
 }
 
@@ -426,7 +433,7 @@ private fun SearchRow(query: String, onQuery: (String) -> Unit, onBack: () -> Un
     var textW by remember { mutableStateOf(0) }
     val fadePx = with(LocalDensity.current) { 24.dp.toPx() }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 8.dp, end = Shapes.gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(Icons.Back, "Back", onBack)
+        IconButton(Icons.Back, AppText(R.string.ui_back), onBack)
         Spacer(Modifier.width(4.dp))
         Row(
             Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.field)
@@ -589,7 +596,7 @@ private fun LazyListScope.activityLines(
     expanded: Set<String>, onToggle: (String) -> Unit, onRow: (Long) -> Unit,
 ) {
     for (it in items) when (it) {
-        is ActivityItem.Header -> item(key = it.key, contentType = "group") { DateHeader(it.label, it.said) }
+        is ActivityItem.Header -> item(key = it.key, contentType = "group") { DateHeader(RowUi.groupLabel(it.label), it.said) }
         is ActivityItem.Tx -> item(key = it.row.id, contentType = "tx") { ActivityLine(it.row, three, query) { onRow(it.row.id) } }
         is ActivityItem.HiddenLine -> item(key = it.key, contentType = "hidden") {
             HiddenLine(it.count, it.key in expanded) { onToggle(it.key) }
@@ -624,7 +631,7 @@ internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -
     }
     val said = listOfNotNull(
         r.verb, spokenAmount(r.amount), r.usd?.takeIf { it != DASH }?.let(::spokenAmount),
-        if (r.ownName != null) "${r.whoSaid}, your wallet, ${r.ownName}" else if (r.spam) r.whoSaid.lowercase() else r.whoSaid.ifEmpty { null }, r.time.ifEmpty { null }, r.status,
+        if (r.ownName != null) AppText(R.string.ui_who_your_wallet, r.whoSaid, r.ownName) else if (r.spam) r.whoSaid.lowercase() else r.whoSaid.ifEmpty { null }, r.time.ifEmpty { null }, r.status,
     ).joinToString(", ")
     val pending = r.dir == Dir.PENDING
     val verb = verbLine(r, verbColor, c.ink2)
@@ -653,9 +660,9 @@ internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -
                 append(r.who.removeSuffix(short))
                 pushStyle(SpanStyle(color = c.accentText, fontWeight = FontWeight.SemiBold)); append(short); pop()
             }
-            BasicText(t, m, style = T.meta.copy(color = c.ink2), softWrap = false, maxLines = 1)
+            AddressText(t, T.meta, c.ink2, m, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
         } else {
-            BasicText(r.who, m, style = T.meta.copy(color = if (r.spam) c.warn else c.ink2), softWrap = false, maxLines = 1)
+            AddressText(r.who, T.meta, if (r.spam) c.warn else c.ink2, m, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
         }
     }
     val lineH: Dp = with(LocalDensity.current) { T.body.lineHeight.toDp() }

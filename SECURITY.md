@@ -27,7 +27,12 @@ There is no paid bug bounty.
 
 ## Supported versions
 
-Only the latest release gets security fixes. Update to it before you report.
+| Version | Security fixes |
+|---|---|
+| Latest release | Yes |
+| Any older release | No |
+
+Update to the latest release before you report.
 
 ## Scope
 
@@ -45,5 +50,13 @@ Out of scope:
 - social engineering, and attacks that need the user's PIN or recovery phrase
 - denial of service against public servers
 
-How the app protects keys, and what it does not protect against, is in
-[docs/security/architecture.md](docs/security/architecture.md).
+## Security documentation
+
+- How the app protects keys, and what it does not protect against:
+  [docs/security/architecture.md](docs/security/architecture.md)
+- The app against the OWASP MASVS: [docs/security/owasp-masvs.md](docs/security/owasp-masvs.md)
+- The automated security checks and the rules for workflows:
+  [docs/security/ci-checks.md](docs/security/ci-checks.md)
+- How to check that a release APK was built from its tagged source: the
+  [reproduce workflow](.github/workflows/reproduce.yml) rebuilds every release and compares it
+  with the published APK.

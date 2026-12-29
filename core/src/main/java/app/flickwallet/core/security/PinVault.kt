@@ -70,15 +70,38 @@ class PinVault(val dir: File, private val device: DeviceKeyOps, private val cloc
         }
         val blob = derive(PinDerivation.forNew(pin, params.kdf()), params.chain) { d, chain -> d.wrap(key.live(), chain) }
         if (hasPin()) {
-            io.write(pinFile, blob)
-            if (!limiter.reset()) throw CountNotReset()
+            val synced = writeWrap(blob)
+            val counted = limiter.reset()
+            if (!synced) throw WrittenNotSynced()
+            if (!counted) throw CountNotReset()
         } else {
             if (!limiter.reset()) throw IOException("could not write the limiter")
-            io.write(pinFile, blob)
+            if (!writeWrap(blob)) throw WrittenNotSynced()
         }
     }
 
-    class CountNotReset : IOException("the new PIN is set; its count was not reset")
+    private fun writeWrap(blob: ByteArray): Boolean {
+        try {
+            io.write(pinFile, blob)
+            return true
+        } catch (e: IOException) {
+            val back = try {
+                io.read(pinFile)
+            } catch (_: IOException) {
+                throw WriteUnconfirmed(e)
+            }
+            if (back == null || !back.contentEquals(blob)) throw e
+            return false
+        }
+    }
+
+    class WriteUnconfirmed(cause: IOException) : IOException("the PIN wrap write failed and could not be read back", cause)
+
+    sealed class PinIsCurrent(message: String) : IOException(message)
+
+    class CountNotReset : PinIsCurrent("the new PIN is set; its count was not reset")
+
+    class WrittenNotSynced : PinIsCurrent("the new PIN is set; its write was not synced")
 
     fun tryPin(pin: ByteArray): PinTry {
         val blob = io.read(pinFile) ?: return PinTry.Unusable
@@ -119,6 +142,15 @@ class PinVault(val dir: File, private val device: DeviceKeyOps, private val cloc
     fun seedKeyId(vaultId: Long): ByteArray? = io.read(seedFile(vaultId))?.let { runCatching { seedBlobKeyId(it) }.getOrNull() }
 
     fun seedIds(): List<Long> = seedIds(dir)
+
+    private fun liveSeedIds(): List<Long> {
+        val hidden = try {
+            SecretWipe.hiddenIn(dir, io)
+        } catch (_: SecretWipe.Unreadable) {
+            emptySet()
+        }
+        return seedIds().filter { "$SEED_PREFIX$it.bin" !in hidden }
+    }
 
     fun deleteSeed(vaultId: Long) = io.delete(seedFile(vaultId))
 
@@ -162,7 +194,7 @@ class PinVault(val dir: File, private val device: DeviceKeyOps, private val cloc
 
     fun moveOldVault(old: VaultKey, current: VaultKey) {
         val oldId = old.id
-        for (id in seedIds()) {
+        for (id in liveSeedIds()) {
             if (seedKeyId(id)?.contentEquals(oldId) != true) continue
             openSeed(old, id).use { s -> sealSeed(current, id, s) }
         }
@@ -170,7 +202,7 @@ class PinVault(val dir: File, private val device: DeviceKeyOps, private val cloc
     }
 
     fun pruneOldVaults() {
-        val used = seedIds().mapNotNull { seedKeyId(it)?.toHex() }.toSet()
+        val used = liveSeedIds().mapNotNull { seedKeyId(it)?.toHex() }.toSet()
         val current = currentKeyId()?.toHex()
         for (hex in oldFiles()) {
             if (hex in used && hex != current) continue
@@ -192,12 +224,14 @@ class PinVault(val dir: File, private val device: DeviceKeyOps, private val cloc
         }
         val key = VaultKey.generate()
         try {
+            var synced = true
             try {
                 setPin(pin, key, params, replacing = true)
-            } catch (_: CountNotReset) {
+            } catch (e: PinIsCurrent) {
+                synced = e !is WrittenNotSynced
             }
             matched.forEach { sealSeed(key, it, secret) }
-            pruneOldVaults()
+            if (synced) pruneOldVaults()
         } catch (e: Throwable) {
             key.close()
             throw e

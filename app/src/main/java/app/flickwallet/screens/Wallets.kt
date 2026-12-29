@@ -58,7 +58,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.flickwallet.data.store.WalletRules
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
 import app.flickwallet.ui.Divider
@@ -144,15 +146,15 @@ fun WalletBar(
                 .testTag(WalletTags.NAME)
                 .clickable(press, null, role = Role.Button, onClick = onName)
                 .clearAndSetSemantics {
-                    contentDescription = "${names[active]}, switch account"
+                    contentDescription = AppText(R.string.wallets_switch_account, names[active])
                     role = Role.Button
                     liveRegion = LiveRegionMode.Polite
                     onClick { onName(); true }
                     if (n > 1) {
-                        stateDescription = "Account ${active + 1} of $n"
+                        stateDescription = AppText(R.string.wallets_account_of, active + 1, n)
                         customActions = listOfNotNull(
-                            if (active + 1 < n) CustomAccessibilityAction("Next account: ${names[active + 1]}") { onStep(1); true } else null,
-                            if (active > 0) CustomAccessibilityAction("Previous account: ${names[active - 1]}") { onStep(-1); true } else null,
+                            if (active + 1 < n) CustomAccessibilityAction(AppText(R.string.wallets_next_account, names[active + 1])) { onStep(1); true } else null,
+                            if (active > 0) CustomAccessibilityAction(AppText(R.string.wallets_previous_account, names[active - 1])) { onStep(-1); true } else null,
                         )
                     }
                 }
@@ -239,24 +241,26 @@ internal val WALLET_NAME_MIN = 96.dp
 @Composable
 fun RenameScreen(nav: Nav, model: AppModel, groupId: Long) {
     val w by model.wallet.collectAsStateWithLifecycle()
-    val groupList by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groupList by model.walletGroups.collectAsStateWithLifecycle()
+    val walletList by model.walletList.collectAsStateWithLifecycle()
     val group = groupList.firstOrNull { it.id == groupId }
     var text by remember(group?.id) { mutableStateOf(group?.name ?: w?.name ?: "") }
     var focused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val others = if (group != null) groupList.filter { it.id != group.id }.map { it.name } else model.walletList.value.filter { it.id != w?.id }.map { it.name }
+    val others = if (group != null) WalletRules.taken(WalletRules.NameKind.WALLET, groupList.filter { it.id != group.id }.map { it.stored })
+        else WalletRules.taken(WalletRules.NameKind.ACCOUNT, walletList.filter { it.id != w?.id }.map { it.stored })
     val check = WalletRules.checkName(text, others)
     val error = when (check) {
-        WalletRules.NameCheck.Empty -> "Enter a name."
-        is WalletRules.NameCheck.Taken -> "You already have a wallet named ${check.name}."
+        WalletRules.NameCheck.Empty -> AppText(R.string.rename_enter_name)
+        is WalletRules.NameCheck.Taken -> AppText(R.string.rename_taken, check.name)
         WalletRules.NameCheck.TooLong, WalletRules.NameCheck.Ok -> null
     }
     Screen(
-        pane = "Rename wallet",
-        title = "Rename wallet",
+        pane = AppText(R.string.rename_wallet),
+        title = AppText(R.string.rename_wallet),
         onBack = { nav.back() },
         bottom = {
-            PrimaryButton("Save", {
+            PrimaryButton(AppText(R.string.rename_save), {
                 scope.launch {
                     val r = if (group != null) model.renameWallet(group.id, text) else model.rename(text)
                     if (r == WalletRules.NameCheck.Ok) nav.back()
@@ -266,14 +270,14 @@ fun RenameScreen(nav: Nav, model: AppModel, groupId: Long) {
     ) {
         Section {
             Gap(8.dp)
-            Txt("Name", T.uiRegular, colors.ink2)
+            Txt(AppText(R.string.rename_name), T.uiRegular, colors.ink2)
             Gap(8.dp)
             Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).fieldBox(focused, error != null, colors).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 FlickTextField(
                     text,
                     { v -> if (v.trim().length <= WalletRules.MAX_NAME) text = v },
                     Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics {
-                        contentDescription = "Name"
+                        contentDescription = AppText(R.string.rename_name)
                         if (error != null) error(error)
                     },
                     textStyle = T.body.copy(color = colors.ink),
@@ -290,7 +294,7 @@ fun RenameScreen(nav: Nav, model: AppModel, groupId: Long) {
                 }
             }
             Gap(8.dp)
-            Txt("${text.trim().length} of ${WalletRules.MAX_NAME} characters", T.uiRegular, colors.ink2)
+            Txt(AppText(R.string.rename_count, text.trim().length, WalletRules.MAX_NAME), T.uiRegular, colors.ink2)
         }
     }
 }
@@ -300,14 +304,14 @@ fun RemoveWalletDialog(name: String, body: String, needsTyping: Boolean, onConfi
     var typed by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     val ok = !needsTyping || WalletRules.typedNameMatches(typed, name)
-    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    app.flickwallet.ui.ModalWindow(onDismiss = onCancel) {
         Column(
             Modifier.statusBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp).imePadding().fillMaxWidth()
                 .clip(RoundedCornerShape(Shapes.sheet)).background(colors.raised).padding(24.dp)
-                .semantics { paneTitle = "Remove $name?" },
+                .semantics { paneTitle = AppText(R.string.wallet_remove_question, name) },
         ) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Heading("Remove $name?", T.title)
+                Heading(AppText(R.string.wallet_remove_question, name), T.title)
                 if (accounts.isNotEmpty()) {
                     Gap(12.dp)
                     accounts.forEach { (account, total) ->
@@ -323,12 +327,12 @@ fun RemoveWalletDialog(name: String, body: String, needsTyping: Boolean, onConfi
                 Txt(body, T.uiRegular, colors.ink2)
                 if (needsTyping) {
                     Gap(16.dp)
-                    Txt("Type $name to remove it", T.uiRegular, colors.ink2)
+                    Txt(AppText(R.string.wallet_remove_type, name), T.uiRegular, colors.ink2)
                     Gap(8.dp)
                     Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).fieldBox(focused, false, colors).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                         FlickTextField(
                             typed, { typed = it },
-                            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Type $name to remove it" },
+                            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics { contentDescription = AppText(R.string.wallet_remove_type, name) },
                             textStyle = T.body.copy(color = colors.ink),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
@@ -337,7 +341,7 @@ fun RemoveWalletDialog(name: String, body: String, needsTyping: Boolean, onConfi
                 }
             }
             Gap(24.dp)
-            ButtonPair("Cancel", onCancel, "Remove", onConfirm, rightEnabled = ok, rightDanger = true)
+            ButtonPair(AppText(R.string.action_cancel), onCancel, AppText(R.string.action_remove), onConfirm, rightEnabled = ok, rightDanger = true)
         }
     }
 }

@@ -1,9 +1,13 @@
 package app.flickwallet.screens
 
+import app.flickwallet.model.AppFormatWords
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import app.flickwallet.ui.AddressFace
 import app.flickwallet.ui.AddressForm
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.Dir
@@ -15,11 +19,11 @@ import app.flickwallet.ui.LocalCoinRing
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import app.flickwallet.model.ActivityFilter
+import app.flickwallet.model.UsdText
 import app.flickwallet.model.ActivityFilters
 import app.flickwallet.model.AddressKind
 import app.flickwallet.model.SendPick
 import app.flickwallet.data.format.forAsset
-import app.flickwallet.ui.SheetHandle
 import app.flickwallet.ui.RoundAction
 import app.flickwallet.ui.RowDivider
 import app.flickwallet.ui.DateHeader
@@ -37,6 +41,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,13 +67,14 @@ import kotlinx.coroutines.launch
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.format.Explorer
 import app.flickwallet.data.format.Money
-import app.flickwallet.data.format.RejectText
+import app.flickwallet.model.SendWords
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.store.Direction
 import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.TxStatus
 import app.flickwallet.fee.feePrices
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.BtcConfs
 import app.flickwallet.model.RowUi
 import app.flickwallet.model.TransactionStatusText
 import app.flickwallet.model.SendText
@@ -90,8 +96,8 @@ import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import app.flickwallet.ui.speaksAmount
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.speaksAmount
+import app.flickwallet.model.spokenAmount
 
 import app.flickwallet.Clipboard
 import app.flickwallet.LocalPull
@@ -123,7 +129,7 @@ import app.flickwallet.ui.NavBarSpace
 import app.flickwallet.ui.OwnWalletPill
 import app.flickwallet.ui.RowIconButton
 import app.flickwallet.ui.Snack
-private const val COPIED = "Copied"
+private val COPIED: String get() = AppText(R.string.receive_copied)
 
 object Tight {
     private const val SCALE = 2f
@@ -175,7 +181,7 @@ fun ExplorerIconButton(model: AppModel, nav: Nav, activity: Activity, hash: Stri
         }
     }
     RowIconButton(
-        Icons.External, explorer.buttonLabel(model.coreNetwork),
+        Icons.External, AppText(R.string.explorer_button, explorer.site(model.coreNetwork)),
         { if (nav.idle) open() },
         modifier,
     )
@@ -193,7 +199,7 @@ fun AddressFieldBlock(
     bright: Boolean = false,
     spokenLabel: String = label,
 ) {
-    val says = "$spokenLabel, " + (if (ownName != null) "your wallet, $ownName, " else "") +
+    val says = "$spokenLabel, " + (if (ownName != null) AppText(R.string.detail_your_wallet, ownName) + ", " else "") +
         address.toCharArray().joinToString(" ")
     val lineHeight = with(androidx.compose.ui.platform.LocalDensity.current) { T.titleRegular.lineHeight.toDp() }
     Box(Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = Shapes.rail)) {
@@ -207,7 +213,7 @@ fun AddressFieldBlock(
         }
         if (activity != null) {
             CopyIconButton(
-                "Copy address", "Ethereum address", address, activity,
+                AppText(R.string.receive_copy_address), "Ethereum address", address, activity,
                 Modifier.align(Alignment.BottomEnd).offset(x = Shapes.iconHang, y = 24.dp - lineHeight / 2),
             )
         }
@@ -216,35 +222,37 @@ fun AddressFieldBlock(
 
 @Composable
 fun TransactionIdBlock(model: AppModel, nav: Nav, activity: Activity, hash: String, explorer: Boolean) {
-    var linkCopied by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var linkCopied by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(linkCopied) {
-        if (linkCopied) {
+        if (linkCopied > 0) {
             kotlinx.coroutines.delay(4_000)
-            linkCopied = false
+            linkCopied = 0
         }
     }
     Box(Modifier.fillMaxWidth().padding(start = Shapes.gutter, end = Shapes.rail)) {
         Column(
             Modifier.clearAndSetSemantics {
-                contentDescription = "Transaction ID, ${hash.take(6)} ending ${hash.takeLast(4)}"
+                contentDescription = AppText(R.string.detail_tx_spoken, hash.take(6), hash.takeLast(4))
             },
         ) {
             LabelBar(
                 Modifier.padding(end = 48.dp * 2 + 8.dp - Shapes.iconHang),
-            ) { Txt("Transaction ID", T.meta, colors.ink2) }
+            ) { Txt(AppText(R.string.detail_tx_label), T.meta, colors.ink2) }
             Txt("${hash.take(6)}…${hash.takeLast(4)}", T.body)
         }
         Row(
             Modifier.align(Alignment.TopEnd).offset(x = Shapes.iconHang),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CopyIconButton("Copy transaction ID", "Transaction ID", hash, activity)
-            if (explorer) ExplorerIconButton(model, nav, activity, hash, { linkCopied = true })
+            CopyIconButton(AppText(R.string.detail_copy_tx), "Transaction ID", hash, activity)
+            if (explorer) ExplorerIconButton(model, nav, activity, hash, { linkCopied++ })
         }
     }
-    if (linkCopied) {
-        Gap(8.dp)
-        Section { Snack(Explorer.LINK_COPIED) }
+    app.flickwallet.ui.SnackSlot(if (linkCopied > 0) Unit else null) {
+        Column {
+            Gap(8.dp)
+            Section { Snack(AppText(R.string.update_link_copied)) }
+        }
     }
 }
 
@@ -282,7 +290,7 @@ fun LazyListScope.activityItems(
     for (it in items) {
         when (it) {
             is ActivityItem.Header -> {
-                item(key = it.key, contentType = "group") { Box(Modifier.background(colors.sunk)) { DateHeader(it.label, it.said) } }
+                item(key = it.key, contentType = "group") { Box(Modifier.background(colors.sunk)) { DateHeader(RowUi.groupLabel(it.label), it.said) } }
                 prevRow = false
             }
             is ActivityItem.Tx -> {
@@ -312,7 +320,7 @@ fun LazyListScope.activityItems(
 fun LazyListScope.activityItems(rows: List<RowUi>, form: AddressForm, onRow: (Long) -> Unit) {
     rows.forEachIndexed { i, r ->
         val first = i == 0 || rows[i - 1].group != r.group
-        if (first) item(key = "g:${r.group}:${r.id}", contentType = "group") { Box(Modifier.background(colors.sunk)) { DateHeader(r.group) } }
+        if (first) item(key = "g:${r.group}:${r.id}", contentType = "group") { Box(Modifier.background(colors.sunk)) { DateHeader(RowUi.groupLabel(r.group)) } }
         item(key = r.id, contentType = "tx") {
             Column(Modifier.background(colors.sunk)) {
                 if (!first) RowDivider()
@@ -337,7 +345,7 @@ fun addressForm(rows: List<RowUi>, column: androidx.compose.ui.unit.Dp, memo: Ad
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val measurer = androidx.compose.ui.text.TextMeasurer(resolver, density, layoutDirection, cacheSize = 0)
             val widths = HashMap<String, Int>()
-            AddressForm.pick(pairs, columnPx, gap) { s -> widths.getOrPut(s) { measurer.measure(s, T.meta, maxLines = 1, softWrap = false).size.width } }
+            AddressForm.pick(pairs, columnPx, gap) { s -> widths.getOrPut(s) { measurer.measure(AddressFace.annotate(s), T.meta, maxLines = 1, softWrap = false).size.width } }
         }
         memo.last = key to value
     }
@@ -371,7 +379,7 @@ internal object AssetMainFit {
 internal fun AssetBalance(v: AssetDisplay.Value) {
     val mainSpoken = when {
         v.unread -> spokenValue(v)
-        v.mainMuted -> "dollar value not in yet"
+        v.mainMuted -> AppText(R.string.value_usd_pending)
         else -> spokenAmount(v.main)
     }
     Column {
@@ -394,7 +402,7 @@ internal fun AssetBalance(v: AssetDisplay.Value) {
             )
         }
         v.sub?.let { sub ->
-            val subSpoken = if (v.subMuted) "dollar value not in yet" else spokenAmount(sub)
+            val subSpoken = if (v.subMuted) AppText(R.string.value_usd_pending) else spokenAmount(sub)
             Txt(sub, T.body, colors.ink2, Modifier.testTag(ASSET_SUB).semantics { contentDescription = subSpoken }, speak = false)
         }
     }
@@ -406,6 +414,7 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     val asTab = asset == null
     val token = asset?.token
     val home by model.home.collectAsStateWithLifecycle()
+    val activeId = model.wallet.collectAsStateWithLifecycle().value?.id
     val list = if (token == null) {
         val all by model.activityAll.collectAsStateWithLifecycle()
         val active by model.wallet.collectAsStateWithLifecycle()
@@ -415,10 +424,10 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     }
     val line = token?.let { t -> home?.view?.rows?.firstOrNull { it.asset == t } }
     val networks = line?.parts?.map { it.asset } ?: listOfNotNull(token)
-    var networkName by androidx.compose.runtime.saveable.rememberSaveable(model.wallet.value?.id, token) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var networkName by androidx.compose.runtime.saveable.rememberSaveable(activeId, token) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val network = networkName?.let(AssetId::stored)?.takeIf { it in networks }
     val scope = network?.let { listOf(it) } ?: networks
-    var expanded by androidx.compose.runtime.saveable.rememberSaveable(model.wallet.value?.id, token, stateSaver = ExpandedSaver) {
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(activeId, token, stateSaver = ExpandedSaver) {
         androidx.compose.runtime.mutableStateOf(emptySet<String>())
     }
     val listItems = if (network == null) list.items else androidx.compose.runtime.remember(list, network) {
@@ -427,7 +436,7 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     val items = androidx.compose.runtime.remember(listItems, expanded) { ActivityItems.flatten(listItems, expanded) }
     val form = addressForm(
         androidx.compose.runtime.remember(items) { items.mapNotNull { (it as? ActivityItem.Tx)?.row } },
-        LocalConfiguration.current.screenWidthDp.dp - Shapes.gutter * 2 - 52.dp, AddressFormMemo.ASSET,
+        assetAddressColumn(LocalConfiguration.current.screenWidthDp.dp), AddressFormMemo.ASSET,
     )
     val display by model.display.collectAsStateWithLifecycle()
     val chipScope = token?.let { networks.map { it.chain }.toSet() }
@@ -448,7 +457,7 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     val hasRows = if (network == null) !list.isEmpty else listItems.isNotEmpty()
     val slot = HistoryText.slot(hasRows, if (token == null) screenStatus?.chains else screenStatus?.let { s -> scope.mapNotNull { s.of(it.chain) } })
     val empty = if (token != null && network != null) SendPick.noneOn(token, AddressKind.of(network.chain)) else HistoryText.EMPTY
-    val title = token?.let(HomeFormat::name) ?: "Activity"
+    val title = token?.let(HomeFormat::name) ?: AppText(R.string.activity_title)
     if (statusSheet) ScreenStatusSheet(model, chipScope, chip, fromSend = false, onClose = { statusSheet = false }, onServers = {
         statusSheet = false
         nav.push(Route.Endpoints)
@@ -458,31 +467,36 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     })
     if (networkSheet) NetworkSheet(networks, network, { networkName = it?.name }) { networkSheet = false }
     Screen(
-        pane = token?.symbol ?: "Activity", title = title, onBack = { nav.back() }, scroll = false, gradient = true, listFade = true,
+        pane = token?.symbol ?: AppText(R.string.activity_title), title = title, onBack = { nav.back() }, scroll = false, gradient = true, listFade = true,
         chip = chip?.let { c -> { StatusChipView(c, { statusSheet = true }) } },
     ) {
         ScreenRefreshAnnouncer(model, chipScope)
-        val sheetBg = if (asTab) Modifier else Modifier.background(colors.sunk)
+        val filter: (@androidx.compose.runtime.Composable () -> Unit)? =
+            if (token == null || !AssetCards.filterShown(networks.size, network != null, !list.isEmpty)) null
+            else { {
+                val name = network?.let { ActivityFilters.network(it) } ?: ActivityFilterText.ALL_NETWORKS
+                NetworkFilterButton(name, "${ActivityFilterText.NETWORK}: $name", network != null, { networkSheet = true }, Modifier.testTag(ActivityFilterTags.NETWORK_CHIP))
+            } }
         PullRefreshBox(refreshing = home?.refreshing == true, onRefresh = { pull() }, Modifier.fillMaxSize(), enabled = home != null, busyDisc = false) {
         LazyColumn(Modifier.fillMaxSize(), state = if (asTab) model.activityList else androidx.compose.foundation.lazy.rememberLazyListState()) {
             if (token != null) item(key = "head", contentType = "head") {
                 Section {
                     if (line != null) {
-                        AssetBalance(display.forAsset(line.asset).detail(line))
+                        AssetBalance(display.forAsset(line.asset).detail(line, UsdText.symbol))
                         val pending = line.inFlightUnits.removePrefix(", ")
                         if (pending.isNotEmpty()) Txt(pending, T.body, colors.warn, Modifier.speaksAmount(pending))
                     }
-                    SendReasons.helper(reason)?.let {
+                    SendReasons.helper(reason?.reason)?.let {
                         Gap(12.dp)
                         Txt(it, T.uiRegular, colors.ink2)
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally)) {
-                    RoundAction("Send", Icons.ArrowUpRight, {
+                    RoundAction(AppText(R.string.send_title), Icons.ArrowUpRight, {
                         nav.push(if (sendFixed != null) Route.Send(sendFixed, fixed = true) else Route.Send(token = token))
-                    }, primary = true, enabled = reason == null, disabledReason = reason, iconSize = 12.dp)
-                    RoundAction("Receive", Icons.ArrowDownLeft, { openReceive(networks) }, iconSize = 12.dp,
-                        enabled = !SendReasons.receiveOff(reason), disabledReason = reason?.takeIf { SendReasons.receiveOff(it) })
+                    }, primary = true, enabled = reason == null, disabledReason = reason?.text, iconSize = 12.dp)
+                    RoundAction(AppText(R.string.receive), Icons.ArrowDownLeft, { openReceive(networks) }, iconSize = 12.dp,
+                        enabled = !SendReasons.receiveOff(reason?.reason), disabledReason = reason?.takeIf { SendReasons.receiveOff(it.reason) }?.text)
                 }
                 if (line != null && line.networks.isNotEmpty()) {
                     Gap(8.dp)
@@ -491,42 +505,35 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
                             AssetRow(part, display.forAsset(part.asset), RowFace.NETWORK, onClick = null)
                         }
                     }
+                    Gap(8.dp)
                 }
             }
-            item(key = "sheet-top", contentType = "sheet-top") {
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(topStart = Shapes.sheet, topEnd = Shapes.sheet)).then(sheetBg),
-                ) {
-                    if (!asTab) SheetHandle() else Spacer(Modifier.height(8.dp))
-                    if (token != null) Row(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter), verticalAlignment = Alignment.CenterVertically) {
-                        Heading("Activity", T.title, Modifier.weight(1f).padding(vertical = 8.dp))
-                        if (networks.size > 1) FilterChip(
-                            label = network?.let { ActivityFilters.network(it) } ?: ActivityFilterText.ALL_NETWORKS,
-                            said = "${ActivityFilterText.NETWORK}: ${network?.let { ActivityFilters.network(it) } ?: ActivityFilterText.ALL_NETWORKS}",
-                            on = network != null, clearSaid = ActivityFilterText.CLEAR_NETWORK,
-                            onOpen = { networkSheet = true }, onClear = { networkName = null },
-                            modifier = Modifier.testTag(ActivityFilterTags.NETWORK_CHIP),
-                        )
-                    }
-                    val slotModifier = Modifier.fillMaxWidth().heightIn(min = SLOT_HEIGHT).testTag(ActivityTags.STATE).padding(horizontal = Shapes.gutter, vertical = 12.dp)
-                    when (slot) {
-                        HistoryText.Slot.LOADING -> Row(
-                            slotModifier.semantics { contentDescription = HistoryText.LOADING },
-                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-                        ) { LoadingArc() }
-                        HistoryText.Slot.EMPTY -> Row(slotModifier, verticalAlignment = Alignment.CenterVertically) {
-                            Txt(empty, T.body, colors.ink2)
-                        }
-                        HistoryText.Slot.UNAVAILABLE -> Row(slotModifier, verticalAlignment = Alignment.CenterVertically) {
-                            UnavailableLine({ pull() }, online = online)
-                        }
-                        else -> Unit
+            item(key = "history-gap", contentType = "history-gap") { Spacer(Modifier.height(8.dp)) }
+            fun filterOnly() {
+                if (filter != null) item(key = "filter", contentType = "day") { DaySlot(FIRST_DAY_SLOT, Modifier.zIndex(1f), title = {}, action = filter) }
+            }
+            when (slot) {
+                HistoryText.Slot.LOADING -> {
+                    if (filter != null) filterOnly() else item(key = "filter", contentType = "day") { Spacer(Modifier.height(FIRST_DAY_SLOT)) }
+                    item(key = "state", contentType = "state") { HistoryPlaceholderCard() }
+                }
+                HistoryText.Slot.EMPTY -> item(key = "state", contentType = "state") {
+                    DaySlot(FIRST_DAY_SLOT, Modifier.zIndex(1f), title = { Txt(empty, T.body, colors.ink2, Modifier.testTag(ActivityTags.STATE)) }, action = filter)
+                }
+                HistoryText.Slot.UNAVAILABLE -> {
+                    filterOnly()
+                    item(key = "state", contentType = "state") {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = SLOT_HEIGHT).testTag(ActivityTags.STATE).padding(horizontal = Shapes.homeAxis, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { UnavailableLine({ pull() }, online = online) }
                     }
                 }
+                else -> if (items.isEmpty()) filterOnly()
             }
-            activityItems(items, expanded, { k -> expanded = if (k in expanded) expanded - k else expanded + k }, form) { id -> nav.push(Route.TxDetail(id)) }
+            assetActivityItems(items, expanded, { k -> expanded = if (k in expanded) expanded - k else expanded + k }, form, filter) { id -> nav.push(Route.TxDetail(id)) }
             item(key = "sheet-end", contentType = "sheet-end") {
-                Column(Modifier.fillMaxWidth().then(sheetBg).padding(bottom = 24.dp)) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp)) {
                     if ((token == null || scope.any { it.chain == ChainKind.ETH }) && HistoryText.footer(hasRows, history, loading, model.historyOn)) HistoryLoading(loading, online)
                 }
                 NavBarSpace()
@@ -549,7 +556,7 @@ private fun NetworkSheet(networks: List<AssetId>, chosen: AssetId?, onPick: (Ass
             SheetOption(
                 selected = chosen == a,
                 onClick = { onPick(a); close() },
-                said = HomeFormat.fullName(a),
+                said = HomeFormat.fullName(a, AppFormatWords.current),
                 lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp, ring = colors.raised) },
             ) { Txt(ActivityFilters.network(a), T.body, colors.ink, maxLines = 1) }
         }
@@ -571,12 +578,14 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     val view by model.activityRows.collectAsStateWithLifecycle()
     val all = view.rows
     val wallets by model.walletList.collectAsStateWithLifecycle()
-    val chains by androidx.compose.runtime.remember(model.wallet.value?.id) { model.chainInputsOf(model.wallet.value?.id ?: 0) }.collectAsStateWithLifecycle(emptyList())
-    chains.firstNotNullOfOrNull { c -> c.row(id)?.let { c.chain to it } }?.let { (chain, t) ->
+    val activeId = model.wallet.collectAsStateWithLifecycle().value?.id
+    val chains by androidx.compose.runtime.remember(activeId) { model.chainInputsOf(activeId ?: 0) }.collectAsStateWithLifecycle(emptyList())
+    val stored by androidx.compose.runtime.remember(id) { model.transaction(id) }.collectAsStateWithLifecycle(null)
+    (chains.firstNotNullOfOrNull { c -> c.row(id)?.let { c.chain to it } } ?: stored?.takeIf { it.asset.chain != ChainKind.ETH }?.let { it.asset.chain to it })?.let { (chain, t) ->
         ChainRowDetail(nav, model, activity, chain, t, wallets)
         return
     }
-    val t = all.firstOrNull { it.id == id } ?: view.hidden.firstOrNull { it.row.id == id }?.row ?: return
+    val t = all.firstOrNull { it.id == id } ?: view.hidden.firstOrNull { it.row.id == id }?.row ?: stored?.takeIf { it.asset.chain == ChainKind.ETH } ?: return
     val now = androidx.compose.runtime.remember(t.status, t.updatedAt) { System.currentTimeMillis() }
     val headNow by model.head.collectAsStateWithLifecycle()
     val confirmedText = TransactionStatusText.confirmed(t, headNow, now)
@@ -595,10 +604,10 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     }
     val title = when {
         unsent != null -> unsent.title
-        t.status == TxStatus.UNSEEN -> "Retrying"
-        t.status == TxStatus.REJECTED || t.status == TxStatus.REPLACED || t.status == TxStatus.DROPPED || t.status == TxStatus.EXPIRED -> "Not sent"
-        t.status == TxStatus.FAILED -> "Failed"
-        t.status == TxStatus.SUPERSEDED -> "Replaced"
+        t.status == TxStatus.UNSEEN -> AppText(R.string.row_retrying)
+        t.status == TxStatus.REJECTED || t.status == TxStatus.REPLACED || t.status == TxStatus.DROPPED || t.status == TxStatus.EXPIRED -> AppText(R.string.row_not_sent)
+        t.status == TxStatus.FAILED -> AppText(R.string.row_failed)
+        t.status == TxStatus.SUPERSEDED -> AppText(R.string.detail_replaced)
         out -> OutWords.title(t)
         else -> OutWords.RECEIVED
     }
@@ -612,20 +621,20 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     val status = if (unsent != null) {
         unsent.explanation to DetailTone.INK2
     } else if (t.status == TxStatus.PENDING && stuck) {
-        (if (spedUpAt != null) SpeedUpText.stuckRepeatStatus(HomeFormat.time(spedUpAt, now)) else SpeedUpText.stuckStatus(HomeFormat.time(earliest, now))) to DetailTone.WARN
+        (if (spedUpAt != null) SpeedUpText.stuckRepeatStatus(HomeFormat.time(spedUpAt, now, words = AppFormatWords.current)) else SpeedUpText.stuckStatus(HomeFormat.time(earliest, now, words = AppFormatWords.current))) to DetailTone.WARN
     } else if (t.status == TxStatus.PENDING && behind) {
         SpeedUpText.BEHIND_STATUS to DetailTone.WARN
     } else when (t.status) {
-        TxStatus.SIGNED, TxStatus.PENDING -> "Waiting" to DetailTone.WARN
+        TxStatus.SIGNED, TxStatus.PENDING -> AppText(R.string.detail_waiting) to DetailTone.WARN
         TxStatus.UNSEEN -> SendText.STILL_SENDING to DetailTone.WARN
         TxStatus.CONFIRMED -> confirmedText.detail to DetailTone.INK2
         TxStatus.FINAL -> TransactionStatusText.FINAL to DetailTone.INK2
-        TxStatus.REJECTED -> if (SendText.isMismatch(t.error)) t.error!! to DetailTone.DANGER else "Rejected: ${RejectText.shortReason(t.error)}. Balance unchanged." to DetailTone.INK2
-        TxStatus.FAILED -> "Failed: ${if (t.error == "reverted") "reverted" else "out of gas"}." to DetailTone.DANGER
-        TxStatus.SUPERSEDED -> "Replaced by a newer send." to DetailTone.INK2
-        TxStatus.REPLACED -> "Replaced by another transaction." to DetailTone.INK2
-        TxStatus.DROPPED -> "Dropped. Balance unchanged." to DetailTone.INK2
-        TxStatus.EXPIRED -> "Expired before it was included. Balance unchanged." to DetailTone.INK2
+        TxStatus.REJECTED -> if (SendText.isMismatch(t.error)) AppText(R.string.unsent_mismatch) to DetailTone.DANGER else AppText(R.string.detail_rejected_reason, SendWords.rejectShort(t.error)) to DetailTone.INK2
+        TxStatus.FAILED -> AppText(if (t.error == "reverted") R.string.detail_failed_reverted else R.string.detail_failed_gas) to DetailTone.DANGER
+        TxStatus.SUPERSEDED -> AppText(R.string.detail_replaced_newer) to DetailTone.INK2
+        TxStatus.REPLACED -> AppText(R.string.detail_replaced_other) to DetailTone.INK2
+        TxStatus.DROPPED -> AppText(R.string.detail_dropped) to DetailTone.INK2
+        TxStatus.EXPIRED -> AppText(R.string.detail_expired_balance) to DetailTone.INK2
     }
     val speedUp = ownSend && stuck && t.status == TxStatus.PENDING
     val sendAgain = unsent == null && ownSend && !rejectedSpeedUp && !SendText.isMismatch(t.error) &&
@@ -656,7 +665,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
         else -> Dir.OUT
     }
     val spedUp = listOfNotNull(
-        DetailRows.spedUp(spedUpAt, t.status) { HomeFormat.timeAlone(it, now) },
+        DetailRows.spedUp(spedUpAt, t.status) { HomeFormat.timeAlone(it, now, words = AppFormatWords.current) },
         DetailRows.Row(SpeedUpText.SPEED_UP_LABEL, SpeedUpText.NOT_NEEDED).takeIf { info?.speedUpNotNeeded == true },
     )
     val body = DetailBody(
@@ -670,7 +679,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
         said = unsent?.spokenAmount(spokenAmount(detailAmount(t) + " " + t.asset.symbol)),
         status = status.first,
         statusTone = status.second,
-        who = t.counterparty?.let { DetailWho.Address(if (out) "To" else "From", it, copy = ownSend || sentByWallet) },
+        who = t.counterparty?.let { DetailWho.Address(AppText(if (out) R.string.detail_to else R.string.detail_from), it, copy = ownSend || sentByWallet) },
         chain = ChainKind.ETH,
         explorer = Explorer.shows(t.status, t.hash),
         rows = DetailRows.rows(
@@ -695,7 +704,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
         afterStatus = {
             if (t.status == TxStatus.UNSEEN && out && spedUpAt == null) {
                 Gap(8.dp)
-                Txt("Next send replaces this.", T.body)
+                Txt(AppText(R.string.detail_next_replaces), T.body)
             }
             sendNowError?.let {
                 Gap(8.dp)
@@ -723,14 +732,14 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
             }
             if (sendAgain) {
                 if (t.status == TxStatus.UNSEEN && spedUpAt != null) {
-                    PrimaryButton("Send now", { if (nav.idle) scope.launch { sendNowError = model.sendNow(t) } }, Modifier.fillMaxWidth(), enabled = unavailable == null, unavailable = unavailable, onUnavailable = txStatus.blocked)
+                    PrimaryButton(AppText(R.string.detail_send_now), { if (nav.idle) scope.launch { sendNowError = model.sendNow(t) } }, Modifier.fillMaxWidth(), enabled = unavailable == null, unavailable = unavailable, onUnavailable = txStatus.blocked)
                 } else if (t.status == TxStatus.UNSEEN) {
                     ButtonPair(
-                        "Send again", again, "Send now", { if (nav.idle) scope.launch { sendNowError = model.sendNow(t) } },
+                        AppText(R.string.detail_send_again), again, AppText(R.string.detail_send_now), { if (nav.idle) scope.launch { sendNowError = model.sendNow(t) } },
                         rightEnabled = unavailable == null, rightUnavailable = unavailable, onRightUnavailable = txStatus.blocked,
                     )
                 } else {
-                    PrimaryButton("Send again", again, Modifier.fillMaxWidth())
+                    PrimaryButton(AppText(R.string.detail_send_again), again, Modifier.fillMaxWidth())
                 }
             }
             }
@@ -847,7 +856,7 @@ private fun TxFeeRow(model: AppModel, t: TxRow) {
         }
         deposit?.let {
             FeeRow(
-                "Account setup",
+                AppText(R.string.detail_account_setup),
                 FeeModel.display(it, fee, usd.feePrices(), usd.showUsd),
                 splitGap = 8.dp,
             )
@@ -896,9 +905,9 @@ internal object DetailBodies {
         val who = t.counterparty
         return DetailBody(
             title = when {
-                t.status == TxStatus.REJECTED -> "Not sent"
+                t.status == TxStatus.REJECTED -> AppText(R.string.row_not_sent)
                 out -> OutWords.title(t)
-                t.status == TxStatus.PENDING -> "Receiving"
+                t.status == TxStatus.PENDING -> AppText(R.string.row_receiving)
                 else -> OutWords.RECEIVED
             },
             coin = "BTC",
@@ -913,20 +922,20 @@ internal object DetailBodies {
             amountTone = if (out) DetailTone.INK else DetailTone.GREEN,
             strike = t.status == TxStatus.REJECTED,
             status = when (t.status) {
-                TxStatus.SIGNED, TxStatus.PENDING -> "Waiting"
+                TxStatus.SIGNED, TxStatus.PENDING -> AppText(R.string.activity_pending)
                 TxStatus.UNSEEN -> SendText.STILL_SENDING
-                TxStatus.REJECTED -> "Rejected: ${t.error ?: "no reason given"}. Nothing sent."
-                TxStatus.FINAL -> TransactionStatusText.FINAL
-                else -> TransactionStatusText.CONFIRMED
+                TxStatus.REJECTED -> AppText(R.string.detail_rejected_nothing, t.error ?: AppText(R.string.detail_no_reason))
+                else -> BtcConfs.line(t.block, tip)
+                    ?: if (t.status == TxStatus.FINAL || BtcConfs.final(t.block, tip)) TransactionStatusText.FINAL else TransactionStatusText.CONFIRMED
             },
             statusTone = when (t.status) {
                 TxStatus.SIGNED, TxStatus.PENDING, TxStatus.UNSEEN -> DetailTone.WARN
                 else -> DetailTone.INK2
             },
             who = when {
-                who == BtcLedger.DATA_OUTPUT -> DetailWho.Line("To a data output (no address)")
-                who != null && many == null -> DetailWho.Address(if (out) "To" else "From", who, copy = out)
-                many != null -> DetailWho.Line("From ${many.removePrefix(BtcLedger.MANY_INPUTS)} addresses")
+                who == BtcLedger.DATA_OUTPUT -> DetailWho.Line(AppText(R.string.detail_data_output))
+                who != null && many == null -> DetailWho.Address(AppText(if (out) R.string.detail_to else R.string.detail_from), who, copy = out)
+                many != null -> DetailWho.Line(AppText(R.string.detail_from_many, many.removePrefix(BtcLedger.MANY_INPUTS)))
                 else -> null
             },
             chain = ChainKind.BTC,
@@ -947,8 +956,8 @@ internal object DetailBodies {
         val block = t.block?.takeUnless { solana }?.let { "block ${"%,d".format(it)}" }
         return DetailBody(
             title = when {
-                ended -> "Not sent"
-                t.status == TxStatus.FAILED -> "Failed"
+                ended -> AppText(R.string.row_not_sent)
+                t.status == TxStatus.FAILED -> AppText(R.string.row_failed)
                 out -> OutWords.title(t)
                 else -> OutWords.RECEIVED
             },
@@ -965,11 +974,11 @@ internal object DetailBodies {
             amountTone = if (ended) DetailTone.INK2 else if (out) DetailTone.INK else DetailTone.GREEN,
             strike = ended,
             status = when (t.status) {
-                TxStatus.SIGNED, TxStatus.PENDING -> "Waiting"
-                TxStatus.UNSEEN -> if (solana) "Waiting" else SendText.STILL_SENDING
-                TxStatus.REJECTED -> "Rejected. Nothing sent."
-                TxStatus.EXPIRED -> "Expired. Nothing sent."
-                TxStatus.FAILED -> (block?.let { "Failed in $it" } ?: "Failed") + ". Fee charged."
+                TxStatus.SIGNED, TxStatus.PENDING -> AppText(R.string.detail_waiting)
+                TxStatus.UNSEEN -> if (solana) AppText(R.string.detail_waiting) else SendText.STILL_SENDING
+                TxStatus.REJECTED -> AppText(R.string.detail_rejected_short)
+                TxStatus.EXPIRED -> AppText(R.string.detail_expired_short)
+                TxStatus.FAILED -> block?.let { AppText(R.string.detail_failed_in_fee, it.toString()) } ?: AppText(R.string.detail_failed_fee)
                 TxStatus.CONFIRMED -> TransactionStatusText.CONFIRMED
                 else -> TransactionStatusText.FINAL
             },
@@ -978,7 +987,7 @@ internal object DetailBodies {
                 TxStatus.FAILED -> DetailTone.DANGER
                 else -> DetailTone.INK2
             },
-            who = t.counterparty?.let { DetailWho.Address(if (out) "To" else "From", it, copy) },
+            who = t.counterparty?.let { DetailWho.Address(AppText(if (out) R.string.detail_to else R.string.detail_from), it, copy) },
             chain = t.asset.chain,
             explorer = Explorers.of(t.asset.chain).shows(t.status, t.hash),
             rows = DetailRows.rows(
@@ -1035,10 +1044,11 @@ private fun ChainTxDetail(
             is DetailWho.Address -> {
                 Gap(g(16.dp))
                 var open by androidx.compose.runtime.saveable.rememberSaveable(w.address) { androidx.compose.runtime.mutableStateOf(false) }
+                val btcOwn by model.btcOwn.collectAsStateWithLifecycle()
                 RecipientRow(
                     label = w.label,
                     address = w.address,
-                    ownName = WalletRules.ownWalletAt(w.address, wallets)?.name,
+                    ownName = WalletRules.ownWalletAt(w.address, wallets, btcOwn)?.name,
                     chain = d.chain,
                     activity = activity.takeIf { w.copy },
                     expanded = open,

@@ -21,18 +21,10 @@ import app.flickwallet.data.send.PlanExpired
 import app.flickwallet.data.send.PlanResult
 import app.flickwallet.data.send.SendAdapter
 import app.flickwallet.data.send.SendPlan
+import app.flickwallet.data.send.SendRefusal
 import app.flickwallet.data.send.Validity
 
 typealias TronSendInputs = TronProviders.Evidence.Quote
-
-object TronRefusal {
-    const val NOT_ENOUGH_TRX = "Not enough TRX for this amount and the fee."
-    const val NOT_ENOUGH_TRX_FOR_FEE = "Not enough TRX for the fee."
-    const val NOT_ENOUGH_USDT = "Not enough USDT."
-    const val FEE_TOO_HIGH = "Fee too high right now."
-    const val TO_SELF = "Your own address. Can't send."
-    const val NO_ESTIMATE = "Fee unknown. Try again."
-}
 
 @ConsistentCopyVisibility
 data class TronSendPlan private constructor(
@@ -81,25 +73,25 @@ data class TronSendPlan private constructor(
             val net = inputs.head.owner.net
             planOrThrow(inputs.walletId, accountIndex, net.network, net.usdt, inputs, amount)
         } catch (e: ArithmeticException) {
-            PlanResult.Refused(TronRefusal.FEE_TOO_HIGH, e)
+            PlanResult.Refused(SendRefusal.Tron.FEE_TOO_HIGH, e)
         }
 
         private fun planOrThrow(walletId: Long, accountIndex: Int, network: Network, usdtContract: String, inputs: TronSendInputs, amount: BigInteger?): PlanResult<TronSendPlan> {
             val i = inputs
             val prices = with(i.params) { Prices(energyFeeSun, bandwidthFeeSun, createAccountFeeSun, newAccountFeeSun) }
-            if (!prices.valid) return PlanResult.Refused(TronRefusal.NO_ESTIMATE)
-            if (i.to == i.from) return PlanResult.Refused(TronRefusal.TO_SELF)
+            if (!prices.valid) return PlanResult.Refused(SendRefusal.Tron.NO_ESTIMATE)
+            if (i.to == i.from) return PlanResult.Refused(SendRefusal.Tron.TO_SELF)
             val limits = FlickCore.tronLimits()
             val usdt = i.asset == AssetId.USDT_TRON
             val resources = with(i.resources) { Resources(netLeft, freeNetLeft, energyLeft) }
             val cost = Cost.Estimate.calculate(usdt, i.recipientActivated, i.balanceSun, i.usdt, amount,
                 prices, resources, i.energyUsed, limits.maxFeeLimitSun)
             if (cost is Cost.Refusal) return PlanResult.Refused(when (cost) {
-                Cost.Refusal.UNKNOWN -> TronRefusal.NO_ESTIMATE
-                Cost.Refusal.HIGH -> TronRefusal.FEE_TOO_HIGH
-                Cost.Refusal.TOKEN -> TronRefusal.NOT_ENOUGH_USDT
-                Cost.Refusal.NATIVE -> TronRefusal.NOT_ENOUGH_TRX
-                Cost.Refusal.FEE -> TronRefusal.NOT_ENOUGH_TRX_FOR_FEE
+                Cost.Refusal.UNKNOWN -> SendRefusal.Tron.NO_ESTIMATE
+                Cost.Refusal.HIGH -> SendRefusal.Tron.FEE_TOO_HIGH
+                Cost.Refusal.TOKEN -> SendRefusal.Tron.NOT_ENOUGH_USDT
+                Cost.Refusal.NATIVE -> SendRefusal.Tron.NOT_ENOUGH_TRX
+                Cost.Refusal.FEE -> SendRefusal.Tron.NOT_ENOUGH_TRX_FOR_FEE
             })
             check(cost is Cost.Estimate)
             val window = TronProtocol.window(limits.maxValidityMs)

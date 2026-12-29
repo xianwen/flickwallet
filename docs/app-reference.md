@@ -4,15 +4,7 @@ Flick Wallet is an Android app with a touch interface. It has no API, no command
 web interface. This page describes what you can enter in the app and what the app shows, opens
 or sends in return.
 
-The app shows English, Spanish or Portuguese (Brazil), following the phone's language. Some
-screens and messages are in English in every language, including:
-- Settings, and the Servers and own-server screens with their encryption and privacy warnings
-  ("Not encrypted. Use https://", "Public servers still see your addresses.")
-- the message that blocks Send and Receive when the stored addresses do not match the phrase
-  ("Addresses don't match this phrase")
-- the Receive lines that say which assets an address is for
-- notifications, including the "New transaction" lock-screen text
-- the update and Version screens
+The app shows English, Spanish or Portuguese (Brazil), following the phone's language.
 
 It needs Android 12 or later on an arm64 phone.
 
@@ -28,6 +20,7 @@ For how keys are protected and which servers the app contacts, see
 - The app has no camera or QR scanner. You enter addresses and phrases by typing or pasting.
 - The app opens other apps when you tap:
   - Share on the Receive screen: Android's share menu, with your address as plain text
+  - Contact us in Settings > About: your email app, with Flick Wallet's address filled in
   - the explorer button on a transaction: the web browser
   - Update, in Settings or on Home's update banner: flickwallet.app in the web browser
   - the links in the Version dialog (Settings > About): the GitHub repository or flickwallet.app
@@ -45,7 +38,7 @@ For how keys are protected and which servers the app contacts, see
 
 ### First start
 
-The first screen offers Create wallet and Import wallet. Both start with Set PIN: a 6-digit PIN
+The first screen offers Create new wallet and Import existing wallet. Both start with Set PIN: a 6-digit PIN
 that you enter twice. The app refuses a PIN that is too easy to guess.
 
 ### Create a wallet
@@ -95,17 +88,24 @@ Bitcoin change goes to `m/84'/0'/n'/1/...`.
 
 ## Receive
 
-- Receive lists one address per network, each with what it is for:
-  - Bitcoin: for BTC
-  - Ethereum: for ETH, USDT and USDC on Ethereum
-  - Tron: for TRX and USDT on Tron
-  - Solana: for SOL, USDC and USDT on Solana
-- A tap on a row copies its address. The QR button opens a sheet with:
+- Receive lists one row per network: Bitcoin, Ethereum, Tron and Solana. Each row shows the
+  network's name and the start and end of its address. One address takes every asset of its
+  network:
+  - Bitcoin: BTC
+  - Ethereum: ETH, USDT and USDC
+  - Tron: TRX and USDT
+  - Solana: SOL, USDC and USDT
+- A tap on a row, or its Copy button, copies the address. The QR button opens a sheet with:
   - a QR code that holds the address only (no amount and no payment link)
-  - the full address in groups of 4 characters
+  - the full address in groups of 4 characters. The first 2 groups, and every group that holds
+    any of the last 6 characters, are brighter.
   - Copy address and Share
 - Each wallet has one Bitcoin receive address per account. The app does not make a new address
   for each payment.
+- Under the networks, Bitcoin addresses opens the account's Bitcoin receive addresses in two tabs.
+  Used lists each address that has transactions, with its number of transactions and its balance.
+  Unused lists the others; the address Receive shows is marked Current. Each row has Copy, and a
+  tap on the row or its QR button opens that address's QR sheet.
 - Receive is turned off when the app finds that the stored addresses do not match the wallet's
   phrase. The app then shows "Addresses don't match this phrase".
 
@@ -153,8 +153,8 @@ What the app says about a recipient it will not use, for example:
 ### Amount and fee
 
 - Enter the amount, or tap Max. Max exists on every network.
-- A comma followed by exactly three digits, such as "1,000", is refused because it could mean
-  one thousand or one. Any other comma counts as a decimal point.
+- A comma followed by exactly three digits after a whole number above zero, such as "1,000", is
+  refused because it could mean one thousand or one. Any other comma counts as a decimal point.
 - An amount with more decimals than the asset takes is refused ("Max 8 decimals"). ETH takes up
   to 8 decimals in this field.
 - Review shows the network fee before you confirm.
@@ -173,7 +173,7 @@ What the app says about a recipient it will not use, for example:
   anyway needs a second tap. This check runs on every network.
 - Every send asks for your PIN. If you turned on fingerprint unlock and the phone has a strong
   biometric set up, the phone's biometric sheet (fingerprint or face, as your phone offers)
-  opens first, and Use PIN brings back the PIN pad. The phone's own screen-lock PIN, pattern or
+  opens first, and Use Flick PIN brings back the PIN pad. The phone's own screen-lock PIN, pattern or
   password does not unlock a send.
 - If the wallet's key on this phone was lost, for example after a change to the phone's
   security, the app does not send and says "Enter phrase to send."
@@ -226,9 +226,13 @@ A send that stopped before it left the phone says "Nothing was sent." followed b
 ## Activity
 
 - Home shows the 5 newest transactions of the open account, across all assets (more when more
-  than 5 sends are still in flight). It has no date headers and never shows hidden transfers.
+  than 5 transactions are still pending). It has no date headers and never shows hidden transfers.
 - Activity lists that account's transactions newest first under date headers, with filters,
   search and the "N hidden" lines.
+- An asset's page lists that asset's transactions in one card per day, with the date above each
+  card. For USDC and USDT, a network filter sits opposite the first date.
+- A Bitcoin transaction shows Pending until it is in a block, then 1 conf and 2 confs. From the
+  third confirmation it shows no status in the list, and its details say Final.
 - Filters: one asset or all, and a time range (All time, Last 7 days, Last 30 days, Last 90 days
   or Last 12 months).
 - Search matches a transaction ID, an address, the name of one of your accounts, an asset name or symbol, a network
@@ -257,7 +261,12 @@ browser, the app copies the link instead.
 ### Assets
 
 Sort Home's assets by Default, Balance or Custom order. Hide balances under $1 hides small
-balances from Home. You can also mark each asset Always shown or Always hidden.
+balances from Home. You can also mark each asset Always shown or Always hidden. A new install
+starts with Hide balances under $1 on and Bitcoin Always shown.
+
+On Home, the arrow at the end of the Assets header shows or hides the balances Home hid by itself:
+those under $1, or only the zero balances when Hide balances under $1 is off. Always hidden assets
+stay hidden.
 
 ### Wallets
 
@@ -302,14 +311,35 @@ app cannot reach `.onion` addresses.
 - Check for updates checks for a newer version. When one exists, Update available opens
   flickwallet.app in the browser. The app also checks by itself, except when it was installed by
   an F-Droid client.
-- Version shows the installed version. A tap opens a dialog where you can copy the version
-  line.
+- Contact us opens your email app with Flick Wallet's address filled in. If the phone has no
+  email app, the app copies the address. If it cannot copy it either, it shows the address.
+- Version shows the installed version. A tap opens a dialog with the version line, the license,
+  and links to the GitHub repository and flickwallet.app. The version line cannot be copied.
 
 ## Notifications
 
-- The app can notify you when money arrives: "Received 0.0125 ETH", with the account's name
-  (with two or more wallets, the wallet's name and the account's name). Two or more payments to
-  one account are grouped ("3 received").
+- The app notifies you as soon as it finds a transaction, money in or out: "Received 0.0125 ETH"
+  or "Sent 5.00 USDC", with the account's name (with two or more wallets, the wallet's name and
+  the account's name). If the block's time is not known yet, the notification shows no time. Two
+  or more to one account are grouped ("3 received", or "3 transactions" when one is a send).
+- A transaction not yet in a block notifies as soon as the app sees it, with the same text, marked
+  "Pending", and no time. When it is confirmed, the notification loses "Pending" in place, without
+  a sound, and only if it is still showing. If it is dropped, replaced or fails, its notification is
+  removed without a sound and nothing new is posted.
+- When the app can first see a transaction depends on the chain. Bitcoin: in the mempool, before
+  any block. Tron: in its first block, about 3 seconds after it is sent, marked "Pending" until the
+  block is final (about a minute). Solana: about a second after it is sent, already confirmed.
+  Ethereum (ETH, USDC, USDT): in its first block, about 12 seconds after it is sent; the public
+  services the app uses do not show an address's transactions before that.
+- A Bitcoin transaction that leaves the mempool without confirming (replaced, or dropped by the
+  network) is removed from Activity, and its notification with it, once every Bitcoin server the
+  app uses says it is in no block and not in its mempool. A server that still has it, or no
+  answer, keeps it; the app asks again on the next check.
+- Money sent from Flick shows in the app only (Activity, the send's result, its details), also when
+  it is sped up or fails. Money sent from the same wallet in another app notifies ("Sent ...").
+- A transfer between two of your own wallets notifies on both sides, "Sent ..." in the sending
+  wallet and "Received ..." in the receiving one, also when Flick sent it.
+- Every notification says "Sent" or "Received" and the amount, and names the wallet it belongs to.
 - On Android 13 and later, Android must allow notifications too. The app does not ask at
   start-up. The first time money arrives, Home offers "Get notified when money arrives" with
   Turn on, which opens Android's question. You can also tap Notifications in Settings, which
@@ -320,10 +350,10 @@ app cannot reach `.onion` addresses.
   "New transaction".
 - No notification for:
   - transactions from before the account was added to this phone
-  - transfers between your own accounts on this phone
-  - transfers the app hides as likely spam, and zero amounts
-  - the account you are looking at in the app at that moment
+  - payments the app hides as likely spam, and zero amounts
   - an account you have hidden
+  - anything found while notifications are off (in the app or in Android); turning them on later
+    does not post those
 - The app checks for new payments while it is open and, in the background, about every 15
   minutes when the phone has a network and the battery is not low.
 - A tap on a notification opens the app on that account, at that transaction. If the transaction

@@ -5,9 +5,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.flickwallet.observation.RefreshView
 import app.flickwallet.data.live.CheckedStore
+import app.flickwallet.data.diag.Diag
 import app.flickwallet.data.sync.PassRegistration
 import app.flickwallet.core.ChainKey
 import app.flickwallet.core.ChainKind
+import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.history.HistoryBackfill
 import app.flickwallet.data.history.PagedHistory
 import app.flickwallet.data.store.WalletRepository
@@ -75,7 +77,8 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
             r.lifecycle.awaitIdle()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (Diag.on) Diag.trace("idle chain=${r.kind} result=error ${e.javaClass.simpleName}")
         }
     }
 
@@ -86,8 +89,17 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
     }
 
     suspend fun refresh(walletId: Long, manual: Boolean = true) = kotlinx.coroutines.coroutineScope {
-        liveExcept(null).forEach { r -> launch { runCatching { r.refresh(walletId, manual) } } }
-    }
+        if (Diag.on) Diag.trace("refresh start wallet=$walletId manual=$manual")
+        liveExcept(null).forEach { r ->
+            launch {
+                try {
+                    r.refresh(walletId, manual)
+                } catch (e: Throwable) {
+                    if (Diag.on) Diag.trace("refresh chain=${r.kind} wallet=$walletId result=error ${e.javaClass.simpleName}")
+                }
+            }
+        }
+    }.also { if (Diag.on) Diag.trace("refresh end wallet=$walletId") }
 
     class Registration private constructor(private val result: TapResult<ChainKind>) {
         val walletId get() = result.walletId
@@ -139,7 +151,8 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    if (Diag.on) Diag.trace("tap chain=${r.kind} wallet=$walletId result=error ${e.javaClass.simpleName}")
                     onResult(r.kind, false)
                 }
             }
@@ -147,7 +160,15 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
     }
 
     suspend fun readAll() = kotlinx.coroutines.coroutineScope {
-        liveExcept(null).forEach { r -> launch { runCatching { r.lifecycle.runBackgroundOnce(skipRecent = false) } } }
+        liveExcept(null).forEach { r ->
+            launch {
+                try {
+                    r.lifecycle.runBackgroundOnce(skipRecent = false)
+                } catch (e: Throwable) {
+                    if (Diag.on) Diag.trace("read-all chain=${r.kind} result=error ${e.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     fun onNetworkBack() = started().forEach { it.lifecycle.onNetworkBack() }
@@ -156,11 +177,15 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
         var first: Exception? = null
         for (k in kinds) {
             if (!live(chains.getValue(k))) continue
+            if (Diag.on) Diag.trace("poll start chain=$k assets=${AssetId.entries.filter { it.chain == k }.joinToString(",")}")
             try {
                 get(k).lifecycle.runBackgroundOnce()
+                if (Diag.on) Diag.trace("poll end chain=$k result=ok")
             } catch (e: kotlinx.coroutines.CancellationException) {
+                if (Diag.on) Diag.trace("poll end chain=$k result=cancelled")
                 throw e
             } catch (e: Exception) {
+                if (Diag.on) Diag.trace("poll end chain=$k result=error ${e.javaClass.simpleName}")
                 if (first == null) first = e
             }
         }

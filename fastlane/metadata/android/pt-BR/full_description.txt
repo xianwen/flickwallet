@@ -1,0 +1,13 @@
+Flick Wallet é uma carteira de criptomoedas para Android rápida, leve e de autocustódia (~6 MB).
+
+Gratuita e de código aberto. Sem anúncios, sem rastreamento.
+
+Moedas compatíveis:
+- Bitcoin
+- Ethereum: ETH, USDC, USDT
+- Tron: TRX, USDT
+- Solana: SOL, USDC, USDT
+
+Envie, receba e confira seus saldos em um app simples e rápido. Requer Android 12 ou superior em um celular arm64.
+
+O código-fonte é público e o APK pode ser recompilado byte a byte a partir dele.

@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import android.app.Activity
 import android.app.ActivityManager
 import android.hardware.biometrics.BiometricManager
@@ -10,6 +11,7 @@ import android.provider.Settings
 import java.io.File
 import javax.crypto.Cipher
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +56,22 @@ class PadRequest(val kind: PadKind, val title: String, val line: String? = null,
     @Volatile var byFingerprint: Boolean = false
 
     @Volatile var byReset: Boolean = false
+
+    internal suspend fun awaitKey(): VaultKey? {
+        var answered = false
+        try {
+            return result.await().also { answered = true }
+        } finally {
+            if (!answered) abandon()
+        }
+    }
+
+    internal fun abandon() {
+        if (!result.completeExceptionally(CancellationException("the pad's waiter left"))) {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            runCatching { result.getCompleted() }.getOrNull()?.close()
+        }
+    }
 }
 
 internal class AndroidLimiterClock(private val app: android.content.Context) : LimiterClock {
@@ -121,21 +139,23 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
     suspend fun request(req: PadRequest): VaultKey? {
         auth.promptsAsked.incrementAndGet()
         if (DebugEndpoints.noAuthVault && req.kind != PadKind.OLD_PIN) return testKey()
-        withContext(Dispatchers.Main.immediate) {
-            beforePad()
-            _pad.value = req
-        }
+        var answered = false
         return try {
-            req.result.await()
+            withContext(Dispatchers.Main.immediate) {
+                beforePad()
+                _pad.value = req
+            }
+            req.awaitKey().also { answered = true }
         } finally {
             if (_pad.value === req) _pad.value = null
+            if (!answered) req.abandon()
         }
     }
 
     suspend fun openSecret(accountId: Long, title: String, line: String? = null, kind: PadKind = PadKind.ACTION, bar: String? = null): WalletSecret? {
         if (withContext(Dispatchers.IO) { needsPhrase(accountId) }) throw VaultException.KeyInvalidated(null)
         val key = unlock(title, line, kind, bar) ?: return null
-        return key.use { k -> withContext(Dispatchers.IO) { openSeed(k, accountId) } }
+        return key.use { k -> withOwned(WalletSecret::close) { openSeed(k, accountId) } }
     }
 
     fun finish(req: PadRequest, key: VaultKey?) {
@@ -146,14 +166,17 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
         if (!req.result.complete(key)) key?.close()
     }
 
-    @Volatile internal var afterTryForTest: (suspend () -> Unit)? = null
+    @Volatile internal var afterTryForTest: (suspend (PinVault.PinTry) -> Unit)? = null
 
-    suspend fun tryPin(pin: ByteArray): PinVault.PinTry = withContext(Dispatchers.IO) {
+    suspend fun tryPin(pin: ByteArray): PinVault.PinTry = withOwned({ (it as? PinVault.PinTry.Ok)?.key?.close() }) {
         val r = vault.tryPin(pin)
-        afterTryForTest?.invoke()
+        afterTryForTest?.invoke(r)
         if (r is PinVault.PinTry.Ok) afterCorrectPin(r.key, r.wrongBefore)
         r
     }
+
+    suspend fun tryOldPin(pin: ByteArray): PinVault.OldPinTry =
+        withOwned({ (it as? PinVault.OldPinTry.Ok)?.key?.close() }) { vault.tryOldPin(pin) }
 
     private fun afterCorrectPin(key: VaultKey, wrongBefore: Int) {
         val now = System.currentTimeMillis()
@@ -179,7 +202,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
         !req.pinOnly && req.kind != PadKind.CHECK && req.kind != PadKind.OLD_PIN && fingerprintUsable()
 
     fun biometricLabel(): String =
-        runCatching { app.getSystemService(BiometricManager::class.java)?.getStrings(BiometricManager.Authenticators.BIOMETRIC_STRONG)?.buttonLabel?.toString() }.getOrNull() ?: "Fingerprint"
+        runCatching { app.getSystemService(BiometricManager::class.java)?.getStrings(BiometricManager.Authenticators.BIOMETRIC_STRONG)?.buttonLabel?.toString() }.getOrNull() ?: AppText(R.string.pin_fingerprint)
 
     suspend fun fingerprintKey(activity: Activity, req: PadRequest, title: String, negative: String, subtitle: String? = null): VaultKey? {
         if (req.pinOnly || req.kind == PadKind.CHECK || req.kind == PadKind.OLD_PIN) return null
@@ -190,13 +213,13 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
             return null
         }
         val ok = biometricSheet(activity, title, negative, cipher, BiometricManager.Authenticators.BIOMETRIC_STRONG, subtitle) ?: return null
-        return withContext(Dispatchers.IO) { runCatching { fingerprint.open(ok) }.getOrNull() }
+        return withOwned({ it?.close() }) { runCatching { fingerprint.open(ok) }.getOrNull() }
     }
 
     suspend fun offerFingerprint(activity: Activity, key: VaultKey): Boolean {
         if (!biometricReady()) return false
         val cipher = withContext(Dispatchers.IO) { runCatching { fingerprint.encryptCipher() }.getOrNull() } ?: return false
-        val ok = biometricSheet(activity, "Turn on fingerprint unlock", "Not now", cipher, BiometricManager.Authenticators.BIOMETRIC_STRONG) ?: return false
+        val ok = biometricSheet(activity, AppText(R.string.fingerprint_offer_title), AppText(R.string.fingerprint_offer_not_now), cipher, BiometricManager.Authenticators.BIOMETRIC_STRONG) ?: return false
         return withContext(Dispatchers.IO) { runCatching { fingerprint.seal(ok, key) }.isSuccess }.also { if (it) fpAlive = true }
     }
 
@@ -256,7 +279,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
         runCatching { window.delete() }
     }
 
-    suspend fun resetWithPhrase(pin: ByteArray, secret: WalletSecret, vaults: List<Long>): VaultKey = withContext(Dispatchers.IO) {
+    suspend fun resetWithPhrase(pin: ByteArray, secret: WalletSecret, vaults: List<Long>): VaultKey = withOwned(VaultKey::close) {
         vault.resetWithPhrase(pin, params(), secret, vaults).also {
             fingerprint.delete()
             fpAlive = false
@@ -269,7 +292,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
     suspend fun setPin(pin: ByteArray, key: VaultKey) = withContext(Dispatchers.IO) {
         try {
             vault.setPin(pin, key, params())
-        } catch (_: PinVault.CountNotReset) {
+        } catch (_: PinVault.PinIsCurrent) {
         }
         pinCheck = pinCheck.afterCorrectPin(System.currentTimeMillis())
     }
@@ -313,7 +336,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
         prefs.edit().remove(PREF_CHECK).apply()
     }
 
-    private suspend fun testKey(): VaultKey? = withContext(Dispatchers.IO) {
+    private suspend fun testKey(): VaultKey? = withOwned({ it?.close() }) {
         testAbsorb()
         (vault.tryPin(TEST_PIN.toByteArray()) as? PinVault.PinTry.Ok)?.key
     }

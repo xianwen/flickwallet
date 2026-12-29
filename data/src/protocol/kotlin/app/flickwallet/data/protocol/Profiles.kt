@@ -34,7 +34,6 @@ object TronProfile {
     val mainnet = Routes(
         Route("trongrid", "https://api.trongrid.io", node, pages = history),
         Route("publicnode", "https://tron-rpc.publicnode.com", node),
-        Route("tronstack", "https://api.tronstack.io", node),
     )
     val nile = Routes(
         Route("trongrid-nile", "https://nile.trongrid.io", node, pages = history),

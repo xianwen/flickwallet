@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import app.flickwallet.model.InlineRename
 import app.flickwallet.ui.FlickTextField
 import app.flickwallet.ui.Icon
@@ -220,9 +222,9 @@ internal fun RenameField(
                 InlineRename.Line.TAKEN -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Alert, colors.danger, 20.dp)
                     Spacer(Modifier.width(8.dp))
-                    Txt("Name in use", T.uiRegular, colors.danger, maxLines = 1)
+                    Txt(AppText(R.string.rename_in_use), T.uiRegular, colors.danger, maxLines = 1)
                 }
-                InlineRename.Line.MAX -> Txt("Max 24 characters", T.uiRegular, colors.ink2, Modifier.clearAndSetSemantics { contentDescription = "24 character limit" }, maxLines = 1)
+                InlineRename.Line.MAX -> Txt(AppText(R.string.rename_max, app.flickwallet.data.store.WalletRules.MAX_NAME), T.uiRegular, colors.ink2, Modifier.clearAndSetSemantics { contentDescription = AppText(R.string.rename_max_spoken, app.flickwallet.data.store.WalletRules.MAX_NAME) }, maxLines = 1)
                 InlineRename.Line.ADDRESS -> if (address.isNotEmpty()) Txt(address.replace("…", "…​"), T.uiRegular, colors.ink2, maxLines = 1)
             }
         }

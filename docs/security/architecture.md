@@ -157,9 +157,9 @@ requests it receives.
 | `api.routescan.io` | transaction history | Ethereum | yes | wallet address |
 | `mempool.space` | Esplora API | Bitcoin | yes | wallet addresses (balances, history, coins), fee rates (no address), signed transactions |
 | `blockstream.info` | Esplora API, fallback | Bitcoin | yes | same |
+| `mempool.bullbitcoin.com` | Esplora API, last resort: asked only when both servers above fail, stall or are rate limited | Bitcoin | yes | same, and the status of a pending transaction it listed (see notes) |
 | `api.trongrid.io` | node API and history | Tron | yes | wallet address; before you confirm a send, the recipient (see below); signed transactions |
 | `tron-rpc.publicnode.com` | node API | Tron | yes | same |
-| `api.tronstack.io` | node API | Tron | yes | same |
 | `api.mainnet-beta.solana.com` | JSON-RPC | Solana | yes | wallet address and token accounts; before you confirm a send, the recipient's accounts and the unsigned transaction (see below); signed transactions |
 | `solana-rpc.publicnode.com` | JSON-RPC | Solana | yes | same |
 | `api.coinbase.com` | USD prices | none | yes | the price pair only |
@@ -183,6 +183,25 @@ Notes:
 - Prices also come from Chainlink price feed contracts on Ethereum, read with `eth_call` through
   the Ethereum servers above. That call contains no wallet address.
 - The automatic update check is off for installs made by an F-Droid client.
+- Bitcoin reads on a cold start (no server answered yet) go to `mempool.space` and
+  `blockstream.info` at once, and the first answer is used, so both see the addresses read then.
+  This was already so with two servers (v0.4.2). `mempool.bullbitcoin.com` gets none of these
+  reads unless both fail ([Esplora.kt](../../data/src/main/java/app/flickwallet/data/btc/Esplora.kt),
+  `FailoverIndexer`).
+- A pending Bitcoin transaction that drops out of the listing is checked by transaction ID
+  ([BtcDropCheck.kt](../../data/src/main/java/app/flickwallet/data/btc/BtcDropCheck.kt)). The
+  servers are asked one at a time and the check stops at the first answer that is not "not
+  found". `mempool.bullbitcoin.com` is asked only about a transaction it listed, after both
+  other servers said "not found". While it has the transaction or gives no clear answer, it is
+  asked again after 15 minutes, then after twice as long each time, up to 4 hours. With your own
+  server and public fallback off, its answer decides. With public fallback on, the public servers
+  are asked when it gives no answer or a server error, or when it says "not found" about a
+  transaction they listed themselves.
+- A broadcast refused for good is sent to one more server to confirm the refusal
+  ([BtcRefusalCheck.kt](../../data/src/main/java/app/flickwallet/data/btc/BtcRefusalCheck.kt)):
+  `mempool.space` and `blockstream.info` confirm each other's refusals, and
+  `mempool.bullbitcoin.com` never gets a transaction one of them answered. Your own server's
+  refusal decides alone.
 - With your own Electrum server on, Bitcoin requests go only to it. Your own Ethereum server is
   added to the public ones.
 - Your own Electrum server can use TLS checked by the system trust store, or TLS pinned to the

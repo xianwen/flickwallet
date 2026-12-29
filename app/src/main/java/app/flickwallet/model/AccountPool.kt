@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import android.app.Activity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,7 +18,7 @@ internal class AccountPool(
     private val auth: AuthGate,
     private val syncOf: () -> SyncEngine,
     private val hist: HistoryCoordinator,
-    private val activateNew: suspend (Long) -> Unit,
+    private val activateNew: suspend (id: Long, gen: Long) -> Unit,
     private val keys: KeyFill,
 ) {
     private val sync: SyncEngine get() = syncOf()
@@ -37,7 +38,7 @@ internal class AccountPool(
             return@withContext AppModel.AccountAdd.Duplicate(accounts._walletList.value.firstOrNull { it.groupId == groupId }?.name ?: "")
         } catch (e: android.database.SQLException) {
             android.util.Log.w("FlickAccounts", "add account: not stored (${e.javaClass.simpleName})")
-            return@withContext AppModel.AccountAdd.Failed("Couldn't add an account.")
+            return@withContext AppModel.AccountAdd.Failed(AppText(R.string.account_add_failed))
         } ?: return@withContext AppModel.AccountAdd.NeedsAuth
         opened(id, e, activate)
     }
@@ -45,13 +46,13 @@ internal class AccountPool(
     suspend fun restoreAccount(r: AppModel.RemovedAccount): AppModel.AccountAdd = withContext(Dispatchers.IO) {
         val id = accounts.newWalletId()
         val e = try {
-            accounts.groups.addFromPool(r.groupId, id, System.currentTimeMillis(), name = r.name, index = r.index, position = r.position)
+            accounts.groups.addFromPool(r.groupId, id, System.currentTimeMillis(), name = r.name, index = r.index, position = r.position, nameN = r.nameN)
         } catch (_: android.database.sqlite.SQLiteConstraintException) {
             null
         } catch (e: android.database.SQLException) {
             android.util.Log.w("FlickAccounts", "restore account: not stored (${e.javaClass.simpleName})")
             null
-        } ?: return@withContext AppModel.AccountAdd.Failed("Couldn't restore ${r.name}.")
+        } ?: return@withContext AppModel.AccountAdd.Failed(AppText(R.string.account_restore_failed, r.name))
         opened(id, e, r.wasActive)
     }
 
@@ -93,27 +94,27 @@ internal class AccountPool(
         }
         hist.markImported(id)
         _newAccounts.value = _newAccounts.value + id
-        if (activate) activateNew(id) else accounts.publishList(accounts.wallets.list())
+        if (activate) activateNew(id, e.gen) else accounts.reloadList()
         return AppModel.AccountAdd.Added(id)
     }
 
     suspend fun addAccountWithAuth(activity: Activity, groupId: Long, activate: Boolean = true, subtitle: String? = null): AppModel.AccountAdd {
-        val vaultId = accounts.groups.vaultIds(groupId).firstOrNull() ?: return AppModel.AccountAdd.Failed("This wallet's phrase is not on this phone.")
+        val vaultId = accounts.groups.vaultIds(groupId).firstOrNull() ?: return AppModel.AccountAdd.Failed(AppText(R.string.account_phrase_not_here))
         val gate = auth.gate
         if (withContext(Dispatchers.IO) { gate.vault.seedStatus(vaultId) } != PinVault.SeedStatus.CURRENT) {
-            return AppModel.AccountAdd.Failed("Enter this wallet's phrase first.")
+            return AppModel.AccountAdd.Failed(AppText(R.string.account_enter_phrase_first))
         }
-        val name = accounts.groups.groups().firstOrNull { it.id == groupId }?.name ?: ""
-        val key = gate.unlock("Add account", subtitle ?: name.takeIf { it.isNotEmpty() }) ?: return AppModel.AccountAdd.Cancelled
+        val name = accounts.groups.groups().firstOrNull { it.id == groupId }?.let { GeneratedNames.of(it).name } ?: ""
+        val key = gate.unlock(AppText(R.string.accounts_add), subtitle ?: name.takeIf { it.isNotEmpty() }) ?: return AppModel.AccountAdd.Cancelled
         try {
             withContext(Dispatchers.Default) {
                 gate.vault.openSeed(key, vaultId).use { s -> keys.fillGroup(groupId, s) }
             }
         } catch (e: VaultException) {
-            return AppModel.AccountAdd.Failed(e.message ?: "Vault error")
+            return AppModel.AccountAdd.Failed(e.message ?: AppText(R.string.account_vault_error))
         } finally {
             key.close()
         }
-        return addAccount(groupId, activate).let { if (it == AppModel.AccountAdd.NeedsAuth) AppModel.AccountAdd.Failed("Couldn't add an account to $name.") else it }
+        return addAccount(groupId, activate).let { if (it == AppModel.AccountAdd.NeedsAuth) AppModel.AccountAdd.Failed(AppText(R.string.account_add_failed_named, name)) else it }
     }
 }

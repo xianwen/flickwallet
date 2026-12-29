@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.data.store.WalletRules
 import app.flickwallet.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,11 +110,18 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
         replan()
     }
 
-    override val ownAddress: String? get() = entry.btcAddress
+    override val ownAddress: String? get() = addressOf(entry)
 
-    override fun addressOf(e: WalletEntry): String? = e.btcAddress
+    override fun addressOf(e: WalletEntry): String? = model.btcReceive.value?.get(e.id)
 
-    override fun ownAddresses(): Collection<String> = model.walletList.value.mapNotNull { it.btcAddress }
+    override fun ownAddresses(): Collection<String> = model.btcOwn.value?.keys.orEmpty() + listOfNotNull(entry.btcAddress)
+
+    override fun isOwn(address: String): Boolean = ownerId(address) == entry.id || super.isOwn(address)
+
+    override fun walletAt(address: String): WalletEntry? =
+        WalletRules.ownWalletAt(address, model.walletList.value, model.btcOwn.value) ?: super.walletAt(address)
+
+    private fun ownerId(address: String): Long? = WalletRules.btcOwnerOf(address, model.btcOwn.value)
 
 
     override val amount: BigInteger? get() = (parsed as? Money.Parsed.Ok)?.units?.takeIf { it.signum() > 0 && it <= MAX_SAT }
@@ -178,7 +186,7 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
             return when (val e = r.cause) {
                 is CoreFailure.InsufficientFunds -> AppText(R.string.btc_not_enough)
                 is CoreFailure.AmountTooSmall -> AppText(R.string.btc_too_small)
-                else -> e?.message ?: r.reason
+                else -> e?.message ?: r.refusal.text()
             }
         }
 

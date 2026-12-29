@@ -36,6 +36,10 @@ pub struct Plan {
     pub vbytes: u64,
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "inputs is a slice length: 68 * len stays below 2^64 for any slice of Utxo (56 bytes each), and real lists are tens of coins"
+)]
 fn vbytes(inputs: usize, recipient: &Address, with_change: bool) -> u64 {
     OVERHEAD_VB + INPUT_VB * inputs as u64 + recipient.output_vbytes() + if with_change { P2WPKH_OUT_VB } else { 0 }
 }
@@ -50,6 +54,10 @@ fn coin_total(utxos: &[Utxo]) -> Result<u64> {
     })
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "callers pass vb <= MAX_STANDARD_VB (100,000), so at most about 2 * 10^8"
+)]
 fn max_fee(vb: u64, change: bool) -> u64 {
     if change { vb * MAX_FEE_RATE_SAT_VB } else { (vb + P2WPKH_OUT_VB) * MAX_FEE_RATE_SAT_VB + CHANGE_DUST }
 }
@@ -86,6 +94,10 @@ pub fn check(inputs: &[Utxo], to: &Address, amount: u64, fee: u64, change: u64) 
     Ok(Plan { inputs: inputs.to_vec(), amount, fee, change, vbytes: vb })
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "fee_rate <= 2,000 and vbytes <= 100,000 (checked), coin values and amount <= 21 million BTC (checked, coin_total), so no sum reaches 2^64; each subtraction follows a >= check"
+)]
 pub fn plan(utxos: &[Utxo], to: &Address, amount: Option<u64>, fee_rate: u64) -> Result<Plan> {
     if fee_rate == 0 || fee_rate > MAX_FEE_RATE_SAT_VB {
         return Err(CoreError::FeeTooHigh);
@@ -226,34 +238,39 @@ fn bip143(
     sha256d(&pre)
 }
 
-fn sighash(inputs: &[Utxo], outputs: &[Output], i: usize, pubkey_hash: &[u8; 20]) -> [u8; 32] {
+fn sighash(inputs: &[Utxo], outputs: &[Output], input: &Utxo, pubkey_hash: &[u8; 20]) -> [u8; 32] {
     let prevouts: Vec<u8> = inputs.iter().flat_map(outpoint).collect();
     let sequences: Vec<u8> = inputs.iter().flat_map(|_| SEQUENCE_RBF.to_le_bytes()).collect();
     bip143(
         VERSION,
         &prevouts,
         &sequences,
-        &outpoint(&inputs[i]),
+        &outpoint(input),
         pubkey_hash,
-        inputs[i].value,
+        input.value,
         SEQUENCE_RBF,
         &serialize_outputs(outputs),
         0,
     )
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a DER integer of a 32-byte scalar is at most 33 bytes, so both lengths fit a u8"
+)]
 fn der(sig: &Signature) -> Vec<u8> {
     fn int(b: &[u8]) -> Vec<u8> {
-        let mut s: Vec<u8> = b.iter().copied().skip_while(|&x| x == 0).collect();
-        if s.is_empty() || s[0] & 0x80 != 0 {
-            s.insert(0, 0);
+        let s = crate::codec::trim_leading_zeros(b);
+        let pad = s.first().is_none_or(|&x| x & 0x80 != 0);
+        let mut v = vec![0x02, (s.len() + usize::from(pad)) as u8];
+        if pad {
+            v.push(0);
         }
-        let mut v = vec![0x02, s.len() as u8];
-        v.extend(s);
+        v.extend_from_slice(s);
         v
     }
-    let bytes = sig.to_bytes();
-    let (r, s) = (int(&bytes[..32]), int(&bytes[32..]));
+    let (r, s) = sig.split_bytes();
+    let (r, s) = (int(&r), int(&s));
     let mut v = vec![0x30, (r.len() + s.len()) as u8];
     v.extend(r);
     v.extend(s);
@@ -283,14 +300,14 @@ pub fn build_and_sign(
         return Err(CoreError::SignedTxMismatch { field: "amounts".to_owned() });
     }
     let mut witnesses = Vec::with_capacity(plan.inputs.len());
-    for (i, u) in plan.inputs.iter().enumerate() {
+    for u in &plan.inputs {
         let pubkey = account.pubkey(u.change, u.index)?;
         let key = key_for(u.change, u.index)?;
         let derived = key.verifying_key().to_sec1_point(true);
         if derived.as_bytes() != pubkey {
             return Err(CoreError::SignedTxMismatch { field: "input key".to_owned() });
         }
-        let h = sighash(&plan.inputs, &outputs, i, &hash160(&pubkey));
+        let h = sighash(&plan.inputs, &outputs, u, &hash160(&pubkey));
         let sig: Signature = key.sign_prehash_recoverable(&h).0;
         let sig = sig.normalize_s();
         VerifyingKey::from_sec1_bytes(&pubkey)
@@ -301,22 +318,21 @@ pub fn build_and_sign(
         s.push(0x01);
         witnesses.push((s, pubkey));
     }
-    let mut base = Vec::new();
-    base.extend(VERSION.to_le_bytes());
-    varint(&mut base, plan.inputs.len() as u64);
+    let mut body = Vec::new();
+    varint(&mut body, plan.inputs.len() as u64);
     for u in &plan.inputs {
-        base.extend(outpoint(u));
-        base.push(0);
-        base.extend(SEQUENCE_RBF.to_le_bytes());
+        body.extend(outpoint(u));
+        body.push(0);
+        body.extend(SEQUENCE_RBF.to_le_bytes());
     }
-    varint(&mut base, outputs.len() as u64);
-    base.extend(serialize_outputs(&outputs));
-    let mut txid = sha256d(&[&base[..], &0u32.to_le_bytes()].concat());
+    varint(&mut body, outputs.len() as u64);
+    body.extend(serialize_outputs(&outputs));
+    let mut txid = sha256d(&[&VERSION.to_le_bytes()[..], &body, &0u32.to_le_bytes()].concat());
     txid.reverse();
     let mut raw = Vec::new();
-    raw.extend(&base[..4]);
+    raw.extend(VERSION.to_le_bytes());
     raw.extend([0x00, 0x01]);
-    raw.extend(&base[4..]);
+    raw.extend(&body);
     for (sig, pubkey) in &witnesses {
         raw.push(2);
         varint(&mut raw, sig.len() as u64);
@@ -367,20 +383,20 @@ pub fn verify_signed(
         return Err(bad("outputs"));
     }
     for o in &want {
-        let v = u64::from_le_bytes(r.take(8)?.try_into().map_err(|_| bad("output"))?);
-        let len = r.varint()? as usize;
+        let v = u64::from_le_bytes(r.array()?);
+        let len = usize::try_from(r.varint()?).map_err(|_| bad("output"))?;
         if v != o.value || r.take(len)? != o.script.as_slice() {
             return Err(bad("output"));
         }
     }
     let witness_at = r.i;
-    for (i, u) in plan.inputs.iter().enumerate() {
+    for u in &plan.inputs {
         if r.varint()? != 2 {
             return Err(bad("witness"));
         }
-        let sig_len = r.varint()? as usize;
+        let sig_len = usize::try_from(r.varint()?).map_err(|_| bad("signature"))?;
         let sig = r.take(sig_len)?;
-        let key_len = r.varint()? as usize;
+        let key_len = usize::try_from(r.varint()?).map_err(|_| bad("input key"))?;
         let key = r.take(key_len)?;
         let pubkey = account.pubkey(u.change, u.index)?;
         if key != pubkey.as_slice() {
@@ -391,7 +407,7 @@ pub fn verify_signed(
         if hash_type != 0x01 || parsed.normalize_s() != parsed || der(&parsed) != der_sig {
             return Err(bad("signature"));
         }
-        let h = sighash(&plan.inputs, &want, i, &hash160(&pubkey));
+        let h = sighash(&plan.inputs, &want, u, &hash160(&pubkey));
         VerifyingKey::from_sec1_bytes(&pubkey)
             .map_err(|_| CoreError::Internal)?
             .verify_prehash(&h, &parsed)
@@ -401,7 +417,11 @@ pub fn verify_signed(
     if r.u32()? != 0 || r.i != raw.len() {
         return Err(bad("locktime"));
     }
-    let mut id = sha256d(&[&raw[..4], &raw[6..witness_at], &raw[witness_end..]].concat());
+    let (Some(version), Some(body), Some(locktime)) = (raw.get(..4), raw.get(6..witness_at), raw.get(witness_end..))
+    else {
+        return Err(bad("txid"));
+    };
+    let mut id = sha256d(&[version, body, locktime].concat());
     id.reverse();
     if hex_lower(&id) != txid {
         return Err(bad("txid"));
@@ -415,35 +435,32 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    #[expect(clippy::arithmetic_side_effects, reason = "rest is a suffix of self.b")]
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.i.checked_add(n).filter(|&e| e <= self.b.len()).ok_or_else(|| encoding("short transaction"))?;
-        let s = &self.b[self.i..end];
-        self.i = end;
+        let (s, rest) =
+            self.b.get(self.i..).and_then(|r| r.split_at_checked(n)).ok_or_else(|| encoding("short transaction"))?;
+        self.i = self.b.len() - rest.len();
         Ok(s)
     }
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        self.take(N)?.try_into().map_err(|_| encoding("short transaction"))
+    }
     fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| encoding("short transaction"))?))
+        Ok(u32::from_le_bytes(self.array()?))
     }
     fn varint(&mut self) -> Result<u64> {
-        Ok(match self.take(1)?[0] {
-            0xfd => u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| encoding("varint"))?) as u64,
-            0xfe => u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| encoding("varint"))?) as u64,
-            0xff => u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| encoding("varint"))?),
-            n => n as u64,
+        Ok(match self.array::<1>()? {
+            [0xfd] => u16::from_le_bytes(self.array()?) as u64,
+            [0xfe] => u32::from_le_bytes(self.array()?) as u64,
+            [0xff] => u64::from_le_bytes(self.array()?),
+            [n] => n as u64,
         })
     }
 }
 
 pub fn parse_txid(hex_str: &str) -> Result<[u8; 32]> {
     let s = hex_str.trim().trim_start_matches("0x");
-    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(encoding("txid must be 64 hex characters"));
-    }
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| encoding("txid is not hex"))?;
-    }
-    Ok(out)
+    crate::codec::hex_decode(s).ok_or_else(|| encoding("txid must be 64 hex characters"))
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ data class SendQuote(
 
 sealed interface QuoteResult {
     data class Ok(val quote: SendQuote) : QuoteResult
-    data class WouldFail(val message: String) : QuoteResult
+    data class WouldFail(val refusal: SendRefusal) : QuoteResult
     data class Unavailable(val rateLimitedUntilMs: Long?) : QuoteResult
 
     data object FeeOverLimit : QuoteResult
@@ -51,11 +51,11 @@ class SendService internal constructor(private val reads: EthReads, private val 
 
     suspend fun quote(account: String, asset: AssetId, to: String, amount: BigInteger): QuoteResult {
         val token = reads.net.tokenContract(asset)
-        if (asset != AssetId.ETH && token == null) return QuoteResult.WouldFail("${asset.symbol} is not on this network")
+        if (asset != AssetId.ETH && token == null) return QuoteResult.WouldFail(SendRefusal.NotOnNetwork(asset))
         val data = try {
             if (token == null) ByteArray(0) else FlickCore.erc20TransferCalldata(to, amount)
         } catch (e: CoreFailure) {
-            return QuoteResult.WouldFail(e.message ?: "invalid amount")
+            return QuoteResult.WouldFail(SendRefusal.InvalidAmount)
         }
         val target = token ?: to
         val value = if (token == null) amount else BigInteger.ZERO
@@ -77,7 +77,7 @@ class SendService internal constructor(private val reads: EthReads, private val 
         val history = (r[1] as? RpcResult.Ok)?.value ?: return QuoteResult.Unavailable(null)
         val estimate = when (val e = r[2]) {
             is RpcResult.Ok -> (quantityOf(e.value) ?: return QuoteResult.Unavailable(null)).let { if (it.bitLength() < 63) it.toLong() else return QuoteResult.FeeOverLimit }
-            is RpcResult.Err -> return if (e.code == RpcCodec.MISSING_RESULT) QuoteResult.Unavailable(null) else QuoteResult.WouldFail(e.message)
+            is RpcResult.Err -> return if (e.code == RpcCodec.MISSING_RESULT) QuoteResult.Unavailable(null) else QuoteResult.WouldFail(SendRefusal.WouldRevert(e.message))
         }
         val pendingNonce = DropRules.nonce(r[3]) ?: return QuoteResult.Unavailable(null)
         val latestNonce = DropRules.nonce(r[4]) ?: return QuoteResult.Unavailable(null)

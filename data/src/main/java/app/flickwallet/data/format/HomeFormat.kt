@@ -46,6 +46,12 @@ data class AssetLine(
 
     val underOne: Boolean get() = AssetSort.underOne(read = read, zero = spendable.signum() == 0, usd = usdValue, busy = busy)
 
+    val amountKind: AssetSort.Amount get() = when {
+        spendable.signum() > 0 -> AssetSort.Amount.POSITIVE
+        read && !busy -> AssetSort.Amount.ZERO
+        else -> AssetSort.Amount.UNKNOWN
+    }
+
     val underOneSettled: Boolean get() = AssetSort.underOne(read = read, zero = spendable.signum() == 0, usd = usdValue, busy = false)
 
     val parts: List<AssetLine> get() = networks.ifEmpty { listOf(this) }
@@ -84,7 +90,8 @@ object HomeFormat {
         AssetId.BTC, AssetId.ETH, AssetId.TRX, AssetId.SOL -> null
     }
 
-    fun fullName(a: AssetId): String = network(a)?.let { "${name(a)} on $it" } ?: name(a)
+    fun fullName(a: AssetId, words: FormatWords = FormatWords.EN): String =
+        network(a)?.let { FormatWords.fill(words.onNetwork, name(a), it) } ?: name(a)
 
     fun coin(a: AssetId): String = if (a.shared) "${a.symbol}@${a.chain.name}" else a.symbol
 
@@ -109,6 +116,8 @@ object HomeFormat {
         receiving: Map<AssetId, BigInteger> = emptyMap(),
         unread: Set<AssetId> = emptySet(),
         readFailed: Set<AssetId> = emptySet(),
+        usdSymbol: String = Money.USD,
+        words: FormatWords = FormatWords.EN,
     ): HomeView {
         val flight = inFlight(activity)
         val answers = UsdPrices.of(prices, nowMs)
@@ -126,20 +135,20 @@ object HomeFormat {
             val incoming = members.sumOf { receiving[it] ?: BigInteger.ZERO }
             val coinPrice = prices[a.pricePair]?.takeIf { !a.stable && answers.answer(a) != null }
             val oldPrice = if (showUsd && coinPrice != null && nowMs - coinPrice.updatedAtSec * 1000 > OLD_PRICE_MS) {
-                ", price from ${time(coinPrice.updatedAtSec * 1000, nowMs)}"
+                FormatWords.fill(words.priceFrom, time(coinPrice.updatedAtSec * 1000, nowMs, words = words))
             } else {
                 ""
             }
             fun pending(amount: (BigInteger) -> String) = buildString {
-                if (sending.signum() > 0) append(", ${amount(sending)} sending")
-                if (unseen.signum() > 0) append(", ${amount(unseen)} no answer yet")
-                if (incoming.signum() > 0) append(", ${amount(incoming)} receiving")
+                if (sending.signum() > 0) append(FormatWords.fill(words.sending, amount(sending)))
+                if (unseen.signum() > 0) append(FormatWords.fill(words.noAnswer, amount(unseen)))
+                if (incoming.signum() > 0) append(FormatWords.fill(words.receiving, amount(incoming)))
                 append(oldPrice)
             }
             val allUnread = read.isEmpty()
             val usdValue = if (allUnread) null else Money.usdValue(spendable, a, answers)
             return AssetLine(
-                a, name(a), Money.amountWithUnit(spendable, a), pending { Money.amount(it, a) }, if (showUsd && usdValue != null) Money.usd(usdValue) else "", spendable,
+                a, name(a), Money.amountWithUnit(spendable, a), pending { Money.amount(it, a) }, if (showUsd && usdValue != null) Money.usd(usdValue, usdSymbol) else "", spendable,
                 pending { Money.detailWithUnit(it, a) },
                 unread = allUnread, priced = showUsd, readFailed = members.any { it in readFailed }, usdValue = usdValue.takeIf { showUsd },
                 busy = sending.signum() > 0 || unseen.signum() > 0 || incoming.signum() > 0, sending = sending.signum() > 0 || unseen.signum() > 0,
@@ -155,8 +164,8 @@ object HomeFormat {
         val loading = balances.isEmpty()
         val eth = rows.first { it.asset == AssetId.ETH }
         return HomeView(
-            total = if (showUsd) Money.usdTotal(values) else eth.amount,
-            totalLabel = if (showUsd) "Total" else "Ether",
+            total = if (showUsd) Money.usdTotal(values, usdSymbol) else eth.amount,
+            totalLabel = if (showUsd) words.total else words.ether,
             rows = rows,
             loading = loading,
             allZero = !loading && rows.all { it.spendable.signum() == 0 } && flight.isEmpty(),
@@ -166,9 +175,9 @@ object HomeFormat {
     fun usableAnswer(price: PriceRow?, nowMs: Long): BigInteger? =
         price?.takeIf { nowMs - it.updatedAtSec * 1000 <= PRICE_HIDE_MS && it.answer.signum() > 0 }?.answer
 
-    fun priceFrom(price: PriceRow?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String? =
+    fun priceFrom(price: PriceRow?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), words: FormatWords = FormatWords.EN): String? =
         price?.takeIf { usableAnswer(it, nowMs) != null && nowMs - it.updatedAtSec * 1000 > OLD_PRICE_MS }
-            ?.let { time(it.updatedAtSec * 1000, nowMs, zone) }
+            ?.let { time(it.updatedAtSec * 1000, nowMs, zone, words) }
 
     private val TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val DAY = DateTimeFormatter.ofPattern("d MMM, HH:mm:ss")
@@ -178,12 +187,12 @@ object HomeFormat {
     fun dateTime(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).format(DATE_TIME)
 
-    fun day(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun day(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), words: FormatWords = FormatWords.EN): String {
         val d = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).toLocalDate()
         val today = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone).toLocalDate()
         return when (d) {
-            today -> "today"
-            today.minusDays(1) -> "yesterday"
+            today -> words.today
+            today.minusDays(1) -> words.yesterday
             else -> d.format(DATE)
         }
     }
@@ -191,24 +200,27 @@ object HomeFormat {
     private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
     private val GROUP = DateTimeFormatter.ofPattern("d MMM")
 
+    const val TODAY = "Today"
+    const val YESTERDAY = "Yesterday"
+
     fun group(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val d = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).toLocalDate()
         val today = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone).toLocalDate()
         return when {
-            d == today -> "Today"
-            d == today.minusDays(1) -> "Yesterday"
+            d == today -> TODAY
+            d == today.minusDays(1) -> YESTERDAY
             d.year == today.year -> d.format(GROUP)
             else -> d.format(DATE)
         }
     }
 
-    fun recentTime(ms: Long, nowMs: Long, zone: ZoneId, locale: Locale): String {
+    fun recentTime(ms: Long, nowMs: Long, zone: ZoneId, locale: Locale, words: FormatWords = FormatWords.EN): String {
         val t = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
         val today = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone).toLocalDate()
         val d = t.toLocalDate()
         return when {
             d == today -> t.format(DateTimeFormatter.ofPattern("HH:mm", locale))
-            d == today.minusDays(1) -> "yesterday"
+            d == today.minusDays(1) -> words.yesterday
             d.year == today.year -> d.format(DateTimeFormatter.ofPattern("d MMM", locale))
             else -> d.format(DateTimeFormatter.ofPattern("d MMM yyyy", locale))
         }
@@ -217,17 +229,17 @@ object HomeFormat {
     fun clock(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).format(CLOCK)
 
-    fun time(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun time(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), words: FormatWords = FormatWords.EN): String {
         val t = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
         val today = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone).toLocalDate()
         return when (t.toLocalDate()) {
             today -> t.format(TIME)
-            today.minusDays(1) -> "yesterday " + t.format(TIME)
+            today.minusDays(1) -> FormatWords.fill(words.yesterdayAt, t.format(TIME))
             else -> t.format(DAY)
         }
     }
 
-    fun timeAlone(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String = alone(time(ms, nowMs, zone))
+    fun timeAlone(ms: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), words: FormatWords = FormatWords.EN): String = alone(time(ms, nowMs, zone, words))
 
     fun alone(text: String): String = text.replaceFirstChar { it.uppercase() }
 }

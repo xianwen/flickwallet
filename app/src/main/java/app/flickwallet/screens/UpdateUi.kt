@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import app.flickwallet.Clipboard
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import app.flickwallet.model.UpdateUi
 import app.flickwallet.ui.Icons
 import app.flickwallet.ui.NavRow
@@ -14,16 +16,16 @@ import app.flickwallet.ui.colors
 
 internal object UpdateText {
     const val SITE = "https://flickwallet.app/"
-    const val ACTION = "Update"
-    const val ACTION_SPOKEN = "Update, opens flickwallet.app"
-    const val LINK_COPIED = "Link copied"
-    const val CHECK = "Check for updates"
-    const val CHECKING = "Checking"
-    const val UP_TO_DATE = "Up to date"
-    const val FAILED = "Couldn't check"
-    const val AVAILABLE = "Update available"
+    val ACTION: String get() = AppText(R.string.update_action)
+    val ACTION_SPOKEN: String get() = AppText(R.string.update_action_spoken)
+    val LINK_COPIED: String get() = AppText(R.string.update_link_copied)
+    val CHECK: String get() = AppText(R.string.update_check)
+    val CHECKING: String get() = AppText(R.string.update_checking)
+    val UP_TO_DATE: String get() = AppText(R.string.update_up_to_date)
+    val FAILED: String get() = AppText(R.string.update_failed)
+    val AVAILABLE: String get() = AppText(R.string.update_available)
 
-    fun banner(version: String) = "Version $version is available"
+    fun banner(version: String) = AppText(R.string.update_banner, version)
 
     fun manual(m: UpdateUi.Manual): String? = when (m) {
         UpdateUi.Manual.IDLE -> null

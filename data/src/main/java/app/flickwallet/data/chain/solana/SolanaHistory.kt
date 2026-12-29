@@ -1,7 +1,10 @@
 package app.flickwallet.data.chain.solana
 
 import kotlinx.coroutines.CancellationException
+import app.flickwallet.core.ChainKind
 import app.flickwallet.core.FlickCore
+import app.flickwallet.data.rpc.RpcCall
+import app.flickwallet.data.rpc.RpcException
 import app.flickwallet.data.history.*
 import app.flickwallet.data.json.*
 import app.flickwallet.data.model.*
@@ -80,11 +83,23 @@ internal fun transfers(net: SolanaNetwork, owner: String, id: String, tx: JsonVa
     }
 }
 
-internal suspend fun SolanaClient.transaction(id: String, final: Boolean) = call("getTransaction", jStr(id),
-    jObj("encoding" to jStr("jsonParsed"), "maxSupportedTransactionVersion" to JsonValue.Num("0"),
-        "commitment" to jStr(if (final) "finalized" else "confirmed")))
+internal const val MAX_TX_VERSION = 1
+
+internal fun transactionCall(id: String, final: Boolean) = RpcCall("getTransaction", listOf(jStr(id),
+    jObj("encoding" to jStr("jsonParsed"), "maxSupportedTransactionVersion" to JsonValue.Num(MAX_TX_VERSION.toString()),
+        "commitment" to jStr(if (final) "finalized" else "confirmed"))))
+
+internal suspend fun SolanaClient.transaction(id: String, final: Boolean) = call("getTransaction", *transactionCall(id, final).params.toTypedArray())
+
+internal sealed interface SignatureRead {
+    data class Rows(val rows: List<TxRow>) : SignatureRead
+    data class Skipped(val reason: String) : SignatureRead
+}
+
+internal class NotYetReadable(what: String) : Exception(what)
 
 class SolanaHistory(private val sync: SolanaSync) : PagedHistory {
+    private val startedAtMs = sync.clock.nowMs()
     override val pauseMs = 300L
     override val recheckAfterMs = 15 * 60_000L
     override suspend fun streams(walletId: Long) = sync.repository(walletId)?.let { sync.client.addresses(it.address).values.toList() }.orEmpty()
@@ -99,7 +114,7 @@ class SolanaHistory(private val sync: SolanaSync) : PagedHistory {
             if (next != null) repo.putMeta(key, next)
             if (next == null) FirstResult.Done else FirstResult.More
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { FirstResult.Failed(null) }
+        catch (e: Exception) { FirstResult.Failed.from(e) }
     }
 
     internal suspend fun page(repo: WalletRepository, stream: String, before: String?, seen: MutableSet<String>, older: Boolean): String? {
@@ -117,10 +132,10 @@ class SolanaHistory(private val sync: SolanaSync) : PagedHistory {
             require(id.isNotBlank() && '|' !in id && "err" in item.obj)
             if (id in seen || item["err"] != JsonValue.Null) continue
             val final = older || item["confirmationStatus"].stringOrNull == "finalized"
-            val tx = sync.client.transaction(id, final)
-            check(!tx.isNull && tx["slot"].number() == item["slot"].number())
-            require(tx["meta"].obj["err"] == JsonValue.Null)
-            transfers(sync.client.net, repo.address, id, tx, final, sync.clock.nowMs(), sync.client.owners).forEach { repo.upsertTransfer(it) }
+            when (val read = read(repo, id, item["slot"].number(), final)) {
+                is SignatureRead.Rows -> read.rows.forEach { repo.upsertTransfer(it) }
+                is SignatureRead.Skipped -> recordSkip(repo, id, read.reason, item["slot"].number(), final)
+            }
             seen.add(id)
         }
         val next = page.lastOrNull()?.takeIf { page.size == 5 }?.get("signature")?.string
@@ -132,5 +147,44 @@ class SolanaHistory(private val sync: SolanaSync) : PagedHistory {
             if (checkpoint != previous) repo.putMeta(key, checkpoint)
         }
         return next
+    }
+
+    internal suspend fun read(repo: WalletRepository, id: String, slot: Long, final: Boolean): SignatureRead {
+        val first = try { sync.client.transaction(id, final) }
+            catch (e: RpcException.Rpc) { if (e.code == UNSUPPORTED_VERSION) return SignatureRead.Skipped(HistorySkips.Reason.UNSUPPORTED) else throw e }
+        val tx = if (!first.isNull) first else sync.client.fromAny(transactionCall(id, final))
+            ?: throw NotYetReadable("transaction")
+        val checked = try {
+            tx["transaction"]["signatures"].arr.first().string == id && tx["slot"].number() == slot && tx["meta"].obj["err"] == JsonValue.Null
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+        if (!checked) throw NotYetReadable("transaction")
+        return try {
+            SignatureRead.Rows(transfers(sync.client.net, repo.address, id, tx, final, sync.clock.nowMs(), sync.client.owners))
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { SignatureRead.Skipped(HistorySkips.Reason.UNREADABLE) }
+    }
+
+    private suspend fun recordSkip(repo: WalletRepository, id: String, reason: String, slot: Long, final: Boolean) {
+        val net = sync.client.net.network
+        val context = "slot=$slot;commitment=${if (final) "finalized" else "confirmed"}"
+        check(HistorySkips.record(repo, ChainKind.SOLANA, net, id, reason, sync.clock.nowMs(), context)) { "skip records full" }
+    }
+
+    internal suspend fun retrySkips(repo: WalletRepository, limit: Int = 3) {
+        val net = sync.client.net.network
+        val now = sync.clock.nowMs()
+        for (skip in HistorySkips.due(repo, ChainKind.SOLANA, net, now, startedAtMs, limit)) {
+            val slot = skip.context.split(';').firstOrNull { it.startsWith("slot=") }?.removePrefix("slot=")?.toLongOrNull()
+            val read = if (slot == null) null else try { read(repo, skip.id, slot, true) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            if (read is SignatureRead.Rows) {
+                if (!repo.hasRows(skip.id)) read.rows.forEach { repo.upsertTransfer(it) }
+                HistorySkips.clear(repo, ChainKind.SOLANA, net, skip.id)
+            } else {
+                val reason = (read as? SignatureRead.Skipped)?.reason ?: skip.reason
+                HistorySkips.record(repo, ChainKind.SOLANA, net, skip.id, reason, now, skip.context)
+            }
+        }
     }
 }

@@ -12,6 +12,7 @@ import app.flickwallet.core.ChainKind
 import app.flickwallet.model.DetailRows
 import app.flickwallet.model.FeeText
 import app.flickwallet.model.AppText
+import app.flickwallet.model.UsdText
 import app.flickwallet.R
 object TronFeeText {
     fun trx(sun: Long): String = Money.amount(sun.toBigInteger(), AssetId.TRX) + " " + AssetId.TRX.symbol
@@ -23,7 +24,10 @@ object TronFeeText {
         val v = trxUsdAnswer?.let { Money.usdValue(sun.toBigInteger(), AssetId.TRX, it) }
             ?: return null
         val cents = v.setScale(2, java.math.RoundingMode.HALF_UP)
-        if (cents.signum() == 0) return Usd("(<\u00A0\$0.01)", AppText(R.string.fee_less_than_cent_spoken), "<\u00A0\$0.01")
+        if (cents.signum() == 0) {
+            val under = "<\u00A0" + UsdText.symbol + "0.01"
+            return Usd("($under)", AppText(R.string.fee_less_than_cent_spoken), under)
+        }
         val d = SendText.feeUsd(v)
         return Usd("($d)", FeeText.dollars(cents), d)
     }

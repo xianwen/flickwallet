@@ -118,9 +118,11 @@ sealed class ChainSendFlow<P : SendPlan>(
 
     private fun same(a: String, b: String): Boolean = LookAlike.same(a, b, chain)
 
-    val isOwnAddress: Boolean get() = recipient?.let { r -> ownAddress?.let { same(it, r) } } == true
+    protected open fun isOwn(address: String): Boolean = ownAddress?.let { same(it, address) } == true
 
-    fun walletAt(address: String): WalletEntry? = model.walletList.value.firstOrNull { e -> addressOf(e)?.let { same(it, address) } == true }
+    val isOwnAddress: Boolean get() = recipient?.let(::isOwn) == true
+
+    open fun walletAt(address: String): WalletEntry? = model.walletList.value.firstOrNull { e -> addressOf(e)?.let { same(it, address) } == true }
 
     val ownWallet: WalletEntry? get() = recipient?.let(::walletAt)
 

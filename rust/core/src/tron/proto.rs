@@ -40,6 +40,7 @@ pub struct Field<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Malformed;
 
+#[expect(clippy::arithmetic_side_effects, reason = "i < 10, so the shift is at most 63; i + 1 <= input.len()")]
 fn read_varint(input: &[u8]) -> Result<(u64, &[u8]), Malformed> {
     let mut v: u64 = 0;
     for (i, &b) in input.iter().enumerate().take(10) {
@@ -52,7 +53,7 @@ fn read_varint(input: &[u8]) -> Result<(u64, &[u8]), Malformed> {
             if i > 0 && b == 0 {
                 return Err(Malformed);
             }
-            return Ok((v, &input[i + 1..]));
+            return input.get(i + 1..).map(|rest| (v, rest)).ok_or(Malformed);
         }
     }
     Err(Malformed)
@@ -74,10 +75,8 @@ pub fn read_fields(mut input: &[u8]) -> Result<Vec<Field<'_>>, Malformed> {
             2 => {
                 let (len, rest) = read_varint(rest)?;
                 let len = usize::try_from(len).map_err(|_| Malformed)?;
-                if len > rest.len() {
-                    return Err(Malformed);
-                }
-                (Value::Bytes(&rest[..len]), &rest[len..])
+                let (bytes, rest) = rest.split_at_checked(len).ok_or(Malformed)?;
+                (Value::Bytes(bytes), rest)
             }
             _ => return Err(Malformed),
         };

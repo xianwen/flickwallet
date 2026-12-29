@@ -34,6 +34,11 @@ pub fn generate_entropy(word_count: u32) -> Result<Zeroizing<Vec<u8>>> {
     Ok(entropy)
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "entropy is 16 to 32 bytes (checked), so bit counts stay below 300")]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "bit i < total_bits: below 8 * len it is in `entropy`, else (i - 8 * len) / 8 = 0 indexes `hash`"
+)]
 pub fn entropy_to_indices_any(entropy: &[u8]) -> Result<Zeroizing<Vec<u16>>> {
     if !(16..=32).contains(&entropy.len()) || !entropy.len().is_multiple_of(4) {
         return Err(CoreError::InvalidEntropy { len: entropy.len() as u32 });
@@ -50,6 +55,11 @@ pub fn entropy_to_indices_any(entropy: &[u8]) -> Result<Zeroizing<Vec<u16>>> {
     Ok(indices)
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "count is 12 to 24 (checked), so bit counts stay below 300")]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "count is 12 to 24 and a multiple of 3: i / 11 < count, entropy_bits is a multiple of 8, checksum_bits <= 8"
+)]
 pub fn indices_to_entropy_any(indices: &[u16]) -> Result<Zeroizing<Vec<u8>>> {
     let count = indices.len();
     if !(12..=24).contains(&count) || !count.is_multiple_of(3) {
@@ -106,19 +116,22 @@ pub fn wordlist() -> &'static [&'static str; 2048] {
     Language::English.word_list()
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "at most 24 words of at most 8 letters; 8 + a passphrase length")]
 pub fn seed_from_entropy(entropy: &[u8], passphrase: &str) -> Result<Seed> {
     if !passphrase.is_ascii() {
         return Err(crate::error::encoding("passphrase must be ASCII"));
     }
     let indices = entropy_to_indices_any(entropy)?;
     let words = wordlist();
-    let len = indices.iter().map(|&i| words[i as usize].len() + 1).sum::<usize>().saturating_sub(1);
+    let word = |i: u16| words.get(usize::from(i)).copied().ok_or(CoreError::Internal);
+    let len =
+        indices.iter().try_fold(0usize, |len, &i| Ok::<_, CoreError>(len + word(i)?.len() + 1))?.saturating_sub(1);
     let mut phrase = Zeroizing::new(String::with_capacity(len));
     for (n, &i) in indices.iter().enumerate() {
         if n > 0 {
             phrase.push(' ');
         }
-        phrase.push_str(words[i as usize]);
+        phrase.push_str(word(i)?);
     }
     let mut salt = Zeroizing::new(String::with_capacity(8 + passphrase.len()));
     salt.push_str("mnemonic");

@@ -1,38 +1,35 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.history.HistoryBackfill
 
-import app.flickwallet.data.history.HistoryFailure
 object HistoryText {
-    data class Lines(val title: String, val detail: String?, val fraction: Float?) {
-        val nextTry: String? get() = detail?.takeIf { it.startsWith(NEXT_TRY) }
-    }
-
-    const val NEXT_TRY = "Next try"
+    data class Lines(val title: String, val detail: String?, val fraction: Float?, val nextTry: String? = null)
 
     fun of(s: HistoryBackfill.State?, running: Boolean, nowMs: Long): Lines? {
         if (s == null || s.complete) return null
-        val title = if (running) "Loading history now" else "Loading history"
+        val title = if (running) AppText(R.string.history_loading_now) else LOADING
         val waiting = s.retryAtMs?.takeIf { it > nowMs }
         val back = s.checkedBackToMs
         val block = s.checkedBackToBlock
+        val nextTry = waiting?.let { AppText(R.string.history_next_try, HomeFormat.time(it, nowMs, words = AppFormatWords.current)) }
         val detail = when {
-            waiting != null -> "$NEXT_TRY ${HomeFormat.time(waiting, nowMs)}"
-            back != null -> "Checked back to ${HomeFormat.day(back, nowMs)}"
-            block != null -> "Checked back to block ${"%,d".format(block)}"
-            else -> "Starting"
+            nextTry != null -> nextTry
+            back != null -> AppText(R.string.history_checked_back, HomeFormat.day(back, nowMs, words = AppFormatWords.current))
+            block != null -> AppText(R.string.history_checked_block, "%,d".format(block))
+            else -> AppText(R.string.history_starting)
         }
-        return Lines(title, detail, s.fraction)
+        return Lines(title, detail, s.fraction, nextTry)
     }
 
     fun footer(hasRows: Boolean, backfill: HistoryBackfill.State?, lines: Lines?, historyOn: Boolean): Boolean =
         hasRows && (lines != null || (backfill == null && historyOn))
 
-    const val LOADING = "Loading history"
-    const val EMPTY = "No activity yet."
-    const val UNAVAILABLE = HistoryFailure.UNAVAILABLE
-    const val TRY_AGAIN = "Try again"
+    val LOADING: String get() = AppText(R.string.history_loading)
+    val EMPTY: String get() = AppText(R.string.history_empty)
+    val UNAVAILABLE: String get() = AppText(R.string.history_unavailable)
+    val TRY_AGAIN: String get() = AppText(R.string.action_try_again)
 
     enum class Slot { NONE, BLANK, LOADING, EMPTY, UNAVAILABLE }
 

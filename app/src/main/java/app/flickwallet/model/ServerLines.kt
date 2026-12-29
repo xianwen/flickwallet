@@ -1,14 +1,14 @@
 package app.flickwallet.model
 
-import app.flickwallet.data.format.HomeFormat
+import app.flickwallet.R
 import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.PriceSourceStatus
 
-data class ServerLine(val host: String, val line: String, val pill: Pill?)
+data class ServerLine(val host: String, val role: PriceRole, val pairs: Set<PricePair>, val pill: Pill?)
+
+enum class PriceRole { IN_USE, IN_USE_FOR_SOME, BACKUP }
 
 object ServerLines {
-    fun ms(v: Long) = "$v ms"
-
     fun breakable(host: String) = host.replace("-", "‑").replace(".", ".​")
 
     fun priceName(id: String) = when (id) {
@@ -26,22 +26,16 @@ object ServerLines {
             val name = priceName(s.name)
             val used = inUse[s.name].orEmpty().toSet()
             val role = when {
-                used.isEmpty() -> "Backup"
-                used.containsAll(order.keys) -> "In use"
-                else -> "In use for " + used.sortedBy { it.ordinal }.joinToString(if (used.size > 2) ", " else " and ") { it.key }
+                used.isEmpty() -> PriceRole.BACKUP
+                used.containsAll(order.keys) -> PriceRole.IN_USE
+                else -> PriceRole.IN_USE_FOR_SOME
             }
-            when (s.ok) {
-                null -> ServerLine(name, role, null)
-                false -> {
-                    val e = s.lastError.orEmpty()
-                    when {
-                        e == "HTTP 429" -> ServerLine(name, role, Pill.RATE_LIMITED)
-                        e.isEmpty() || e.startsWith("no answer") -> ServerLine(name, "No answer", Pill.DOWN)
-                        else -> ServerLine(name, e.replaceFirstChar { it.uppercase() }, Pill.DOWN)
-                    }
-                }
-                true -> ServerLine(name, role + (s.latencyMs?.let { ", ${ms(it)}" } ?: ""), if (s.slow) Pill.SLOW else Pill.UP)
+            val pill = when (s.ok) {
+                null -> null
+                false -> if (s.lastError == "HTTP 429") Pill.RATE_LIMITED else Pill.DOWN
+                true -> if (s.slow) Pill.SLOW else Pill.UP
             }
+            ServerLine(name, role, used, pill)
         }
     }
 
@@ -55,16 +49,13 @@ object ServerLines {
         val byName = status.associateBy { it.name }
         return order.map { (pair, names) -> names.map { n -> if (byName[n]?.downPairs?.contains(pair) == true) Pill.DOWN else pills[n] } }
     }
-
-    fun pricesNote(status: List<PriceSourceStatus>, savedAtMs: Long?, clock: (Long) -> String = { HomeFormat.clock(it) }): String? =
-        if (status.isNotEmpty() && status.all { it.ok == false } && savedAtMs != null) "Using prices from ${clock(savedAtMs)}" else null
 }
 
 data class EndpointHealth(val issues: Int, val allDown: Boolean) {
     val text: String? get() = when (issues) {
         0 -> null
-        1 -> "1 issue"
-        else -> "$issues issues"
+        1 -> AppText(R.string.settings_one_issue)
+        else -> AppText(R.string.settings_issues, issues)
     }
 
     companion object {

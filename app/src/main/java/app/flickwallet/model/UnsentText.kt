@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import app.flickwallet.data.format.Money
 import app.flickwallet.data.format.Unsent
 import app.flickwallet.data.store.TxRow
@@ -7,17 +8,30 @@ import app.flickwallet.ui.Dir
 import app.flickwallet.ui.StepState
 
 object UnsentText {
-    const val DIDNT = "Didn't go through"
-    const val REPLACED = "Replaced"
-    const val SPEED_UP_DROPPED = "Speed up dropped"
+    val DIDNT: String get() = AppText(R.string.notmoved_title_didnt)
+    val REPLACED: String get() = AppText(R.string.notmoved_title_replaced)
+    val SPEED_UP_DROPPED: String get() = AppText(R.string.notmoved_title_speedup_dropped)
 
-    enum class Action(val label: String) {
-        SEND_AGAIN("Send again"),
-        VIEW_ACTIVITY("View activity"),
-        VIEW_OTHER("View other send"),
-        VIEW_ORIGINAL("View original send"),
-        VIEW_EARLIER("View earlier send"),
-        VIEW_NEWER("View newer send"),
+    enum class Title {
+        DIDNT, REPLACED, SPEED_UP_DROPPED;
+
+        val text: String get() = when (this) {
+            DIDNT -> UnsentText.DIDNT
+            REPLACED -> UnsentText.REPLACED
+            SPEED_UP_DROPPED -> UnsentText.SPEED_UP_DROPPED
+        }
+    }
+
+    enum class Action(@androidx.annotation.StringRes private val words: Int) {
+        SEND_AGAIN(R.string.detail_send_again),
+        VIEW_ACTIVITY(R.string.notmoved_view_activity),
+        VIEW_OTHER(R.string.notmoved_view_other),
+        VIEW_ORIGINAL(R.string.notmoved_view_original),
+        VIEW_EARLIER(R.string.notmoved_view_earlier),
+        VIEW_NEWER(R.string.notmoved_view_newer),
+        ;
+
+        val label: String get() = AppText(words)
     }
 
     data class Ui(
@@ -32,56 +46,59 @@ object UnsentText {
         val rowVerb: String,
         val rowStatus: String,
         val dir: Dir,
+        val didnt: Boolean = false,
     ) {
-        fun spokenAmount(amount: String): String = if (title == DIDNT) "$amount, didn't go through" else amount
+        fun spokenAmount(amount: String): String = if (didnt) AppText(R.string.notmoved_spoken_didnt, amount) else amount
     }
 
     fun of(row: TxRow, state: Unsent.State, speedUp: Boolean = state.samePayment, sendAgainAllowed: Boolean = true): Ui {
         val amount = Money.reviewWithUnit(row.amount, row.asset)
         val link = state.link
         fun ui(
-            title: String, explanation: String, lastStep: String, marker: StepState, sent: Action, detail: List<Action>,
+            title: Title, explanation: String, lastStep: String, marker: StepState, sent: Action, detail: List<Action>,
             rowVerb: String, rowStatus: String,
         ): Ui {
+            val didnt = title == Title.DIDNT
             val linked = { a: Action -> if (a == Action.SEND_AGAIN) sendAgainAllowed else a == Action.VIEW_ACTIVITY || link != null }
             return Ui(
-                title, explanation, lastStep, marker, state.stepAtMs,
+                title.text, explanation, lastStep, marker, state.stepAtMs,
                 if (linked(sent)) sent else Action.VIEW_ACTIVITY, detail.filter(linked), link, rowVerb, rowStatus,
                 if (marker == StepState.ENDED) Dir.ENDED else Dir.FAILED,
+                didnt = didnt,
             )
         }
         return when (state.kind) {
             Unsent.Kind.DROPPED -> ui(
-                DIDNT, "Ethereum dropped this send. Nothing left your wallet.", "Dropped", StepState.FAILED,
-                Action.SEND_AGAIN, listOf(Action.SEND_AGAIN), DIDNT, "Dropped",
+                Title.DIDNT, AppText(R.string.notmoved_dropped), AppText(R.string.notmoved_step_dropped), StepState.FAILED,
+                Action.SEND_AGAIN, listOf(Action.SEND_AGAIN), DIDNT, AppText(R.string.notmoved_step_dropped),
             )
             Unsent.Kind.DROPPED_EARLIER_WAITING -> if (speedUp) ui(
-                SPEED_UP_DROPPED, "Your original send is still waiting.", "Dropped", StepState.ENDED,
-                Action.VIEW_ORIGINAL, listOf(Action.VIEW_ORIGINAL), DIDNT, "Dropped",
+                Title.SPEED_UP_DROPPED, AppText(R.string.notmoved_original_waiting), AppText(R.string.notmoved_step_dropped), StepState.ENDED,
+                Action.VIEW_ORIGINAL, listOf(Action.VIEW_ORIGINAL), DIDNT, AppText(R.string.notmoved_step_dropped),
             ) else ui(
-                DIDNT, "Ethereum dropped this send. Your earlier send is waiting again.", "Dropped", StepState.FAILED,
-                Action.VIEW_EARLIER, listOf(Action.VIEW_EARLIER), DIDNT, "Dropped",
+                Title.DIDNT, AppText(R.string.notmoved_dropped_earlier), AppText(R.string.notmoved_step_dropped), StepState.FAILED,
+                Action.VIEW_EARLIER, listOf(Action.VIEW_EARLIER), DIDNT, AppText(R.string.notmoved_step_dropped),
             )
             Unsent.Kind.REPLACED_OTHER -> ui(
-                DIDNT, "Another transaction from this wallet confirmed first, so this $amount wasn't sent.",
-                "Another transaction confirmed", StepState.FAILED, Action.VIEW_ACTIVITY, emptyList(),
-                DIDNT, "Another transaction confirmed first",
+                Title.DIDNT, AppText(R.string.notmoved_other_tx, amount),
+                AppText(R.string.notmoved_step_other_tx), StepState.FAILED, Action.VIEW_ACTIVITY, emptyList(),
+                DIDNT, AppText(R.string.notmoved_row_other_tx),
             )
             Unsent.Kind.OWN_SAME_PAYMENT -> ui(
-                REPLACED, "Your other send went through, so this one won't. It cost nothing.", "Other send confirmed", StepState.ENDED,
-                Action.VIEW_OTHER, listOf(Action.VIEW_OTHER), REPLACED, "Your other send went through",
+                Title.REPLACED, AppText(R.string.notmoved_own_same), AppText(R.string.notmoved_step_other_confirmed), StepState.ENDED,
+                Action.VIEW_OTHER, listOf(Action.VIEW_OTHER), REPLACED, AppText(R.string.notmoved_row_own_same),
             )
             Unsent.Kind.OWN_DIFFERENT_PAYMENT -> ui(
-                DIDNT, "Your other send used its place and confirmed. This $amount wasn't sent.", "Other send confirmed", StepState.FAILED,
-                Action.SEND_AGAIN, listOf(Action.VIEW_OTHER, Action.SEND_AGAIN), DIDNT, "Your other send used its place",
+                Title.DIDNT, AppText(R.string.notmoved_own_different, amount), AppText(R.string.notmoved_step_other_confirmed), StepState.FAILED,
+                Action.SEND_AGAIN, listOf(Action.VIEW_OTHER, Action.SEND_AGAIN), DIDNT, AppText(R.string.notmoved_row_own_different),
             )
             Unsent.Kind.OWN_FAILED -> ui(
-                DIDNT, "Your other send took its place but failed. This one cost nothing.", "Other send failed", StepState.FAILED,
-                Action.VIEW_OTHER, listOf(Action.VIEW_OTHER), DIDNT, "Your other send failed",
+                Title.DIDNT, AppText(R.string.notmoved_own_failed), AppText(R.string.notmoved_step_other_failed), StepState.FAILED,
+                Action.VIEW_OTHER, listOf(Action.VIEW_OTHER), DIDNT, AppText(R.string.notmoved_row_own_failed),
             )
             Unsent.Kind.SUPERSEDED -> ui(
-                REPLACED, "Your newer send took its place. Only one of the two can go through.", "Newer send took its place", StepState.ENDED,
-                Action.VIEW_NEWER, listOf(Action.VIEW_NEWER), REPLACED, "Your newer send took its place",
+                Title.REPLACED, AppText(R.string.notmoved_superseded), AppText(R.string.notmoved_step_superseded), StepState.ENDED,
+                Action.VIEW_NEWER, listOf(Action.VIEW_NEWER), REPLACED, AppText(R.string.notmoved_row_superseded),
             )
         }
     }

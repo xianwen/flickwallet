@@ -43,7 +43,11 @@ class AssetPrefs(private val store: Store, private val activeId: () -> Long) {
                         "SELECT mode, custom_order, hidden FROM asset_sort WHERE wallet_id = ? ORDER BY rowid DESC LIMIT 1",
                         arrayOf(id.toString()),
                     ).use { c -> if (c.moveToFirst()) parse(c.getString(0), c.str(1), c.str(2)) else null }
-                    if (active != null) read(db).let { now -> save(db, active.copy(shown = now.shown, hideSmall = now.hideSmall)) }
+                    val now = stored(db)
+                    when {
+                        active != null -> save(db, active.copy(shown = now?.shown.orEmpty(), hideSmall = now?.hideSmall ?: false, showZero = now?.showZero ?: false))
+                        now == null -> save(db, AssetSort.Pref.DEFAULT)
+                    }
                     db.delete("asset_sort", null, null)
                 }
             }
@@ -51,9 +55,11 @@ class AssetPrefs(private val store: Store, private val activeId: () -> Long) {
         }
     }
 
-    private fun read(db: SQLiteDatabase): AssetSort.Pref =
-        db.rawQuery("SELECT mode, custom_order, hidden, shown, hide_small FROM asset_pref WHERE id = 1", null).use { c ->
-            if (!c.moveToFirst()) AssetSort.Pref.DEFAULT else AssetSort.Pref.parse(c.getString(0), c.str(1), c.str(2), c.str(3), c.getInt(4) != 0)
+    private fun read(db: SQLiteDatabase): AssetSort.Pref = stored(db) ?: AssetSort.Pref.FIRST_RUN
+
+    private fun stored(db: SQLiteDatabase): AssetSort.Pref? =
+        db.rawQuery("SELECT mode, custom_order, hidden, shown, hide_small, show_zero FROM asset_pref WHERE id = 1", null).use { c ->
+            if (!c.moveToFirst()) null else AssetSort.Pref.parse(c.getString(0), c.str(1), c.str(2), c.str(3), c.getInt(4) != 0, c.getInt(5) != 0)
         }
 
     private fun parse(mode: String, custom: String?, hidden: String?) = AssetSort.Pref.parse(mode, custom, hidden)
@@ -70,6 +76,7 @@ class AssetPrefs(private val store: Store, private val activeId: () -> Long) {
                 put("hidden", AssetSort.FIXED.filter { it.token in pref.hidden }.joinToString(",") { it.name })
                 put("shown", AssetSort.FIXED.filter { it in pref.shown }.joinToString(",") { it.name })
                 put("hide_small", if (pref.hideSmall) 1 else 0)
+                put("show_zero", if (pref.showZero) 1 else 0)
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )

@@ -58,6 +58,7 @@ class SolanaSync(
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (failed == null) failed = e }
         }
+        try { history.retrySkips(repo) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         failed?.let { throw it }
         return maxOf(previous, read.slot)
     }

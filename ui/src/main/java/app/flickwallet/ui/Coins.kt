@@ -115,6 +115,7 @@ fun CoinIcon(symbol: String, dir: Dir? = null, size: Dp = 40.dp, ring: Color = L
 
 @Composable
 fun RoundAction(label: String, icon: ImageVector, onClick: () -> Unit, primary: Boolean = false, enabled: Boolean = true, disabledReason: String? = null, iconSize: androidx.compose.ui.unit.Dp? = null) {
+    val words = LocalUiWords.current
     val c = colors
     val bg = if (primary && enabled) c.accent else c.mutedBg
     val fg = when {
@@ -125,7 +126,7 @@ fun RoundAction(label: String, icon: ImageVector, onClick: () -> Unit, primary: 
     Column(
         Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { if (!enabled && disabledReason != null) stateDescription = "Disabled. $disabledReason" }
+            .semantics { if (!enabled && disabledReason != null) stateDescription = words.disabled(disabledReason) }
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -156,6 +157,7 @@ fun TxRow(
     spam: Boolean = false,
     whoSaid: String = who,
 ) {
+    val words = LocalUiWords.current
     val c = colors
     val stack = LocalConfiguration.current.fontScale >= 1.5f
     val amountColor = when {
@@ -163,7 +165,7 @@ fun TxRow(
         received -> c.inGreen
         else -> c.ink
     }
-    val said = listOfNotNull(verb, spokenAmount(amount), usd?.takeIf { it != DASH }?.let(::spokenAmount), if (ownName != null) "$whoSaid, your wallet, $ownName" else if (spam) whoSaid.lowercase() else whoSaid.ifEmpty { null }, time.ifEmpty { null }, status).joinToString(", ")
+    val said = listOfNotNull(verb, spokenAmount(amount, words), usd?.takeIf { it != DASH }?.let { spokenAmount(it, words) }, if (ownName != null) LocalUiWords.current.whoYourWallet(whoSaid, ownName) else if (spam) whoSaid.lowercase() else whoSaid.ifEmpty { null }, time.ifEmpty { null }, status).joinToString(", ")
     val pending = dir == Dir.PENDING
     val verbLine = androidx.compose.ui.text.buildAnnotatedString {
         pushStyle(androidx.compose.ui.text.SpanStyle(color = verbColor)); append(verb); pop()
@@ -177,7 +179,7 @@ fun TxRow(
         if (ownName == null) {
             val color = if (spam) c.warn else c.ink2
             if (stack) Txt(who, T.meta, color, m)
-            else androidx.compose.foundation.text.BasicText(who, m, style = T.meta.copy(color = color), softWrap = false, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            else AddressText(who, T.meta, color, m, maxLines = 1, softWrap = false)
         } else {
             val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             Row(m, verticalAlignment = if (stack) Alignment.Top else Alignment.CenterVertically) {

@@ -1,7 +1,6 @@
 package app.flickwallet.data.chain.solana
 
 import java.math.BigInteger
-import app.flickwallet.data.format.Money
 import kotlinx.coroutines.*
 import app.flickwallet.core.*
 import app.flickwallet.data.json.*
@@ -57,18 +56,18 @@ suspend fun SolanaClient.quote(
     val sender = source.await()
     if (!sender.system) {
         target.cancel(); latest.cancel(); samples.cancel()
-        return@coroutineScope PlanResult.Refused("This account cannot send on Solana.")
+        return@coroutineScope PlanResult.Refused(SendRefusal.Solana.CannotSend)
     }
-    val recipient = target.await() ?: return@coroutineScope PlanResult.Refused("This is not a Solana address.")
+    val recipient = target.await() ?: return@coroutineScope PlanResult.Refused(SendRefusal.Solana.NotASolanaAddress)
     val b = sender.balances
-    if (asset in sender.frozen) return@coroutineScope PlanResult.Refused("Your ${asset.symbol} account is frozen.")
-    if (asset in recipient.frozen) return@coroutineScope PlanResult.Refused("Recipient’s ${asset.symbol} account is frozen.")
-    if (asset !in b || asset !in recipient.balances) return@coroutineScope PlanResult.Refused("Invalid ${asset.symbol} account.")
+    if (asset in sender.frozen) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.FrozenOwn(asset))
+    if (asset in recipient.frozen) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.FrozenRecipient(asset))
+    if (asset !in b || asset !in recipient.balances) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.InvalidAccount(asset))
     val token = net.mints[asset]
     val create = token != null && asset in recipient.missing
     val rent = if (create) call("getMinimumBalanceForRentExemption", JsonValue.Num("165"), confirmed).number().toBigInteger() else BigInteger.ZERO
     val amount = requested ?: b.getValue(asset)
-    if (amount.signum() <= 0 || (token != null && amount > b.getValue(asset))) return@coroutineScope PlanResult.Refused("Not enough ${asset.symbol}.")
+    if (amount.signum() <= 0 || (token != null && amount > b.getValue(asset))) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.NotEnough(asset))
     val block = latest.await()
     val instruction = CorePlan.Solana(from, to, amount.longValueExact(), token, create, block["blockhash"].string,
         if (create) 100_000 else if (token != null) 35_000 else 5_000, samples.await())
@@ -81,19 +80,18 @@ suspend fun SolanaClient.quote(
     val spendable = sol - networkFee - rent
     val send = if (requested == null && token == null) spendable else amount
     if (token == null && (send.signum() <= 0 || send > spendable))
-        return@coroutineScope PlanResult.Refused("Not enough SOL for this amount and the fee.")
-    if (sol < networkFee) return@coroutineScope PlanResult.Refused("Not enough SOL for the fee.")
+        return@coroutineScope PlanResult.Refused(SendRefusal.Solana.NotEnoughSolForAmountAndFee)
+    if (sol < networkFee) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.NotEnoughSolForFee)
     if (spendable.signum() < 0)
-        return@coroutineScope PlanResult.Refused("Not enough SOL for account setup.", setupCost = rent)
+        return@coroutineScope PlanResult.Refused(SendRefusal.Solana.NotEnoughSolForSetup, setupCost = rent)
     val left = if (token == null) spendable - send else spendable
     val newWallet = token == null && recipient.balances.getValue(AssetId.SOL).signum() == 0
     if (newWallet || left.signum() > 0) {
         val minimum = call("getMinimumBalanceForRentExemption", JsonValue.Num("0"), confirmed).number().toBigInteger()
         require(minimum.signum() > 0)
-        val cost = Money.solCost(minimum).replace(" ", Money.NBSP)
-        if (newWallet && send < minimum) return@coroutineScope PlanResult.Refused("A new address needs at least $cost.")
+        if (newWallet && send < minimum) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.NewAddressMinimum(minimum))
         if (left.signum() > 0 && left < minimum) {
-            return@coroutineScope PlanResult.Refused(if (token == null) "Leave $cost or use Max." else "Not enough SOL. $cost must stay.")
+            return@coroutineScope PlanResult.Refused(if (token == null) SendRefusal.Solana.Leave(minimum) else SendRefusal.Solana.MustStay(minimum))
         }
     }
     val final = instruction.copy(amount = send.longValueExact())
@@ -101,10 +99,10 @@ suspend fun SolanaClient.quote(
     val raw = byteArrayOf(1) + ByteArray(64) + message(final)
     val simulation = call("simulateTransaction", raw.base64(), jObj("encoding" to jStr("base64"),
         "commitment" to jStr("confirmed"), "sigVerify" to jBool(false)))["value"]
-    if (simulation.obj["err"] != JsonValue.Null) return@coroutineScope PlanResult.Refused("Transfer unavailable.", retryable = true)
+    if (simulation.obj["err"] != JsonValue.Null) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.TransferUnavailable, retryable = true)
     val height = block["lastValidBlockHeight"].number()
     noteHeight(call("getBlockHeight", confirmed).number())
-    if (height - knownHeight < 100) return@coroutineScope PlanResult.Refused("Refresh fee.", retryable = true)
+    if (height - knownHeight < 100) return@coroutineScope PlanResult.Refused(SendRefusal.Solana.RefreshFee, retryable = true)
     PlanResult.Ok(SolanaSendPlan(id, index, net.network, asset, final, networkFee, rent, height, start))
 }
 
@@ -136,12 +134,16 @@ internal fun SolanaClient.own(repo: WalletRepository) = OwnSends(repo, object : 
     override suspend fun sendTo(provider: Unit, tx: CheckedTx): OwnSends.Answer? = null
 }, Clock.System::nowMs)
 
-class SolanaSendAdapter(private val client: SolanaClient, private val repo: WalletRepository) : SendAdapter<SolanaSendPlan> {
+class SolanaSendAdapter(
+    private val client: SolanaClient,
+    private val repo: WalletRepository,
+    private val clock: Clock = Clock.System,
+) : SendAdapter<SolanaSendPlan> {
     override val chain = ChainKind.SOLANA
     private val own = client.own(repo)
     override fun knownHead() = client.knownHeight
     override fun stillValid(plan: SolanaSendPlan, nowMs: Long) =
-        plan.lastHeight > knownHead() && Clock.System.monoMs() - plan.quotedAt in 0..35_000
+        plan.lastHeight > knownHead() && clock.monoMs() - plan.quotedAt in 0..35_000
     override suspend fun signAndStore(secret: WalletSecret, plan: SolanaSendPlan, nowMs: Long): Signed {
         require(plan.walletId == repo.walletId && plan.network == client.net.network && plan.from == repo.address)
         require(plan.asset.chain == chain && client.net.mints[plan.asset] == plan.core().mint)

@@ -122,6 +122,8 @@ class PagedHistoryPass(private val clock: Clock) {
                         currentCoroutineContext().ensureActive()
                         if (turn?.current?.invoke() != false) throw e
                         return
+                    } catch (e: Exception) {
+                        FirstResult.Failed.from(e)
                     }
                     when (r) {
                         FirstResult.Done -> {

@@ -27,12 +27,25 @@ class Startup(
     val hasWallet: Boolean,
     val lockTimeout: LockTimeout,
     val keysPending: Boolean = true,
-)
+) {
+    companion object {
+        const val GEN = 0L
+    }
+}
 
 class FlickApp : Store.Launch.Root(), DueHost {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var _model: AppModel? = null
     val model: AppModel get() = Start.current(this)
+
+    fun republishNames() {
+        _model?.republishNames()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        republishNames()
+    }
 
     internal class Start private constructor(val app: FlickApp) {
         val database = lazy { app.startStore() }
@@ -44,8 +57,9 @@ class FlickApp : Store.Launch.Root(), DueHost {
         }
     }
 
-    fun resetModelForTest() {
+    fun resetModelForTest(wipe: Boolean = false, keepPrefs: Boolean = false) {
         synchronized(this) {
+            startupThread.join()
             _model?.let { m ->
                 val w = m.stopWork()
                 try { awaitStoppedForTest(w, 5_000) } finally {
@@ -54,20 +68,36 @@ class FlickApp : Store.Launch.Root(), DueHost {
                 }
             }
             _model = null
+            if (wipe) {
+                resetStepHook?.invoke("wiping")
+                wipeForTest(keepPrefs)
+            }
             startup = null
             startupThread = Thread({
+                resetStepHook?.invoke("reading")
                 val dir = noBackupFilesDir
                 val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 val active = ActiveWallet.read(prefs)
                 startup = Startup(
                     snapshot = SnapshotFile(dir, active).read(),
-                hasWallet = KeyVault.exists(dir, active) || KeyVault.storedIds(dir).isNotEmpty(),
+                hasWallet = app.flickwallet.core.security.SecretWipe.hasStored(dir, active),
                     lockTimeout = LockTimeout.read(prefs),
                     keysPending = ChainReady.pending(prefs) ||
                         !prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false),
                 )
             }, "flick-startup-test").apply { start() }
+            startupThread.join()
         }
+    }
+
+    @Volatile internal var resetStepHook: ((String) -> Unit)? = null
+
+    private fun wipeForTest(keepPrefs: Boolean) {
+        deleteDatabase("flick.db")
+        check(!getDatabasePath("flick.db").exists()) { "the database is still there after the wipe" }
+        noBackupFilesDir.listFiles()?.forEach { it.deleteRecursively() }
+        check(noBackupFilesDir.listFiles().isNullOrEmpty()) { "no_backup still holds ${noBackupFilesDir.listFiles()?.size} entries after the wipe" }
+        if (!keepPrefs) check(getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()) { "the preferences were not cleared" }
     }
 
     private fun awaitStoppedForTest(job: kotlinx.coroutines.Job, timeoutMs: Long) {
@@ -98,18 +128,20 @@ class FlickApp : Store.Launch.Root(), DueHost {
     override fun onCreate() {
         super.onCreate()
         app.flickwallet.model.AppText.install(this)
+        app.flickwallet.model.GeneratedNames.install(this)
         if (BuildConfig.DEBUG) {
             val policy = StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog()
             StrictMode.setThreadPolicy((if (strictModeDies()) policy.penaltyDeath() else policy).build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
         }
+        app.flickwallet.diag.Diagnostics.install(this)
         startupThread = Thread({
             val dir = noBackupFilesDir
             val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val active = ActiveWallet.read(prefs)
             startup = Startup(
                 snapshot = SnapshotFile(dir, active).read(),
-                hasWallet = KeyVault.exists(dir, active) || KeyVault.storedIds(dir).isNotEmpty(),
+                hasWallet = app.flickwallet.core.security.SecretWipe.hasStored(dir, active),
                 lockTimeout = LockTimeout.read(prefs),
                     keysPending = ChainReady.pending(prefs) ||
                         !prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false),
@@ -170,7 +202,16 @@ class FlickApp : Store.Launch.Root(), DueHost {
 
     override val dueWork: DueWork = object : DueWork {
         override suspend fun runPendingCheck(): Boolean = model.pendingCheck()
-        override suspend fun runSyncRound() = model.syncRound()
+        override suspend fun runSyncRound() {
+            if (app.flickwallet.data.diag.Diag.on) app.flickwallet.data.diag.Diag.trace("job wake kind=sync")
+            try {
+                model.syncRound()
+                if (app.flickwallet.data.diag.Diag.on) app.flickwallet.data.diag.Diag.trace("job end kind=sync result=ok")
+            } catch (e: Throwable) {
+                if (app.flickwallet.data.diag.Diag.on) app.flickwallet.data.diag.Diag.trace("job end kind=sync result=${e.javaClass.simpleName}")
+                throw e
+            }
+        }
         override suspend fun runHistoryStep(maxMs: Long): Boolean = model.historyStep(maxMs, fromJob = true)
     }
 

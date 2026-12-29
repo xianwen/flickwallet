@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.model.AppFormatWords
+import app.flickwallet.model.UsdText
 import app.flickwallet.model.SendWords
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
@@ -84,8 +86,8 @@ import app.flickwallet.ui.StepRow
 import app.flickwallet.ui.StepState
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
-import app.flickwallet.ui.speaksAmount
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.speaksAmount
+import app.flickwallet.model.spokenAmount
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.fieldBox
 import app.flickwallet.ui.shortAddress
@@ -189,12 +191,12 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
     ) {
         val la = match?.let { m ->
             val known = f.known(m)
-            val day = known?.lastAt?.takeIf { it > 0 }?.let { HomeFormat.day(it, System.currentTimeMillis()) }
+            val day = known?.lastAt?.takeIf { it > 0 }?.let { HomeFormat.day(it, System.currentTimeMillis(), words = AppFormatWords.current) }
             ReviewLookAlike(to, m, f.from.address, if (known?.sentTo == true) setOf(m) else emptySet(), ChainKind.ETH, day) { a -> f.ownWalletName(a) }
         }
         Section {
             Txt(Money.reviewWithUnit(amt, f.asset), T.big)
-            f.usd(amt, f.asset)?.let { Money.usd(it).let { u -> Txt(u, T.body, colors.ink2, Modifier.speaksAmount(u)) } }
+            f.usd(amt, f.asset)?.let { UsdText.usd(it).let { u -> Txt(u, T.body, colors.ink2, Modifier.speaksAmount(u)) } }
             Gap(24.dp)
             LookAlikeNote(la)
         }
@@ -293,7 +295,7 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
     val reviewed = f.reviewed
     val o = f.option
     LaunchedEffect(Unit) { f.keepFresh() }
-    fun fee(wei: BigInteger): String = Money.feeEth(wei).replace(' ', ' ') + (f.usd(wei, AssetId.ETH)?.let { " (${Money.usd(it)})" } ?: "")
+    fun fee(wei: BigInteger): String = Money.feeEth(wei).replace(' ', ' ') + (f.usd(wei, AssetId.ETH)?.let { " (${UsdText.usd(it)})" } ?: "")
     val went = res is SpeedUpQuote.Done
     val loading = res == null || (q == null && f.quoting && res !is SpeedUpQuote.Unavailable)
     val blocked: String? = when (res) {
@@ -358,7 +360,7 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
         Section {
             f.fromWallet?.let { FromBlock(it.name, it.address, f.fromWalletName); Gap(16.dp) }
             Txt(Money.reviewWithUnit(amt, f.asset), T.big)
-            f.usd(amt, f.asset)?.let { Txt(Money.usd(it), T.body, colors.ink2) }
+            f.usd(amt, f.asset)?.let { Txt(UsdText.usd(it), T.body, colors.ink2) }
             Gap(16.dp)
             Divider(0.dp)
         }
@@ -501,8 +503,9 @@ fun OutcomeScreen(
             val big = Money.reviewWithUnit(amt, asset)
             if (u != null) Txt(big, T.big, colors.ink2, Modifier.semantics { contentDescription = u.spokenAmount(spokenAmount(big)) }, speak = false) else Txt(big, T.big)
             val usd = f.usd(amt, asset)
-            val toLine = if (usd != null) stringResource(R.string.outcome_amount_to, Money.usd(usd), shortAddress(to)) else stringResource(R.string.outcome_to, shortAddress(to))
-            val toSaid = if (usd != null) stringResource(R.string.outcome_amount_to, spokenAmount(Money.usd(usd)), spokenShortAddress(to)) else stringResource(R.string.outcome_to, spokenShortAddress(to))
+            val toLine = if (usd != null) stringResource(R.string.outcome_amount_to, UsdText.usd(usd), shortAddress(to)) else stringResource(R.string.outcome_to, shortAddress(to))
+            val uiWords = app.flickwallet.ui.LocalUiWords.current
+            val toSaid = if (usd != null) stringResource(R.string.outcome_amount_to, spokenAmount(UsdText.usd(usd)), spokenShortAddress(to, uiWords)) else stringResource(R.string.outcome_to, spokenShortAddress(to, uiWords))
             val ownTo = f.ownWalletAt(to)
             val ownSaid = ownTo?.let { stringResource(R.string.outcome_to_own_wallet, toSaid, it.name) }
             if (ownTo == null) {
@@ -521,7 +524,7 @@ fun OutcomeScreen(
             }
             Gap(16.dp)
         }
-        val signedT = HomeFormat.timeAlone(f.signedAtMs, now)
+        val signedT = HomeFormat.timeAlone(f.signedAtMs, now, words = AppFormatWords.current)
         val signed = stringResource(R.string.step_signed)
         val waiting = stringResource(R.string.step_waiting)
         val stopped = stringResource(if (f.stoppedHere) R.string.step_stopped_here else R.string.step_rejected_eth)
@@ -569,10 +572,10 @@ fun OutcomeScreen(
             }
             Phase.SENT, Phase.UNSENT -> {
                 StepRow(signed, StepState.DONE, signedT)
-                StepRow(f.sentStep, StepState.DONE, f.sentAtMs.takeIf { it > 0 }?.let { HomeFormat.timeAlone(it, now) })
+                StepRow(f.sentStep, StepState.DONE, f.sentAtMs.takeIf { it > 0 }?.let { HomeFormat.timeAlone(it, now, words = AppFormatWords.current) })
                 when {
-                    u != null -> StepRow(u.lastStep, u.marker, HomeFormat.timeAlone(u.stepAtMs, now))
-                    confirmedAtMs != null -> StepRow(stringResource(R.string.step_confirmed, HomeFormat.time(confirmedAtMs, now)), StepState.DONE)
+                    u != null -> StepRow(u.lastStep, u.marker, HomeFormat.timeAlone(u.stepAtMs, now, words = AppFormatWords.current))
+                    confirmedAtMs != null -> StepRow(stringResource(R.string.step_confirmed, HomeFormat.time(confirmedAtMs, now, words = AppFormatWords.current)), StepState.DONE)
                     else -> StepRow(waiting, StepState.ACTIVE)
                 }
                 f.hash?.let { h ->

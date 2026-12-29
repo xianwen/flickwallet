@@ -1,5 +1,7 @@
 package app.flickwallet.model
 
+import app.flickwallet.core.security.KeystoreAliases
+import app.flickwallet.core.security.SecretWipe
 import android.content.SharedPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -7,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,8 +25,10 @@ import app.flickwallet.data.store.WalletRules
 
 import app.flickwallet.data.store.Counterparty
 import app.flickwallet.data.store.WalletEntry
+import app.flickwallet.data.snapshot.UiSnapshot
 import app.flickwallet.data.store.WalletGroup
 import app.flickwallet.data.store.WalletGroups
+import app.flickwallet.data.store.WalletRows
 import app.flickwallet.data.store.Wallets
 import app.flickwallet.notify.TxNotifier
 private const val RECOVER_SCAN = 256
@@ -79,14 +84,47 @@ internal class AccountSession(
 
     @Volatile internal var vaultIds: Map<Long, Long> = emptyMap()
 
-    internal val groupNames = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    internal val groupNames = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
     internal suspend fun regroup() = withContext(Dispatchers.IO) {
-        runCatching { groups.ensureGroups(hasVaultFile = { KeyVault.exists(noBackupDir, it) }, names = groupNames.toMap()) }
+        runCatching { groups.ensureGroups(hasVaultFile = { KeyVault.exists(noBackupDir, it) }, numbers = groupNames.toMap()) }
         runCatching { vaultIds = groups.vaultMap() }
     }
 
     internal val noBackupDir: java.io.File by lazy { app.noBackupFilesDir }
+
+    internal suspend fun retryWipes() = withContext(Dispatchers.IO) {
+        try {
+            for (e in wipe.pending().entries) {
+                try {
+                    val done = when {
+                        e.committed -> e
+                        wipeCommitted(e.owner) -> wipe.markCommitted(e)
+                        else -> null
+                    }
+                    if (done != null) wipe.finish(done, aliasesToo = true) else wipe.drop(e)
+                } catch (c: kotlinx.coroutines.CancellationException) {
+                    throw c
+                } catch (x: Exception) {
+                    android.util.Log.w("FlickWipe", "start: record not settled (${x.javaClass.simpleName})")
+                }
+            }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (x: Exception) {
+            android.util.Log.w("FlickWipe", "start: records not read (${x.javaClass.simpleName})")
+        }
+    }
+
+    private suspend fun wipeCommitted(owner: SecretWipe.Owner): Boolean = when (owner) {
+        is SecretWipe.Owner.Vault -> groups.rowsGone(listOf(owner.vaultId, owner.accountId), listOf(owner.vaultId))
+        is SecretWipe.Owner.Wallet -> groups.rowsGone(listOf(owner.id), listOf(owner.id))
+        is SecretWipe.Owner.Store -> groups.wipeToken() != owner.token
+    }
+
+    internal val wipe: SecretWipe by lazy {
+        SecretWipe(noBackupDir, KeystoreAliases(), log = { android.util.Log.w("FlickWipe", it) })
+    }
 
     val vault: KeyVault get() = vaultFor(activeId)
     internal fun snapshotFor(id: Long) = SnapshotFile(noBackupDir, id)
@@ -99,17 +137,60 @@ internal class AccountSession(
     internal val _walletList = MutableStateFlow<List<WalletEntry>>(emptyList())
     val walletList: StateFlow<List<WalletEntry>> = _walletList
 
+    private val _walletGroups = MutableStateFlow<List<WalletGroup>>(emptyList())
+    val walletGroups: StateFlow<List<WalletGroup>> = _walletGroups
+
     private val listLock = Any()
 
     private var listAt = -1L
 
-    internal fun publishList(rows: List<WalletEntry>, at: Long? = null) = synchronized(listLock) {
+    internal fun publishList(rows: List<WalletEntry>, at: Long? = null, groups: List<WalletGroup>? = null) = synchronized(listLock) {
         if (at != null) {
             if (at < listAt) return@synchronized
             listAt = at
         }
+        if (groups != null) _walletGroups.value = groups
         _walletList.value = if (removedIds.isEmpty()) rows else rows.filter { it.id !in removedIds }
     }
+
+    private var lastRead: WalletRows? = null
+
+    private var gen = 0L
+
+    private val _shownGen = MutableStateFlow(0L)
+
+    internal val shownGen: StateFlow<Long> = _shownGen
+
+    private var hold: WipeHold? = null
+
+    internal class WipeHold(val read: WalletRows?, val list: List<WalletEntry>, val groups: List<WalletGroup>)
+
+    internal fun publish(rows: WalletRows): Boolean = synchronized(listLock) {
+        if (hold != null || rows.gen < gen) return@synchronized false
+        publishList(rows.list.map(GeneratedNames::of), rows.at, rows.groups.map(GeneratedNames::of))
+        (listAt == rows.at).also { took -> if (took) { gen = rows.gen; _shownGen.value = gen; lastRead = rows } }
+    }
+
+    internal fun republish() {
+        if (synchronized(listLock) { lastRead?.let { publish(it) } } != true) return
+        _wallet.value?.let { w -> _walletList.value.firstOrNull { it.id == w.id }?.let { e -> if (e.name != w.name) _wallet.value = w.copy(name = e.name) } }
+    }
+
+    internal fun publishWiped(): WipeHold = synchronized(listLock) {
+        WipeHold(lastRead, _walletList.value, _walletGroups.value).also {
+            hold = it
+            lastRead = null
+            publishList(emptyList(), groups = emptyList())
+        }
+    }
+
+    internal fun wipeRolledBack(h: WipeHold): Unit = synchronized(listLock) {
+        hold = null
+        val read = h.read
+        if (read == null || !publish(read)) publishList(h.list, groups = h.groups)
+    }
+
+    internal suspend fun reloadList(): Boolean = publish(wallets.listAt())
 
     internal fun markRemoved(ids: Collection<Long>) = synchronized(listLock) {
         removedIds += ids
@@ -122,60 +203,251 @@ internal class AccountSession(
         repos.remove(id)
     }
 
-    suspend fun loadList() {
-        runCatching { recoverWallets() }
-        dropHalfSaved()
+    private val _listUnavailable = MutableStateFlow(false)
+    val listUnavailable: StateFlow<Boolean> = _listUnavailable
+
+    @Volatile internal var listHook: (suspend (attempt: Int) -> Unit)? = null
+
+    private val _listRetrying = MutableStateFlow(false)
+    val listRetrying: StateFlow<Boolean> = _listRetrying
+
+    private val loadLock = kotlinx.coroutines.sync.Mutex()
+
+    enum class Load { OPENED, EMPTY, UNAVAILABLE }
+
+    suspend fun loadList(): Load = loadLock.withLock {
+        if (_listUnavailable.value) return@withLock Load.UNAVAILABLE
+        recovered().exceptionOrNull()?.let { e ->
+            recoveryPending = true
+            unavailable(e)
+            return@withLock Load.UNAVAILABLE
+        }
+        val rows = readList(tries = 2) ?: return@withLock Load.UNAVAILABLE
         regroup()
-        val list = wallets.list()
-        publishList(list)
-        val saved = ActiveWallet.read(prefs)
-        val entry = list.firstOrNull { it.id == saved } ?: list.firstOrNull()
-        _wallet.value = entry?.let(::infoOf)
-        if (entry != null && entry.id != saved) ActiveWallet.write(prefs, entry.id, null)
+        if (!openList(rows)) return@withLock Load.UNAVAILABLE
+        dropHalfSaved()
+        if (rows.list.isEmpty()) Load.EMPTY else Load.OPENED
     }
 
+    fun claimRetry(): Boolean = _listUnavailable.value && _listRetrying.compareAndSet(false, true)
+
+    fun releaseRetry() {
+        _listRetrying.value = false
+    }
+
+    enum class Retry { OPENED, FAILED, NOT_NEEDED }
+
+    suspend fun retryList(): Retry = loadLock.withLock {
+        if (!_listUnavailable.value) return@withLock Retry.NOT_NEEDED
+        if (recoveryPending && recovered().isFailure) return@withLock Retry.FAILED
+        val rows = readList(tries = 1) ?: return@withLock Retry.FAILED
+        regroup()
+        if (!openList(rows)) return@withLock Retry.FAILED
+        Retry.OPENED
+    }
+
+    suspend fun publishRecovered(open: suspend (WalletRows) -> Unit) = loadLock.withLock {
+        if (_listUnavailable.value) return@withLock
+        val rows = try {
+            listHook?.invoke(1)
+            wallets.listAt()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("FlickList", "wallet list: not read after the unlock (${e.javaClass.simpleName}); kept as shown")
+            return@withLock
+        }
+        if (publish(rows)) open(rows)
+    }
+
+    internal suspend fun <T> readOrUnavailable(read: suspend () -> T): T? = try {
+        read()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        unavailable(e)
+        null
+    }
+
+    private suspend fun readList(tries: Int): WalletRows? {
+        for (attempt in 1..tries) {
+            try {
+                listHook?.invoke(attempt)
+                return wallets.listAt()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt == tries) unavailable(e)
+            }
+        }
+        return null
+    }
+
+    private fun unavailable(e: Throwable) {
+        if (_wallet.value != null) {
+            android.util.Log.w("FlickList", "wallet list: not read again (${e.javaClass.simpleName}); kept as shown")
+            return
+        }
+        android.util.Log.w("FlickList", "wallet list: not read (${e.javaClass.simpleName}); shown as unavailable")
+        _listUnavailable.value = true
+    }
+
+    private fun openList(rows: WalletRows): Boolean {
+        if (!publish(rows)) return false
+        val list = rows.list
+        val saved = ActiveWallet.read(prefs)
+        val entry = list.firstOrNull { it.id == saved } ?: list.firstOrNull()
+        if (entry == null) _wallet.value = null else if (activate(entry) == null) return false
+        _listUnavailable.value = false
+        if (entry != null && entry.id != saved) ActiveWallet.write(prefs, entry.id, null)
+        return true
+    }
+
+    internal fun shown(e: WalletEntry): WalletEntry? = synchronized(listLock) {
+        if (e.gen != gen) null else _walletList.value.firstOrNull { it.id == e.id && it.address == e.address }
+    }
+
+    internal fun activate(e: WalletEntry, before: (WalletEntry, WalletInfo) -> Unit = { _, _ -> }): WalletInfo? =
+        whileShown(e) { cur ->
+            infoOf(cur).also { info ->
+                before(cur, info)
+                _wallet.value = info
+            }
+        }
+
+    internal fun <T : Any> whileShown(e: WalletEntry, block: (WalletEntry) -> T): T? = synchronized(listLock) {
+        shown(e)?.let(block)
+    }
+
+    internal fun <T> ifShown(id: Long, gen: Long, block: () -> T): T? = synchronized(listLock) {
+        if (gen == this.gen && _walletList.value.any { it.id == id }) block() else null
+    }
+
+    private val snapshotLock = Any()
+
+    internal fun saveSnapshot(id: Long, gen: Long, snap: UiSnapshot): Boolean = synchronized(snapshotLock) {
+        if (ifShown(id, gen) { true } != true) return@synchronized false
+        snapshotFor(id).write(snap)
+        true
+    }.also { snapshotSaveDoneForTest?.invoke(id, gen, it) }
+
+    @Volatile internal var snapshotSaveDoneForTest: ((id: Long, gen: Long, saved: Boolean) -> Unit)? = null
+
+    internal fun deleteSnapshot(id: Long) = synchronized(snapshotLock) { snapshotFor(id).delete() }
+
     internal fun infoOf(e: WalletEntry) =
-        WalletInfo(e.accountIndex ?: 0, e.address!!, e.id, e.name, e.phraseId).also { repoFor(e.id, e.address) }
+        WalletInfo(e.accountIndex ?: 0, e.address!!, e.id, GeneratedNames.of(e).name, e.phraseId, e.gen).also { repoFor(e.id, e.address) }
 
     private var listWatch: Job? = null
 
-    internal fun watchWalletList() {
+    private val watchLock = Any()
+
+    internal val listWatching: Boolean get() = listWatch?.isActive == true
+
+    internal fun watchWalletList(): Unit = synchronized(watchLock) {
         if (listWatch?.isActive == true) return
         listWatch = scope.launch {
-            wallets.observeAt().collect { (at, list) ->
+            wallets.observeAt().catch { e ->
+                if (e is kotlinx.coroutines.CancellationException || e !is Exception) throw e
+                unavailable(e)
+            }.collect { rows ->
+                if (_listUnavailable.value) return@collect
+                val list = rows.list
                 if (list.any { it.groupId == null } || list.any { it.id !in vaultIds }) regroup()
-                publishList(list, at)
+                if (!publish(rows)) return@collect
                 val w = _wallet.value ?: return@collect
-                list.firstOrNull { it.id == w.id }?.let { e -> if (e.name != w.name || e.phraseId != w.phraseId) _wallet.value = infoOf(e) }
+                list.firstOrNull { it.id == w.id }?.let { e -> if (GeneratedNames.of(e).name != w.name || e.phraseId != w.phraseId) activate(e) }
             }
         }
     }
 
     private suspend fun dropHalfSaved() {
-        val all = runCatching { wallets.all() }.getOrDefault(emptyList())
-        if (all.none { it.address != null }) return
-        val recovered = runCatching { wallets.recoveredIds() }.getOrElse { return }
-        all.filter { it.address == null && it.id !in recovered }.forEach { e ->
-            runCatching { vaultFor(e.id).destroy() }
-            runCatching { wallets.removeRows(e.id) }
+        try {
+            val all = wallets.all()
+            if (all.none { it.address != null }) return
+            val recovered = wallets.recoveredIds()
+            dropHook?.invoke("snapshot")
+            val marked = groups.importHalfIds()
+            all.filter { it.address == null && it.id !in recovered && it.id !in marked }.forEach { e -> discardUnsaved(e.id, marked = false) }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (x: Exception) {
+            android.util.Log.w("FlickWipe", "half-saved rows not checked, none removed (${x.javaClass.simpleName})")
         }
     }
 
+    @Volatile internal var dropHook: (suspend (String) -> Unit)? = null
+
+    internal suspend fun discardUnsaved(id: Long, marked: Boolean, owned: () -> Boolean = { true }): Boolean {
+        val vaults = setOf(vaultIds[id] ?: id, id)
+        val entries = ArrayList<SecretWipe.Entry>()
+        for (v in vaults) {
+            val e = wipe.record(SecretWipe.Owner.Wallet(v), wipe.seedItems(v))
+            if (e == null) {
+                entries.forEach(wipe::drop)
+                return false
+            }
+            entries += e
+        }
+        var removed = false
+        try {
+            if (groups.removeUnsaved(id, marked, owned) == null) return false
+            removed = true
+            for (e in entries) {
+                val v = (e.owner as SecretWipe.Owner.Wallet).id
+                if (groups.rowsGone(setOf(v, id), listOf(v))) wipe.finish(wipe.markCommitted(e), aliasesToo = true) else wipe.drop(e)
+            }
+            return true
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (x: Exception) {
+            android.util.Log.w("FlickWipe", "unsaved wallet not removed (${x.javaClass.simpleName})")
+            return false
+        } finally {
+            if (!removed) entries.forEach(wipe::drop) else entries.forEach(wipe::release)
+        }
+    }
+
+
     private val recoverLock = kotlinx.coroutines.sync.Mutex()
 
-    internal suspend fun recoverWallets(): List<Long> = withContext(Dispatchers.IO) {
+    internal suspend fun recoverWallets(): List<Long> {
+        if (_listUnavailable.value) return emptyList()
+        return recovered().getOrDefault(emptyList())
+    }
+
+    @Volatile private var recoveryPending = false
+
+    private suspend fun recovered(): Result<List<Long>> = withContext(Dispatchers.IO) {
         recoverLock.withLock {
-            if (wallets.all().isNotEmpty() && wallets.pendingRecovery().isEmpty() && wallets.recoveredIds().isEmpty()) {
-                if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false)) prefs.edit().putBoolean(AppModel.VAULT_ROWS_CHECKED, true).apply()
-                return@withLock emptyList()
+            try {
+                recoverHook?.invoke()
+                Result.success(recoverOnce()).also { recoveryPending = false }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("FlickRecover", "wallet recovery: not done (${e.javaClass.simpleName}); tried again at the next start, Try again or unlock")
+                Result.failure(e)
             }
-            val ids = KeyVault.storedIds(noBackupDir)
-            val snaps = ids.mapNotNull { id -> snapshotFor(id).read()?.let { s -> id to (s.name to s.address) } }.toMap()
-            val added = wallets.recoverFromVaults(ids, snaps)
-            if (added.isNotEmpty()) for (chain in ChainReady.KEYS.keys) ChainReady.set(prefs, chain, false)
-            if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false) && wallets.pendingRecovery().isEmpty()) prefs.edit().putBoolean(AppModel.VAULT_ROWS_CHECKED, true).apply()
-            added
         }
+    }
+
+    @Volatile internal var recoverHook: (suspend () -> Unit)? = null
+
+    private suspend fun recoverOnce(): List<Long> {
+        if (wallets.all().isNotEmpty() && wallets.pendingRecovery().isEmpty() && wallets.recoveredIds().isEmpty()) {
+            if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false)) prefs.edit().putBoolean(AppModel.VAULT_ROWS_CHECKED, true).apply()
+            return emptyList()
+        }
+        val listed = KeyVault.storedIds(noBackupDir)
+        val claimed = groups.importHalfIds()
+        val ids = listed.filter { it !in claimed }
+        val read = ids.mapNotNull { id -> snapshotFor(id).read()?.let { id to it } }.toMap()
+        val snaps = read.mapValues { (_, s) -> s.name to s.address }
+        val added = wallets.recoverFromVaults(ids, snaps, read.filterValues { it.nameN > 0 }.mapValues { (_, s) -> s.nameN })
+        if (added.isNotEmpty()) for (chain in ChainReady.KEYS.keys) ChainReady.set(prefs, chain, false)
+        if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false) && wallets.pendingRecovery().isEmpty()) prefs.edit().putBoolean(AppModel.VAULT_ROWS_CHECKED, true).apply()
+        return added
     }
 
     internal suspend fun provenIndex(e: WalletEntry, secret: WalletSecret): Int? {
@@ -217,8 +489,6 @@ internal class AccountSession(
                 )
             }.sortedByDescending { it.lastAt }
 
-    val walletGroups: kotlinx.coroutines.flow.Flow<List<WalletGroup>> get() = groups.observe()
-
     val pooledCounts: kotlinx.coroutines.flow.Flow<Map<Long, Int>> get() = groups.observePooled()
 
     suspend fun hideAccount(id: Long): AppModel.HideOutcome = withContext(Dispatchers.IO) {
@@ -228,7 +498,7 @@ internal class AccountSession(
         if (address != null && hasSendInProgress(id, address)) return@withContext AppModel.HideOutcome.SEND_IN_FLIGHT
         when (groups.hide(id)) {
             WalletGroups.HideResult.Ok -> AppModel.HideOutcome.HIDDEN.also {
-                wallets.listAt().let { (at, list) -> publishList(list, at) }
+                reloadList()
                 runCatching { notifier.clearWallet(id) }
             }
             WalletGroups.HideResult.LastShown -> AppModel.HideOutcome.LAST_SHOWN
@@ -241,15 +511,19 @@ internal class AccountSession(
         groups.renameAccount(id, name).also { if (it == WalletRules.NameCheck.Ok && id == _wallet.value?.id) _wallet.value = _wallet.value?.copy(name = name.trim()) }
     }
 
-    suspend fun renameWallet(groupId: Long, name: String): WalletRules.NameCheck = withContext(Dispatchers.IO) { groups.renameGroup(groupId, name) }
+    suspend fun renameWallet(groupId: Long, name: String): WalletRules.NameCheck = withContext(Dispatchers.IO) {
+        groups.renameGroup(groupId, name).also { reloadList() }
+    }
 
-    suspend fun reorderWallets(ids: List<Long>): Boolean = withContext(Dispatchers.IO) { groups.reorderGroups(ids) }
+    suspend fun reorderWallets(ids: List<Long>): Boolean = withContext(Dispatchers.IO) {
+        groups.reorderGroups(ids).also { reloadList() }
+    }
 
     fun keysMatch(id: Long): Boolean = _walletList.value.firstOrNull { it.id == id }?.keyMismatch != true
 
     suspend fun rename(name: String): WalletRules.NameCheck {
         val w = _wallet.value ?: return WalletRules.NameCheck.Empty
-        val check = WalletRules.checkName(name, _walletList.value.filter { it.id != w.id }.map { it.name })
+        val check = WalletRules.checkName(name, WalletRules.taken(WalletRules.NameKind.ACCOUNT, _walletList.value.filter { it.id != w.id }.map { it.stored }))
         if (check == WalletRules.NameCheck.Ok) {
             withContext(Dispatchers.IO) { wallets.rename(w.id, name.trim()) }
             _wallet.value = w.copy(name = name.trim())
@@ -284,7 +558,11 @@ internal class AccountSession(
         repos.values.forEach { it.removed = true }
     }
 
-    fun clearAfterWipe() {
+    fun clearAfterWipe(wiped: Long): Unit = synchronized(listLock) {
+        hold = null
+        gen = maxOf(gen, wiped)
+        _shownGen.value = gen
+        lastRead = null
         repos.clear()
         removedIds.clear()
     }

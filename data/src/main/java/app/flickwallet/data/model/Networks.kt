@@ -201,8 +201,8 @@ data class SolanaNetwork(
             methods = listOf("getTransaction", "getSignaturesForAddress", "getMultipleAccounts", "getSignatureStatuses")
                 .associateWith { HostCaps(window = RateWindow(35, 10_000)) })
 
-        private fun endpoint(id: String, host: String) =
-            EndpointConfig("sol-$id", "https://$host", null, EndpointKind.DEFAULT, 10, 0, 4.0, 8, limits)
+        private fun endpoint(id: String, host: String, burst: Int = 8) =
+            EndpointConfig("sol-$id", "https://$host", null, EndpointKind.DEFAULT, 10, 0, 4.0, burst, limits)
 
         val MAINNET = SolanaNetwork(
             Network.MAINNET, "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
@@ -212,7 +212,7 @@ data class SolanaNetwork(
         )
         val DEVNET = SolanaNetwork(
             Network.TESTNET, "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
-            listOf(endpoint("dev", "api.devnet.solana.com"), endpoint("dev-onfinality", "solana-devnet.api.onfinality.io/public")),
+            listOf(endpoint("dev", "api.devnet.solana.com"), endpoint("dev-onfinality", "solana-devnet.api.onfinality.io/public", burst = 5)),
             mapOf(AssetId.USDC_SOL to "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
                 AssetId.USDT_SOL to "H9ERDhrU8KDeXkMna2Lw6hYJT3LSyhvypiktDc6zmoeJ"),
         )

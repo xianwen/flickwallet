@@ -4,7 +4,7 @@ use k256::{FieldBytes, ProjectivePoint, PublicKey, Scalar};
 
 use super::encoding::hash160;
 use crate::chain::Network;
-use crate::codec::{base58check_decode, base58check_encode};
+use crate::codec::{Fields, base58check_decode, base58check_encode};
 use crate::error::{CoreError, Result, encoding};
 use crate::hd::{self, HARDENED};
 use crate::mnemonic::Seed;
@@ -74,31 +74,28 @@ impl AccountPub {
 
     pub fn parse(network: Network, s: &str) -> Result<Self> {
         let p = base58check_decode(s.trim())?;
+        let length = || encoding("extended key length");
         if p.len() != 78 {
-            return Err(encoding("extended key length"));
+            return Err(length());
         }
+        let mut f = Fields::new(&p);
         let want = match network {
             Network::Mainnet => ZPUB,
             Network::Testnet => VPUB,
         };
-        if p[..4] != want {
+        if *f.take::<4>().ok_or_else(length)? != want {
             return Err(encoding("extended key version is not this network's BIP-84 public key"));
         }
-        if p[4] != 3 {
+        if f.u8().ok_or_else(length)? != 3 {
             return Err(encoding("extended key is not an account key"));
         }
-        let child = u32::from_be_bytes(p[9..13].try_into().unwrap());
-        if child < HARDENED {
-            return Err(encoding("account key must be hardened"));
-        }
-        let mut parent_fingerprint = [0u8; 4];
-        parent_fingerprint.copy_from_slice(&p[5..9]);
-        let mut chain = [0u8; 32];
-        chain.copy_from_slice(&p[13..45]);
-        let mut key = [0u8; 33];
-        key.copy_from_slice(&p[45..78]);
+        let parent_fingerprint = *f.take::<4>().ok_or_else(length)?;
+        let child = f.u32_be().ok_or_else(length)?;
+        let account = child.checked_sub(HARDENED).ok_or_else(|| encoding("account key must be hardened"))?;
+        let chain = *f.take::<32>().ok_or_else(length)?;
+        let key = *f.take::<33>().ok_or_else(length)?;
         point_of(&key)?;
-        Ok(AccountPub { network, account: child - HARDENED, parent_fingerprint, chain, key })
+        Ok(AccountPub { network, account, parent_fingerprint, chain, key })
     }
 
     pub fn pubkey(&self, change: u32, index: u32) -> Result<[u8; 33]> {
@@ -111,23 +108,21 @@ impl AccountPub {
     }
 }
 
+#[expect(clippy::arithmetic_side_effects, reason = "elliptic-curve group arithmetic, modular: cannot overflow")]
 fn ckd_pub(key: &[u8; 33], chain: &[u8; 32], index: u32) -> Result<([u8; 33], [u8; 32])> {
     use hmac::{Hmac, KeyInit, Mac};
-    let mut mac = <Hmac<sha2::Sha512> as KeyInit>::new_from_slice(chain).expect("HMAC takes any key length");
+    let mut mac = <Hmac<sha2::Sha512> as KeyInit>::new_from_slice(chain).map_err(|_| CoreError::Internal)?;
     mac.update(key);
     mac.update(&index.to_be_bytes());
-    let i = mac.finalize().into_bytes();
-    let mut il = [0u8; 32];
-    il.copy_from_slice(&i[..32]);
-    let tweak: Option<Scalar> = Scalar::from_repr(FieldBytes::from(il)).into();
+    let i: [u8; 64] = mac.finalize().into_bytes().into();
+    let (il, c) = hd::split(&i);
+    let tweak: Option<Scalar> = Scalar::from_repr(FieldBytes::from(*il)).into();
     let tweak = tweak.ok_or(CoreError::Internal)?;
     let child = ProjectivePoint::GENERATOR * tweak + point_of(key)?;
     if child == ProjectivePoint::IDENTITY {
         return Err(CoreError::Internal);
     }
-    let mut c = [0u8; 32];
-    c.copy_from_slice(&i[32..]);
-    Ok((compressed(&child), c))
+    Ok((compressed(&child), *c))
 }
 
 #[cfg(test)]

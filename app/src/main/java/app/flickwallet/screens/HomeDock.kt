@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
 import app.flickwallet.ui.Shapes
+import app.flickwallet.ui.SnackSlot
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
@@ -88,7 +91,7 @@ internal val PILL_H = 54.dp
 internal val PILL_GAP = 12.dp
 internal val PILL_PAD = 16.dp
 internal val PILL_MAX_W = 200.dp
-internal val PILL_FADE = 72.dp
+internal val PILL_CLEAR = 72.dp
 
 internal data class DockFit(val pillW: Int, val stacked: Boolean)
 
@@ -118,6 +121,7 @@ internal fun HomeDock(
     snack: String?,
     onSnack: () -> Unit,
     snackAction: SnackAction? = null,
+    snackTag: String? = null,
     prompt: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -125,23 +129,20 @@ internal fun HomeDock(
     val page = colors.bgBottom
     val density = LocalDensity.current
     val nav = WindowInsets.navigationBars.getBottom(density)
-    val geom = remember { androidx.compose.runtime.mutableStateOf(0f to 0f) }
+    val dockHeight = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     Layout(
         contents = listOf(
             content,
             {
                 Box(
-                    Modifier.testTag(DockTags.FADE).drawBehind {
-                        val (lead, dockH) = geom.value
-                        drawRect(pillFade(page, lead, dockH, size.height))
-                    },
+                    Modifier.testTag(DockTags.FADE).drawBehind { drawRect(pillFade(page, dockHeight.floatValue, size.height)) },
                 )
             },
             {
-                Pill("Send", Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND, if (sendEnabled) onSend else onSendOff, offReason = sendReason.takeIf { !sendEnabled })
-                Pill("Receive", Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE, onReceive, enabled = receiveEnabled)
+                Pill(AppText(R.string.send_title), Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND, if (sendEnabled) onSend else onSendOff, offReason = sendReason.takeIf { !sendEnabled })
+                Pill(AppText(R.string.receive), Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE, onReceive, enabled = receiveEnabled)
             },
-            { if (snack != null) HomeSnack(snack, onSnack, snackAction) },
+            { SnackSlot(snack?.let { Triple(it, snackAction, snackTag) }, clipBelow = 8.dp) { (text, action, tag) -> HomeSnack(text, onSnack, action, tag) } },
             { if (prompt != null) prompt() },
         ),
         modifier = modifier,
@@ -162,13 +163,12 @@ internal fun HomeDock(
         val placed = pills.map { it.measure(loose.copy(minWidth = fit.pillW, maxWidth = fit.pillW)) }
         val dockH = if (stacked) placed.sumOf { it.height } + gap * (placed.size - 1).coerceAtLeast(0) else placed.maxOfOrNull { it.height } ?: 0
         val top = bottom - dockH
-        endPad.intValue = h - top + PILL_FADE.roundToPx()
-        val lead = PILL_FADE.roundToPx()
-        val fadeTop = (top - lead).coerceAtLeast(0)
+        val fadeTop = top.coerceIn(0, h)
         val fd = fade.map { it.measure(loose.copy(minWidth = w, maxWidth = w, minHeight = h - fadeTop, maxHeight = h - fadeTop)) }
         val sn = snacks.map { it.measure(loose.copy(minWidth = w, maxWidth = w)) }.firstOrNull()?.takeIf { it.height > 0 }
+        endPad.intValue = h - top + PILL_CLEAR.roundToPx() + (sn?.height ?: 0)
         layout(w, h) {
-            (top - fadeTop).toFloat().let { lead -> if (geom.value != lead to dockH.toFloat()) geom.value = lead to dockH.toFloat() }
+            if (dockHeight.floatValue != dockH.toFloat()) dockHeight.floatValue = dockH.toFloat()
             pg.forEach { it.place(0, 0) }
             fd.forEach { it.place(0, fadeTop) }
             if (stacked) {
@@ -185,14 +185,11 @@ internal fun HomeDock(
     }
 }
 
-internal fun pillFade(page: Color, lead: Float, dockH: Float, height: Float): Brush {
+internal fun pillFade(page: Color, dockH: Float, height: Float): Brush {
     fun at(y: Float) = (y / height).coerceIn(0f, 1f)
     return Brush.verticalGradient(
         0f to page.copy(alpha = 0f),
-        at(lead * 25f / 72f) to page.copy(alpha = 0.42f),
-        at(lead * 50f / 72f) to page.copy(alpha = 0.80f),
-        at(lead) to page.copy(alpha = 0.95f),
-        at(lead + dockH / 2f) to page,
+        at(dockH / 2f) to page,
         1f to page,
         startY = 0f, endY = height,
     )
@@ -200,6 +197,7 @@ internal fun pillFade(page: Color, lead: Float, dockH: Float, height: Float): Br
 
 @Composable
 private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, onClick: () -> Unit, offReason: String? = null, enabled: Boolean = true) {
+    val words = app.flickwallet.ui.LocalUiWords.current
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     val shadowPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
@@ -226,7 +224,7 @@ private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, o
             .clearAndSetSemantics {
                 this.text = androidx.compose.ui.text.AnnotatedString(text)
                 role = Role.Button
-                if (off) stateDescription = offReason?.let { "Disabled. $it" } ?: "Disabled"
+                if (off) stateDescription = words.disabled(offReason)
                 if (!enabled) disabled()
                 onClick { if (enabled) onClick(); enabled }
             }
@@ -241,7 +239,7 @@ private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, o
 }
 
 @Composable
-private fun HomeSnack(text: String, onTap: () -> Unit, action: SnackAction? = null) {
+private fun HomeSnack(text: String, onTap: () -> Unit, action: SnackAction? = null, tag: String? = null) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Shapes.homeAxis).heightIn(min = if (action != null) 52.dp else 48.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.snackBg).border(1.dp, Color(0x4D6B7782), RoundedCornerShape(12.dp))
@@ -250,7 +248,7 @@ private fun HomeSnack(text: String, onTap: () -> Unit, action: SnackAction? = nu
             .padding(start = 16.dp, end = if (action != null) 4.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Txt(text, T.uiRegular, colors.snackInk, Modifier.weight(1f).padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        Txt(text, T.uiRegular, colors.snackInk, Modifier.weight(1f).padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }.let { if (tag != null) it.testTag(tag) else it })
         if (action != null) {
             Box(
                 Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp))

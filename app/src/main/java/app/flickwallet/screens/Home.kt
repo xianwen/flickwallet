@@ -1,5 +1,8 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.data.store.WalletRules
+import app.flickwallet.model.AppText
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -81,6 +84,8 @@ import app.flickwallet.data.store.WalletEntry
 import app.flickwallet.model.PadKind
 import app.flickwallet.model.PadRequest
 import app.flickwallet.model.RefreshStates
+import app.flickwallet.model.SendOff
+import app.flickwallet.model.SendReason
 import app.flickwallet.model.SendReasons
 import app.flickwallet.model.StatusChip
 import app.flickwallet.model.StatusChips
@@ -89,13 +94,13 @@ import app.flickwallet.ui.CoinIcon
 object HomeTags {
     const val ASSETS_CARD = "assets-card"
     const val RECENT_CARD = "recent-card"
+    const val ZERO_TOGGLE = "assets-zero-toggle"
 }
 
 @Composable
-fun LockScreen(model: AppModel, activity: Activity) {
-    val req = remember { PadRequest(PadKind.UNLOCK, PinText.UNLOCK_TITLE) }
+fun LockScreen(model: AppModel, activity: Activity, req: PadRequest = remember { PadRequest(PadKind.UNLOCK, PinText.UNLOCK_TITLE) }) {
     LaunchedEffect(req) {
-        val key = req.result.await() ?: return@LaunchedEffect
+        val key = req.awaitKey() ?: return@LaunchedEffect
         model.unlockWith(activity, key, req.byFingerprint)
     }
     PadHost(req, model, activity)
@@ -103,19 +108,33 @@ fun LockScreen(model: AppModel, activity: Activity) {
 
 @Composable
 fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: Activity) {
+    val listUnavailable by model.listUnavailable.collectAsStateWithLifecycle()
+    if (listUnavailable) {
+        val retrying by model.walletListRetrying.collectAsStateWithLifecycle()
+        val failures by model.walletListRetryFailures.collectAsStateWithLifecycle()
+        Screen(pane = AppText(R.string.home_pane), scroll = false, gradient = true) {
+            WalletListUnavailable(onRetry = model::requestWalletListRetry, retrying = retrying, failures = failures)
+        }
+        return
+    }
     val pull = LocalPull.current
     val scope = rememberCoroutineScope()
-    val groups by model.walletGroups.collectAsStateWithLifecycle(emptyList())
+    val groups by model.walletGroups.collectAsStateWithLifecycle()
     var reminder by remember { mutableStateOf<Long?>(null) }
     val ui by model.home.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf(false) }
     val switched by model.activeSnapshot.collectAsStateWithLifecycle()
     val wallet by model.wallet.collectAsStateWithLifecycle()
-    val snapshot = switched ?: startSnapshot?.takeIf { s -> wallet == null || s.address.isEmpty() || s.address.equals(wallet?.address, ignoreCase = true) }
+    val shownGen by model.shownGen.collectAsStateWithLifecycle()
+    val snapshot = switched ?: startSnapshot?.takeIf { s ->
+        shownGen == app.flickwallet.Startup.GEN && wallet.let { w ->
+            w == null || (w.gen == app.flickwallet.Startup.GEN && (s.address.isEmpty() || s.address.equals(w.address, ignoreCase = true)))
+        }
+    }
     var wallets by remember { mutableStateOf(false) }
     val locked by model.locked.collectAsStateWithLifecycle()
     LaunchedEffect(locked) { if (locked) wallets = false }
-    val h = ui?.takeIf { wallet == null || it.walletId == wallet?.id }
+    val h = ui?.takeIf { u -> wallet?.let { w -> u.walletId == w.id && u.walletGen == w.gen } == true }
     val recentOf by model.recent.collectAsStateWithLifecycle()
     val recent = recentOf?.takeIf { it.first == wallet?.id }?.second
     val sortPref by model.assetSort.collectAsStateWithLifecycle()
@@ -157,8 +176,11 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         tabPager.scrollToPage(t)
     }
     val (activeStatus, activeChip) = rememberScreenChip(model, null)
-    val reason = homeSendReason(h?.sendReason, activeChip?.takeIf { activeStatus?.online == false }) ?: if (h == null && snapshot == null) SendReasons.LOADING else null
+    val reason = homeSendReason(h?.sendReason, activeChip?.takeIf { activeStatus?.online == false }) ?: if (h == null && snapshot == null) SendOff(SendReason.LOADING) else null
     LaunchedEffect(Unit) { model.readOnScreenOpen() }
+    val gone by model.walletGone.collectAsStateWithLifecycle()
+    if (gone > 0) LaunchedEffect(gone) { try { kotlinx.coroutines.delay(4_000) } finally { model.walletGone.compareAndSet(gone, 0) } }
+    val goneText = if (gone > 0) AppText(R.string.wallet_remove_gone) else null
     var sendSnack by remember { mutableStateOf<Pair<String, Int>?>(null) }
     LaunchedEffect(sendSnack) { if (sendSnack != null) { kotlinx.coroutines.delay(4_000); sendSnack = null } }
     val removed by model.removedName.collectAsStateWithLifecycle()
@@ -170,19 +192,21 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
     }
     val found by model.importFound.collectAsStateWithLifecycle()
     found?.let { f -> LaunchedEffect(f.seq) { kotlinx.coroutines.delay(UNDO_MS); model.dismissImportFound() } }
-    val foundText = found?.let { if (it.count == 1) "1 more account found" else "${it.count} more accounts found" }
-    val snack = sendSnack?.first ?: removed?.let { "Removed $it" } ?: shownHistoryNotice?.text ?: foundText
-    val snackAction = if (snack != null && snack == foundText) SnackAction("Show") {
+    val foundText = found?.let { if (it.count == 1) AppText(R.string.home_found_one) else AppText(R.string.home_found_many, it.count) }
+    val snack = sendSnack?.first ?: removed?.let { AppText(R.string.home_removed, it) } ?: shownHistoryNotice?.text ?: foundText
+    val foundShown = foundText != null && sendSnack == null && removed == null && shownHistoryNotice?.text == null
+    val snackAction = if (foundShown) SnackAction(AppText(R.string.home_show)) {
         model.dismissImportFound()
         wallets = true
     } else null
     val endPad = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     Screen(
-        pane = "Home",
+        pane = AppText(R.string.home_pane),
         scroll = false,
         gradient = true,
     ) {
-        val names = usable.map { it.name }.ifEmpty { listOf(wallet?.name ?: snapshot?.name?.takeIf { it.isNotEmpty() } ?: "Account 1") }
+        val snapshotName = snapshot?.let { s -> if (s.nameN > 0) app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, s.nameN) else s.name.takeIf { it.isNotEmpty() } }
+        val names = usable.map { it.name }.ifEmpty { listOf(wallet?.name ?: snapshotName ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
         WalletBar(
             names = names,
             active = activeIndex.coerceAtMost(names.lastIndex),
@@ -196,13 +220,15 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
             testnet = testnetPill(model.net.testnetRowValue),
         )
         val walletPage: @Composable (WalletEntry?) -> Unit = { e ->
-        val isActive = e == null || e.id == wallet?.id
-        val h: HomeUi? = if (e?.address == null) h else androidx.compose.runtime.key(e.id) {
-            remember(e.id) { model.homeOf(e.id, e.address!!) }.collectAsStateWithLifecycle(model.cachedHome(e.id)).value
+        val isActive = e == null || (e.id == wallet?.id && e.gen == wallet?.gen)
+        val h: HomeUi? = if (e?.address == null) h else androidx.compose.runtime.key(e.id, e.gen) {
+            val first = remember(e.id, e.gen) { model.cachedHome(e.id, e.gen) }
+            remember(e.id, e.gen) { model.homeOf(e.id, e.address!!, e.gen) }.collectAsStateWithLifecycle(first).value
+                ?.takeIf { it.walletId == e.id && it.walletGen == e.gen }
         }
         val snapshot = if (isActive) snapshot else e?.id?.let { model.cachedSnapshot(it) }
-        val recent: List<RowUi>? = if (e?.address == null) recent else androidx.compose.runtime.key(e.id) {
-            remember(e.id) { model.recentOf(e.id, e.address!!) }.collectAsStateWithLifecycle(null).value
+        val recent: List<RowUi>? = if (e?.address == null) recent else androidx.compose.runtime.key(e.id, e.gen) {
+            remember(e.id, e.gen) { model.recentOf(e.id, e.address!!) }.collectAsStateWithLifecycle(null).value
         }
         val newIds by model.newAccounts.collectAsStateWithLifecycle()
         val pageTimes by model.checked.times.collectAsStateWithLifecycle()
@@ -218,14 +244,14 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         val refreshing = isActive && h?.refreshing == true
         PullRefreshBox(refreshing = refreshing, onRefresh = { pull() }, Modifier.fillMaxSize(), enabled = isActive && h != null, busyDisc = false) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-        val label = h?.view?.totalLabel ?: snapshot?.totalLabel ?: "Total"
+        val label = h?.view?.totalLabel ?: snapshot?.totalLabel ?: AppText(R.string.home_total)
         val total = h?.view?.total ?: snapshot?.total
         val tappable = h != null && isActive
         val pageId = e?.id ?: wallet?.id
         val end by model.refreshEnds.collectAsStateWithLifecycle()
         val pageStatus = if (pageId == null) null else androidx.compose.runtime.key(pageId) {
             remember(pageId) { model.walletStatusOf(pageId) }
-                .collectAsStateWithLifecycle(model.walletStatus.value?.takeIf { it.walletId == pageId }).value
+                .collectAsStateWithLifecycle(activeStatus?.takeIf { it.walletId == pageId }).value
         }
         val modelChip = StatusChips.chip(pageStatus, null)
         val pageChip = rememberHeldChip(modelChip, pageId)
@@ -247,16 +273,17 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
             Gap(ASSETS_PULL.dp)
             BackupCard { if (isActive) scope.launch { beginBackup(nav, model, activity, pageGroup, Route.BackupEnd.HOME) } }
         }
-        val pageReason = h?.sendReason ?: if (h == null && snapshot == null) SendReasons.LOADING else null
+        val pageReason = h?.sendReason ?: if (h == null && snapshot == null) SendReason.LOADING else null
         val invalid by model.keyInvalidated.collectAsStateWithLifecycle()
+        val stranded by model.stranded.collectAsStateWithLifecycle()
         val helper = SendReasons.helper(pageReason)
-            ?: if (invalid && isActive) SendReasons.helper(if (model.stranded.value) SendReasons.KEY_OLD_PIN else SendReasons.KEY_CHANGED) else null
+            ?: if (invalid && isActive) SendReasons.helper(if (stranded) SendReason.KEY_OLD_PIN else SendReason.KEY_CHANGED) else null
         if (helper != null || (invalid && isActive)) {
             Box(Modifier.padding(horizontal = Shapes.homeAxis - Shapes.gutter)) { Section {
                 Gap(ASSETS_PULL.dp)
                 helper?.let { Txt(it, T.uiRegular, colors.ink2); Gap(8.dp) }
                 if (invalid && isActive) {
-                    SecondaryButton("Enter phrase", { nav.push(Route.Import(rekey = true)) }, Modifier.fillMaxWidth())
+                    SecondaryButton(AppText(R.string.home_enter_phrase), { nav.push(Route.Import(rekey = true)) }, Modifier.fillMaxWidth())
                     Gap(8.dp)
                 }
             } }
@@ -265,19 +292,32 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         val prefKnown = sortPref ?: h?.pref
         val hiddenNow = prefKnown?.hidden.orEmpty()
         val placeholder = if (prefKnown == null) emptyList() else AssetId.of(model.net, lineChains).map { it.token }.distinct().filter { it !in hiddenNow }
-        val snapshotAssets = if (prefKnown == null) emptyList() else snapshot?.assets?.let { lines ->
-            val now = System.currentTimeMillis()
-            AssetSort.onHome(prefKnown, lines.filter { l -> l.asset.let { it == null || it == it.token } }, { it.asset }, { it.underOneAt(now) })
-        }.orEmpty()
+        val snapNow = System.currentTimeMillis()
+        val snapshotLines = if (prefKnown == null) emptyList() else snapshot?.assets?.filter { l -> l.asset.let { it == null || it == it.token } }.orEmpty()
         val loaded = rows != null && !fresh && h?.view?.loading == false
-        val visible = if (loaded && prefKnown != null) AssetSort.onHome(prefKnown, rows!!, { it.asset }, { it.underOne }) else emptyList()
+        val liveZeros = AssetSort.home(
+            prefKnown ?: AssetSort.Pref.DEFAULT,
+            if (loaded && prefKnown != null) rows!! else emptyList(),
+            { it.asset }, { it.underOne }, { it.amountKind },
+        )
+        val snapZeros = AssetSort.home(prefKnown ?: AssetSort.Pref.DEFAULT, snapshotLines, { it.asset }, { it.underOneAt(snapNow) }, { snapshotAmount(it) })
+        val visible = liveZeros.rows
+        val fromSnapshot = snapshot != null && h == null && !fresh
         val shownCount = when {
             loaded -> visible.size
-            snapshot != null && h == null && !fresh -> snapshotAssets.size
+            fromSnapshot -> snapZeros.rows.size
             else -> placeholder.size
         }
+        val zeroToggle = when {
+            loaded -> liveZeros.toggle
+            fromSnapshot -> snapZeros.toggle
+            else -> false
+        }
         if (shownCount > 0) {
-        AssetsHeader()
+        AssetsHeader(
+            showZero = if (zeroToggle) prefKnown?.showZero == true else null,
+            onToggle = { model.updateAssetSort { it.copy(showZero = !it.showZero) } },
+        )
         HomeCard(HomeTags.ASSETS_CARD) {
             if (fresh) {
                 placeholder.forEach { a ->
@@ -290,7 +330,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
                     }
                 }
             } else if (snapshot != null && h == null) {
-                snapshotAssets.forEach { a ->
+                snapZeros.rows.forEach { a ->
                     val asset = a.asset ?: AssetId.entries.firstOrNull { it.symbol == symbolOf(a.name) } ?: AssetId.ETH
                     val line = AssetLine(asset, a.name, a.amount, a.inFlight, a.usd, java.math.BigInteger.ZERO)
                     AssetRow(line, display.forAsset(asset), RowFace.TOKEN) {}
@@ -317,13 +357,13 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         HomeDock(
             endPad = endPad,
             sendEnabled = reason == null,
-            sendReason = reason,
-            receiveEnabled = !SendReasons.receiveOff(reason),
+            sendReason = reason?.text,
+            receiveEnabled = !SendReasons.receiveOff(reason?.reason),
             onSend = {
                 android.os.Trace.beginAsyncSection("tap:send", 0)
                 nav.push(Route.Send())
             },
-            onSendOff = { reason?.let { r -> sendSnack = r to ((sendSnack?.second ?: 0) + 1) } },
+            onSendOff = { reason?.text?.let { r -> sendSnack = r to ((sendSnack?.second ?: 0) + 1) } },
             onReceive = {
                 val g = activeEntry?.groupId?.let { id -> groups.firstOrNull { it.id == id } }
                 if (g != null && g.backupOwed && !g.backupReminded) {
@@ -333,16 +373,18 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
                     nav.push(Route.Receive)
                 }
             },
-            snack = snack,
+            snack = goneText ?: snack,
             onSnack = {
                 when {
+                    goneText != null -> model.walletGone.value = 0
                     sendSnack != null -> sendSnack = null
                     removed != null -> model.removedName.value = null
                     shownHistoryNotice != null -> model.dismissHistoryNotice(shownHistoryNotice.episode)
                     else -> model.dismissImportFound()
                 }
             },
-            snackAction = snackAction,
+            snackAction = if (goneText != null) null else snackAction,
+            snackTag = if (goneText != null) SettingsTags.REMOVE_BLOCKED_GONE else null,
             prompt = when {
                 prompt.due -> ({ NotifyPromptBar(model, prompt) })
                 update.banner != null -> ({
@@ -368,7 +410,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
             ) { p ->
                 val page = pagesNow.getOrNull(p) ?: return@WalletPager
                 (usable.firstOrNull { it.id == page.walletId } ?: activeEntry).let { e ->
-                    androidx.compose.runtime.key(e?.id) { walletPage(e) }
+                    androidx.compose.runtime.key(e?.id, e?.gen) { walletPage(e) }
                 }
             }
         }
@@ -411,13 +453,10 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
 
 const val STATUS_LINE = "status-line"
 
-internal fun homeSendReason(modelReason: String?, chip: StatusChip?): String? {
-    val keys = setOf(SendReasons.KEYS_DIFFER, SendReasons.KEY_CHANGED, SendReasons.KEY_OLD_PIN)
-    return when {
-        modelReason in keys -> modelReason
-        chip != null && chip.mark != null -> chip.words
-        else -> modelReason
-    }
+internal fun homeSendReason(modelReason: SendReason?, chip: StatusChip?): SendOff? = when {
+    modelReason != null && modelReason.key -> SendOff(modelReason)
+    chip != null && chip.mark != null -> SendOff(null, chip.words)
+    else -> modelReason?.let { SendOff(it) }
 }
 
 @Composable
@@ -493,6 +532,12 @@ internal fun RefreshAnnouncer(end: RefreshStates.End?, message: (Boolean) -> Str
     )
 }
 
+internal fun snapshotAmount(a: UiSnapshot.AssetLine): AssetSort.Amount = when {
+    a.inFlight.isNotEmpty() || a.amount.none { it.isDigit() } -> AssetSort.Amount.UNKNOWN
+    zeroAmount(a.amount) -> AssetSort.Amount.ZERO
+    else -> AssetSort.Amount.POSITIVE
+}
+
 internal fun symbolOf(name: String) =
     AssetId.entries.firstOrNull { HomeFormat.name(it) == name }?.symbol ?: name
 
@@ -500,7 +545,7 @@ internal fun symbolOf(name: String) =
 private fun DashRow(name: String, symbol: String, network: String? = null) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = Shapes.cardPad, vertical = 8.dp)
-            .clearAndSetSemantics { contentDescription = "${network?.let { "$name on $it" } ?: name}, not read yet" },
+            .clearAndSetSemantics { contentDescription = AppText(R.string.home_not_read, network?.let { n -> AppText(R.string.asset_on_network, name, n) } ?: name) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoinIcon(symbol)

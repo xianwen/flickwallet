@@ -1,0 +1,1 @@
+Billetera rápida, de código abierto y de autocustodia para BTC, ETH, TRX y SOL.

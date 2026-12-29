@@ -306,7 +306,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     fun waitingText(): String? {
         val until = (quote as? QuoteResult.Unavailable)?.rateLimitedUntilMs ?: return null
         val wall = System.currentTimeMillis() + (until - System.nanoTime() / 1_000_000)
-        return "Next try ${HomeFormat.time(wall, System.currentTimeMillis())}"
+        return AppText(R.string.history_next_try, HomeFormat.time(wall, System.currentTimeMillis(), words = AppFormatWords.current))
     }
 
     private fun retryAfterLimit() {
@@ -331,7 +331,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     fun feeLine(o: FeeOption): String {
         val usd = feeUsd(o)
-        val from = if (usd == null || !model.net.showUsd) null else HomeFormat.priceFrom(price, System.currentTimeMillis())
+        val from = if (usd == null || !model.net.showUsd) null else HomeFormat.priceFrom(price, System.currentTimeMillis(), words = AppFormatWords.current)
         return SendText.feeLine(o.expectedCost, asset, usd, from)
     }
 

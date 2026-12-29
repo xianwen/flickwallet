@@ -544,6 +544,13 @@ class TronProviders private constructor(val net: TronNetwork, apis: List<TronApi
             if (token) it.peer.trc20Transfers(it, tron, net.usdt, cursor) else it.peer.trxTransfers(it, tron, cursor)
         }.second
 
+    internal suspend fun newest(tron: String, token: Boolean) =
+        first(RouteUse.PAGES) {
+            if (token) it.peer.trc20Transfers(it, tron, net.usdt, null, unsolidified = true) else it.peer.trxTransfers(it, tron, null, unsolidified = true)
+        }.second
+
+    internal suspend fun solidTimeMs(): Long = first { Evidence.read(issuer, it, solid = true).timestampMs }.second
+
     internal suspend fun fee(txid: String) = first {
         it.peer.txInfo(it, txid, solid = true, foreground = true) ?: it.peer.txInfo(it, txid, solid = false, foreground = true)
     }.second

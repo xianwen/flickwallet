@@ -13,21 +13,29 @@ class VaultMigration(private val vault: PinVault, private val v1: V1Store) {
     fun needed(): Boolean = !vault.hasPin() && v1.ids().isNotEmpty()
 
     fun migrate(pin: ByteArray, params: PinParams, opened: Map<Long, WalletSecret>, window: WindowWrap?, nowWallMs: Long): VaultKey {
+        if (vault.hasPin()) throw AlreadyUpdated()
         val key = VaultKey.generate()
+        var synced = true
         try {
             for ((id, s) in opened) {
                 vault.sealSeed(key, id, s)
                 vault.openSeed(key, id).use { back -> if (!walletSame(back.live(), s.live())) throw VaultException.Corrupt() }
             }
             if (opened.isNotEmpty() && window != null) runCatching { window.write(key, nowWallMs) }.onFailure { runCatching { window.delete() } }
-            vault.setPin(pin, key, params)
+            try {
+                vault.setPin(pin, key, params)
+            } catch (e: PinVault.PinIsCurrent) {
+                synced = e !is PinVault.WrittenNotSynced
+            }
         } catch (e: Throwable) {
             key.close()
             throw e
         }
-        opened.keys.forEach { runCatching { v1.delete(it) } }
+        if (synced) opened.keys.forEach { runCatching { v1.delete(it) } }
         return key
     }
+
+    class AlreadyUpdated : Exception("a PIN is already set; the update is done")
 
     fun cleanup(key: VaultKey) {
         for (id in v1.ids()) {

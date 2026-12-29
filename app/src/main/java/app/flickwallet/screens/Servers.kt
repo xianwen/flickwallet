@@ -33,7 +33,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.model.ServerList
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
@@ -66,7 +68,8 @@ fun ServersScreen(nav: Nav, model: AppModel) {
     }
     val input by model.serverList.collectAsStateWithLifecycle()
     val v = ServerList.view(input)
-    Screen(pane = "Servers", title = "Servers", onBack = { nav.back() }) {
+    val title = AppText(R.string.servers_title)
+    Screen(pane = title, title = title, onBack = { nav.back() }) {
         v.top?.let { Section { Txt(it, T.uiRegular, colors.ink2, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) } }
         v.groups.forEach { g -> ServerGroup(g, nav) }
         Section {
@@ -91,7 +94,7 @@ private fun ServerGroup(g: ServerList.Group, nav: Nav) {
 @Composable
 internal fun ServerRow(r: ServerList.Row, nav: Nav) {
     val open: (() -> Unit)? = r.own?.let { c -> { nav.push(if (c == ChainKind.BTC) Route.OwnBtcServer else Route.OwnEndpoint(c)) } }
-    val label = r.own?.let { "Edit your ${ServerList.label(it)} server" }
+    val label = r.own?.let { AppText(R.string.server_edit_own, ServerList.label(it)) }
     val spoken = listOfNotNull(r.host, r.pill?.word, r.second).joinToString(", ")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -103,7 +106,7 @@ internal fun ServerRow(r: ServerList.Row, nav: Nav) {
     ) {
         val second: @Composable () -> Unit = {
             r.second?.let {
-                if (it == ServerList.YOUR_SERVER_PLAIN) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (r.warn) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Alert, colors.warn, 18.dp)
                     Spacer(Modifier.width(6.dp))
                     Txt(it, T.uiRegular, colors.ink)

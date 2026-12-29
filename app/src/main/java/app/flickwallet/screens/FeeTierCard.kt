@@ -24,7 +24,7 @@ import app.flickwallet.ui.RadioDot
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import app.flickwallet.ui.spokenAmount
+import app.flickwallet.model.spokenAmount
 
 data class FeeTier<K>(val key: K, val name: String, val rate: String?, val time: String?, val main: String, val sub: String?, val enabled: Boolean = true, val timeSpoken: String? = null)
 

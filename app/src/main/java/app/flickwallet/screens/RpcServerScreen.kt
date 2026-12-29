@@ -3,6 +3,7 @@ package app.flickwallet.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +44,7 @@ import app.flickwallet.ui.Screen
 import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.Section
 import app.flickwallet.ui.Snack
+import app.flickwallet.ui.SnackSlot
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
@@ -57,7 +59,7 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var text by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<RpcServerSetup.Result?>(null) }
     var connecting by remember { mutableStateOf(false) }
     var askPlain by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(e.ownHost == null) }
@@ -71,7 +73,8 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
 
     fun connect(plainOk: Boolean = false) {
         when (val p = RpcServerSetup.prepare(text, online, plainOk)) {
-            is Prep.Bad -> { result = p.message; return }
+            is Prep.Bad -> { result = RpcServerSetup.Result(p.message, danger = true); return }
+            Prep.Offline -> { result = RpcServerSetup.Result.OFFLINE; return }
             is Prep.AskPlain -> { result = null; askPlain = p.url; focus.clearFocus(); return }
             is Prep.Go -> {
                 focus.clearFocus()
@@ -82,7 +85,7 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
                     val o = withContext(Dispatchers.IO) { e.check(p.url) }
                     connecting = false
                     val fail = RpcServerSetup.failure(o, chain, e.pool::wrongNetwork)
-                    if (fail != null) result = fail else {
+                    if (fail != null) result = RpcServerSetup.Result(fail, danger = true) else {
                         e.saveOwn(p.url, e.probe(p.url))
                         editing = false
                         text = ""
@@ -102,33 +105,35 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
             if (editing && host != null) { editing = false; result = null; askPlain = null } else nav.back()
         },
         bottom = {
-            forgot?.let { h ->
-                Snack(RpcServerSetup.forgot(h), "Undo", { scope.launch { e.undoForget(); forgot = null; editing = false } })
-                Gap(12.dp)
+            SnackSlot(forgot) { h ->
+                Column {
+                    Snack(RpcServerSetup.forgot(h), BtcServerSetup.UNDO, { scope.launch { e.undoForget(); forgot = null; editing = false } })
+                    Gap(12.dp)
+                }
             }
             val down = e.ownOn && e.ownState().failedDown()
             when {
-                connecting -> SecondaryButton("Cancel", { job?.cancel(); connecting = false }, Modifier.fillMaxWidth())
+                connecting -> SecondaryButton(BtcServerSetup.CANCEL, { job?.cancel(); connecting = false }, Modifier.fillMaxWidth())
                 askPlain != null -> {
                     PrimaryButton(BtcServerSetup.CONNECT_ANYWAY, { connect(plainOk = true) }, Modifier.fillMaxWidth())
                     Gap(12.dp)
-                    SecondaryButton("Cancel", { askPlain = null }, Modifier.fillMaxWidth())
+                    SecondaryButton(BtcServerSetup.CANCEL, { askPlain = null }, Modifier.fillMaxWidth())
                 }
                 editing -> {
-                    PrimaryButton("Connect", { connect() }, Modifier.fillMaxWidth(), enabled = text.isNotBlank(), disabledReason = RpcServerSetup.ENTER_FIRST)
+                    PrimaryButton(BtcServerSetup.CONNECT, { connect() }, Modifier.fillMaxWidth(), enabled = text.isNotBlank(), disabledReason = RpcServerSetup.ENTER_FIRST)
                     if (replacing && host != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                         LinkButton(RpcServerSetup.keep(host), { editing = false; result = null })
                     }
                 }
                 !e.ownOn -> {
-                    PrimaryButton("Connect", { scope.launch { e.turnOn() } }, Modifier.fillMaxWidth())
+                    PrimaryButton(BtcServerSetup.CONNECT, { scope.launch { e.turnOn() } }, Modifier.fillMaxWidth())
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                         LinkButton(BtcServerSetup.FORGET, { scope.launch { forgot = e.forget(); startEdit() } }, colors.danger)
                     }
                 }
                 else -> {
                     if (down) {
-                        SecondaryButton("Try now", { scope.launch { e.testNow() } }, Modifier.fillMaxWidth())
+                        SecondaryButton(BtcServerSetup.TRY_NOW, { scope.launch { e.testNow() } }, Modifier.fillMaxWidth())
                         Gap(12.dp)
                     }
                     SecondaryButton(RpcServerSetup.USE_PUBLIC, { scope.launch { e.turnOff() } }, Modifier.fillMaxWidth())
@@ -140,7 +145,7 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
             if (editing || connecting || askPlain != null) {
                 ServerField(
                     RpcServerSetup.URL_LABEL, text, { t -> text = t.trim(); result = null; askPlain = null },
-                    error = result != null && result != RpcServerSetup.OFFLINE,
+                    error = result?.danger == true,
                     placeholder = RpcServerSetup.EXAMPLE, enabled = !connecting && askPlain == null,
                 )
                 if (connecting) {
@@ -150,7 +155,7 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
                         Txt(RpcServerSetup.CONNECTING, T.uiRegular, colors.ink2)
                     }
                 }
-                result?.let { ResultLine(it, danger = it != RpcServerSetup.OFFLINE) }
+                result?.let { ResultLine(it.text, danger = it.danger) }
                 when {
                     askPlain != null -> {
                         Gap(16.dp)
@@ -174,7 +179,7 @@ fun RpcServerScreen(nav: Nav, model: AppModel, chain: ChainKind) {
                 Gap(16.dp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Txt(breakableHost(e.ownDisplay ?: host), T.body, colors.ink, Modifier.weight(1f))
-                    LinkButton("Change", { startEdit() })
+                    LinkButton(BtcServerSetup.CHANGE, { startEdit() })
                 }
                 if (down) {
                     Gap(12.dp)

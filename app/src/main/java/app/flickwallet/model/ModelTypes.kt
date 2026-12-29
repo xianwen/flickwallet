@@ -6,12 +6,16 @@ import app.flickwallet.data.format.HomeView
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.price.UsdPrices
 import app.flickwallet.data.store.AssetSort
-enum class LockTimeout(val label: String, val ms: Long, val short: String) {
-    OFF("Off", Long.MAX_VALUE, "Off"),
-    IMMEDIATELY("Immediately", 0, "Immediately"),
-    ONE_MINUTE("After 1 minute away", 60_000, "1 minute"),
-    FIVE_MINUTES("After 5 minutes away", 300_000, "5 minutes"),
+enum class LockTimeout(@androidx.annotation.StringRes private val labelRes: Int, val ms: Long, @androidx.annotation.StringRes private val shortRes: Int) {
+    OFF(app.flickwallet.R.string.lock_off, Long.MAX_VALUE, app.flickwallet.R.string.lock_off),
+    IMMEDIATELY(app.flickwallet.R.string.lock_immediately, 0, app.flickwallet.R.string.lock_immediately),
+    ONE_MINUTE(app.flickwallet.R.string.lock_one_minute, 60_000, app.flickwallet.R.string.lock_one_minute_short),
+    FIVE_MINUTES(app.flickwallet.R.string.lock_five_minutes, 300_000, app.flickwallet.R.string.lock_five_minutes_short),
     ;
+
+    val label: String get() = AppText(labelRes)
+
+    val short: String get() = AppText(shortRes)
 
     companion object {
         fun read(p: SharedPreferences) = runCatching { valueOf(p.getString("lock", ONE_MINUTE.name)!!) }.getOrDefault(ONE_MINUTE)
@@ -24,6 +28,7 @@ data class WalletInfo(
     val id: Long = 1,
     val name: String = "Wallet 1",
     val phraseId: String? = null,
+    val gen: Long = 0,
 )
 
 data class HistoryNotice(val walletId: Long, val text: String, val episode: Long)
@@ -44,9 +49,10 @@ data class HomeUi(
     val view: HomeView,
     val pref: AssetSort.Pref = AssetSort.Pref.DEFAULT,
     val refreshing: Boolean,
-    val sendReason: String?,
+    val sendReason: SendReason?,
     val prices: UsdPrices = UsdPrices.NONE,
     val walletId: Long = 1,
+    val walletGen: Long = 0,
 ) {
     val hidden: Set<AssetId> get() = pref.hidden
 }

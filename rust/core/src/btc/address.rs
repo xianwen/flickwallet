@@ -36,20 +36,21 @@ impl Address {
         let lower = s.to_ascii_lowercase();
         if lower.starts_with(&format!("{}1", hrp(network))) {
             let (version, program) = segwit_decode(hrp(network), s)?;
-            return match (version, program.len()) {
-                (0, 20) => Ok(Address::P2wpkh(program.try_into().unwrap())),
-                (0, 32) => Ok(Address::P2wsh(program.try_into().unwrap())),
-                (1, 32) => Ok(Address::P2tr(program.try_into().unwrap())),
-                _ => Err(encoding("unsupported witness version")),
+            let program = program.as_slice();
+            let unsupported = || encoding("unsupported witness version");
+            return match version {
+                0 => match program.try_into() {
+                    Ok(h) => Ok(Address::P2wpkh(h)),
+                    Err(_) => program.try_into().map(Address::P2wsh).map_err(|_| unsupported()),
+                },
+                1 => program.try_into().map(Address::P2tr).map_err(|_| unsupported()),
+                _ => Err(unsupported()),
             };
         }
         let p = base58check_decode(s)?;
-        if p.len() != 21 {
-            return Err(encoding("bad address length"));
-        }
+        let [version, h @ ..]: [u8; 21] = p.as_slice().try_into().map_err(|_| encoding("bad address length"))?;
         let (pkh, sh) = base58_versions(network);
-        let h: [u8; 20] = p[1..].try_into().unwrap();
-        match p[0] {
+        match version {
             v if v == pkh => Ok(Address::P2pkh(h)),
             v if v == sh => Ok(Address::P2sh(h)),
             _ => Err(encoding("address is for another network")),
@@ -86,6 +87,7 @@ impl Address {
         }
     }
 
+    #[expect(clippy::arithmetic_side_effects, reason = "a script_pubkey is at most 34 bytes")]
     pub fn output_vbytes(&self) -> u64 {
         9 + self.script_pubkey().len() as u64
     }

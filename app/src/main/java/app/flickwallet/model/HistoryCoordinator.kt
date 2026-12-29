@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import app.flickwallet.data.sync.PassRegistration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -452,7 +453,7 @@ internal class HistoryCoordinator(
 
     internal fun showFinalityFailure(id: Long, failure: RpcException.Finality) {
         if (accounts._wallet.value?.id != id) return
-        val notice = HistoryNotice(id, "Couldn't confirm finality: ${failure.kind}${failure.safeReason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}", nextNoticeEpisode.incrementAndGet())
+        val notice = HistoryNotice(id, AppText(R.string.finality_notice, "${failure.kind}${failure.safeReason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}"), nextNoticeEpisode.incrementAndGet())
         _historyNotice.value = notice
         if (accounts._wallet.value?.id != id) _historyNotice.compareAndSet(notice, null)
     }

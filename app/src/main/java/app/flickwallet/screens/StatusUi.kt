@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -39,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.flickwallet.core.ChainKind
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.model.ChipHold
 import app.flickwallet.model.ChipPlace
 import app.flickwallet.model.StatusChip
@@ -53,6 +56,7 @@ import app.flickwallet.ui.LocalClock
 import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.Section
 import app.flickwallet.ui.Sheet
+import app.flickwallet.ui.SnackSlot
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
@@ -108,12 +112,12 @@ internal const val STATUS_CHIP = STATUS_LINE
 fun StatusChipView(chip: StatusChip, onOpen: (() -> Unit)?, modifier: Modifier = Modifier) {
     Box(
         modifier.heightIn(min = 48.dp).testTag(STATUS_CHIP)
-            .then(if (onOpen == null) Modifier else Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Status", role = Role.Button, onClick = onOpen))
+            .then(if (onOpen == null) Modifier else Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = AppText(R.string.status_title), role = Role.Button, onClick = onOpen))
             .clearAndSetSemantics {
                 contentDescription = chip.spoken
                 if (onOpen != null) {
                     role = Role.Button
-                    onClick(label = "Status") { onOpen(); true }
+                    onClick(label = AppText(R.string.status_title)) { onOpen(); true }
                 }
             },
         contentAlignment = Alignment.Center,
@@ -165,7 +169,7 @@ fun StatusSheetView(sheet: StatusSheet, onClose: () -> Unit, onServers: (() -> U
             sheet.rows.forEachIndexed { i, r ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(StatusSheetTags.ROW)
-                        .clearAndSetSemantics { contentDescription = "${r.name}, ${if (r.time == "—") "not read yet" else r.time}${if (r.dot != null) ", offline" else ""}" },
+                        .clearAndSetSemantics { contentDescription = r.name + ", " + (if (r.time == "—") AppText(R.string.status_not_read) else r.time) + (if (r.dot != null) ", " + AppText(R.string.status_row_offline) else "") },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Txt(r.name, T.body, colors.ink2, Modifier.weight(1f))
@@ -269,9 +273,11 @@ internal fun rememberSendStatus(
         unavailable = unavailable,
         blocked = { unavailable?.let { snack = it to ((snack?.second ?: 0) + 1) } },
         bottom = {
-            snack?.let { (text, _) ->
-                Snack(text, Modifier.fillMaxWidth().testTag(SEND_STATUS_SNACK))
-                Gap(8.dp)
+            SnackSlot(snack) { (text, _) ->
+                Column {
+                    Snack(text, Modifier.fillMaxWidth().testTag(SEND_STATUS_SNACK))
+                    Gap(8.dp)
+                }
             }
             SendChipAnnouncer(chip, chain)
         },

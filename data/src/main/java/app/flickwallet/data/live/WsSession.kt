@@ -59,6 +59,7 @@ class WsSession(
     private val subscribeTimeoutMs: Long = 10_000,
     private val headsTimeoutMs: Long = 60_000,
     private val minHealthyMs: Long = 30_000,
+    private val clock: Clock = Clock.System,
 ) {
     private val _events = MutableSharedFlow<WsEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<WsEvent> = _events
@@ -109,7 +110,7 @@ class WsSession(
         }
     }
 
-    private fun sampleNanos() = Clock.System.monoNs()
+    private fun sampleNanos() = clock.monoMs() * 1_000_000
 
     private val provider = StreamProvider(
         endpoints, { it.wsUrl != null }, ::sampleNanos, minHealthyMs, retryAllMs, backoff,
@@ -151,10 +152,10 @@ class WsSession(
         var subscribed = false
         var resubscribeLater = false
         try {
-            var startedMs = System.nanoTime() / 1_000_000
+            var startedMs = clock.monoMs()
             var lastHeadMs = startedMs
             pump@ while (true) {
-                val nowMs = System.nanoTime() / 1_000_000
+                val nowMs = clock.monoMs()
                 val waitMs = if (!subscribed) subscribeTimeoutMs - (nowMs - startedMs) else headsTimeoutMs - (nowMs - lastHeadMs)
                 if (waitMs <= 0) {
                     ws.close(1000, if (subscribed) "no heads" else "subscribe timeout")
@@ -171,7 +172,7 @@ class WsSession(
                         (kind != "heads").also { logs -> if (logs) ws.send(RpcCodec.encodeOne(RpcCall("eth_unsubscribe", listOf(jStr(subId))), ids.getAndIncrement())) }
                     }
                     subscribed = false
-                    startedMs = System.nanoTime() / 1_000_000
+                    startedMs = clock.monoMs()
                     lastHeadMs = startedMs
                     filters.forEachIndexed { i, f ->
                         val id = ids.getAndIncrement()
@@ -215,7 +216,7 @@ class WsSession(
                             val params = msg["params"]
                             when (kinds[params["subscription"].stringOrNull]) {
                                 "heads" -> runCatching { EthParse.head(params["result"]) }.getOrNull()?.let {
-                                    lastHeadMs = System.nanoTime() / 1_000_000
+                                    lastHeadMs = clock.monoMs()
                                     _events.emit(WsEvent.NewHead(it))
                                 }
                                 null -> Unit
@@ -234,7 +235,7 @@ class WsSession(
                             kinds[subId] = kind
                             if (kinds.size == 1 + filters.size && !subscribed) {
                                 subscribed = true
-                                lastHeadMs = System.nanoTime() / 1_000_000
+                                lastHeadMs = clock.monoMs()
                                 _connectedTo.value = ep.id
                                 _events.emit(WsEvent.Subscribed(ep.id))
                                 if (resubscribeLater) {

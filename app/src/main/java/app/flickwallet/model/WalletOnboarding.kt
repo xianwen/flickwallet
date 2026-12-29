@@ -2,7 +2,9 @@ package app.flickwallet.model
 
 import app.flickwallet.R
 import android.app.Activity
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -41,12 +43,13 @@ internal class WalletOnboarding(
     private val coreNetwork: Network,
     private val endpointsOf: () -> Endpoints,
     private val clearLastRemoved: () -> Unit,
-    private val activateNew: suspend (Long) -> Unit,
+    private val activateNew: suspend (id: Long, gen: Long) -> Unit,
     private val online: () -> Boolean = { true },
     private val pool: AccountPool? = null,
     private val scanAccounts: suspend (List<String>) -> List<ScannedAccount> = { throw java.io.IOException("no account check") },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val activateImported: suspend (Long) -> Unit = activateNew,
+    private val activateImported: suspend (id: Long, gen: Long) -> Unit = activateNew,
+    private val wipeAll: suspend (ownServers: Boolean) -> AppModel.RemoveResult = { AppModel.RemoveResult.NotRemoved },
 ) {
 
     private val sync: SyncEngine get() = syncOf()
@@ -59,30 +62,40 @@ internal class WalletOnboarding(
     @Volatile
     private var pendingId: Long = 1
 
+    @Volatile
+    private var pendingGen: Long = 0
+
     fun clearPendingId() {
         pendingId = 0
     }
 
     @Volatile
-    var pendingName: String = "Wallet 1"
-        private set
+    private var pendingN: Int = 1
 
-    private suspend fun nextName(): String {
+    val pendingName: String get() = GeneratedNames.shown(WalletRules.NameKind.WALLET, pendingN)
+
+    private suspend fun nextN(): Int {
+        fun accountNames(list: List<app.flickwallet.data.store.WalletEntry>) = list.filter { it.nameN == null }.map { it.stored }
         val names = try {
-            accounts.groups.groups().map { it.name } + accounts._walletList.value.filter { it.groupId == null }.map { it.name }
+            accounts.groups.groups().map { it.stored } + accountNames(accounts._walletList.value.filter { it.groupId == null })
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            accounts._walletList.value.map { it.name }
+            accountNames(accounts._walletList.value)
         }
-        return WalletRules.nextWalletName(names)
+        return WalletRules.nextWalletN(names)
     }
 
     val adding: Boolean get() = accounts._walletList.value.isNotEmpty()
 
-    suspend fun createWallet(): List<String> = withContext(Dispatchers.Default) {
+    suspend fun createWallet(): List<String> {
+        saveHook?.invoke("waiting")
+        return saveLock.withLock { createLocked() }
+    }
+
+    private suspend fun createLocked(): List<String> = withContext(Dispatchers.Default) {
         discardPending()
-        pendingName = nextName()
+        pendingN = nextN()
         val secret = FlickCore.createWallet(12)
         val words = try {
             val idx = FlickCore.wordIndices(secret)
@@ -105,10 +118,12 @@ internal class WalletOnboarding(
         savedHalfId = null
     }
 
-    suspend fun importPhrase(phrase: String): AppModel.ImportResult = withContext(Dispatchers.Default) {
+    suspend fun importPhrase(phrase: String): AppModel.ImportResult = saveLock.withLock { importLocked(phrase) }
+
+    private suspend fun importLocked(phrase: String): AppModel.ImportResult = withContext(Dispatchers.Default) {
         discardPending()
         _importStep.value = null
-        pendingName = nextName()
+        pendingN = nextN()
         try {
             pending.set(FlickCore.importPhrase(phrase))
             AppModel.ImportResult.Ok
@@ -148,6 +163,10 @@ internal class WalletOnboarding(
 
     @Volatile internal var saveHook: (suspend (String) -> Unit)? = null
 
+    private val saveLock = Mutex()
+
+    @Volatile private var savingId: Long? = null
+
     fun holdPin(pin: ByteArray) {
         dropPin()
         pendingPin = pin.copyOf()
@@ -158,20 +177,46 @@ internal class WalletOnboarding(
         pendingPin = null
     }
 
-    private fun firstWallet(): Boolean {
-        val dir = accounts.noBackupDir
-        if (accounts._walletList.value.isNotEmpty() || KeyVault.v1Ids(dir).isNotEmpty()) return false
-        val pin = PinVault.hasPin(dir)
-        val seeds = PinVault.seedIds(dir)
-        if (!pin) seeds.forEach { java.io.File(dir, "${PinVault.SEED_PREFIX}$it.bin").delete() }
+    private fun firstWallet(rows: List<WalletEntry>): Boolean {
+        val view = accounts.wipe.view()
+        if (rows.any { it.address != null } || view.v1Ids().isNotEmpty()) return false
+        val pin = view.hasPin()
+        val seeds = view.seedIds()
+        if (!pin) seeds.filter { id -> rows.none { it.id == id } }.forEach(::discardSeed)
         return !pin || seeds.isEmpty()
     }
 
-    suspend fun savePending(activity: Activity): AppModel.SaveResult = pending.use { secret, discarded ->
+    private fun discardSeed(id: Long) {
+        val wipe = accounts.wipe
+        try {
+            val entry = wipe.record(app.flickwallet.core.security.SecretWipe.Owner.Wallet(id), wipe.seedItems(id))
+            if (entry == null) {
+                auth.gate.vault.deleteSeed(id)
+                return
+            }
+            wipe.finish(wipe.markCommitted(entry), aliasesToo = true)
+        } catch (e: Exception) {
+            android.util.Log.w("FlickImport", "save: seed not discarded (${e.javaClass.simpleName})")
+        }
+    }
+
+    suspend fun savePending(activity: Activity): AppModel.SaveResult {
+        saveHook?.invoke("waiting")
+        return saveLock.withLock { saveLocked(activity) }
+    }
+
+    private suspend fun saveLocked(activity: Activity): AppModel.SaveResult = (pending.use { secret, discarded ->
         cleanAbandonedImports()
         val gate = auth.gate
-        val id = accounts.newWalletId()
-        val first = withContext(Dispatchers.IO) { firstWallet() }
+        val (id, first) = try {
+            val id = accounts.newWalletId()
+            id to withContext(Dispatchers.IO) { firstWallet(accounts.wallets.all()) }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            android.util.Log.w("FlickImport", "save: wallets not read (${e.javaClass.simpleName})")
+            return@use AppModel.SaveResult.Failed(AppText(R.string.rekey_not_saved_retry))
+        }
         val pin = if (first) (pendingPin?.copyOf() ?: if (DebugEndpoints.noAuthVault) KeyGate.TEST_PIN.toByteArray() else null) else null
         if (first && pin == null) return@use AppModel.SaveResult.Failed(AppText(R.string.save_pin_first))
         var offered = false
@@ -180,22 +225,25 @@ internal class WalletOnboarding(
         } else {
             gate.unlock(if (adding) AppText(R.string.save_prompt_named, pendingName) else AppText(R.string.save_prompt)) ?: return@use AppModel.SaveResult.Cancelled
         }
+        savingId = id
         try {
             if (discarded()) return@use AppModel.SaveResult.Cancelled
             withContext(Dispatchers.IO) {
+                val gen = accounts.wallets.generation
                 accounts.groups.setImportHalf(id, true)
                 gate.vault.sealSeed(key, id, secret)
                 if (pin != null) gate.setPin(pin, key)
                 saveHook?.invoke("sealed")
                 if (discarded()) {
-                    runCatching { gate.vault.deleteSeed(id) }
+                    discardSeed(id)
                     if (first) runCatching { gate.destroyAll() }
                     return@withContext AppModel.SaveResult.Cancelled
                 }
                 pendingId = id
+                pendingGen = gen
                 savedHalfId = id
-                accounts.groupNames[id] = pendingName
-                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis(), name = WalletRules.poolAccountName(0, emptyList()))
+                accounts.groupNames[id] = pendingN
+                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis())
                 AppModel.SaveResult.Ok
             }.also { r ->
                 if (r == AppModel.SaveResult.Ok && first) {
@@ -206,16 +254,21 @@ internal class WalletOnboarding(
                     }
                 }
             }
+        } catch (e: app.flickwallet.data.store.MalformedIdList) {
+            android.util.Log.w("FlickImport", "save: import marks not readable")
+            AppModel.SaveResult.Failed(AppText(R.string.rekey_not_saved_retry))
         } catch (e: VaultException) {
-            AppModel.SaveResult.Failed(e.message ?: "Vault error")
+            AppModel.SaveResult.Failed(e.message ?: AppText(R.string.account_vault_error))
         } catch (e: java.io.IOException) {
             AppModel.SaveResult.Failed(AppText(R.string.save_no_storage))
         } catch (e: android.database.SQLException) {
             android.util.Log.w("FlickImport", "save: row not stored (${e.javaClass.simpleName})")
             try {
                 withContext(Dispatchers.IO) {
-                    gate.vault.deleteSeed(id)
-                    if (first) gate.destroyAll()
+                    if (accounts.wallets.all().none { it.id == id }) {
+                        discardSeed(id)
+                        if (first) gate.destroyAll()
+                    }
                 }
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
@@ -224,17 +277,30 @@ internal class WalletOnboarding(
             }
             AppModel.SaveResult.Failed(AppText(R.string.save_no_storage))
         } finally {
+            savingId = null
             pin?.fill(0)
             if (!offered) key.close()
         }
-    } ?: AppModel.SaveResult.Failed(AppText(R.string.save_nothing))
+    } ?: AppModel.SaveResult.Failed(AppText(R.string.save_nothing))).also {
+        saveHook?.invoke("saved")
+    }
 
     suspend fun createNow(activity: Activity): AppModel.SaveResult {
-        createWallet()
-        val r = savePending(activity)
-        if (r == AppModel.SaveResult.Ok) finishCreate() else discardPending()
-        return r
+        saveHook?.invoke("waiting")
+        try {
+            return saveLock.withLock {
+                saveHook?.invoke("locked")
+                createLocked()
+                val r = saveLocked(activity)
+                if (r == AppModel.SaveResult.Ok) finishCreate() else discardPending()
+                r
+            }
+        } finally {
+            createsEnded.incrementAndGet()
+        }
     }
+
+    internal val createsEnded = java.util.concurrent.atomic.AtomicInteger()
 
     suspend fun finishCreate() = withContext(Dispatchers.Default) {
         pending.use { secret, _ ->
@@ -242,10 +308,10 @@ internal class WalletOnboarding(
             val r = accounts.repoFor(pendingId)
             r.saveWallet(0, acct.address, null, System.currentTimeMillis(), phraseId = acct.address)
             accounts.regroup()
-            runCatching { accounts.groups.markOwed(pendingId, backup = true) }
+            markBackupOwed(pendingId, acct.address)
             runCatching { accounts.wallets.saveBtcScan(pendingId, BtcScanState.createdEmpty(System.currentTimeMillis())) }
             val stored = keyFill.fillNew(pendingId, secret)
-            if (!stored) runCatching { accounts.wallets.saveBtcScan(pendingId, BtcScanState()) }
+            if (!stored) markFullScan(pendingId, acct.address)
             hist.markComplete(pendingId, acct.address)
             runCatching {
                 sync.openHistory(r, imported = false)
@@ -253,7 +319,34 @@ internal class WalletOnboarding(
             Unit
         } ?: return@withContext
         discardPending()
-        activateNew(pendingId)
+        activateNew(pendingId, pendingGen)
+    }
+
+    private val backupMarkOwed = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    private val fullScanOwed = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+    private suspend fun markBackupOwed(id: Long, phraseId: String) {
+        if (owedWrite("backup card not marked") { accounts.groups.markOwed(id, backup = true) }) backupMarkOwed.remove(id) else backupMarkOwed[id] = phraseId
+    }
+
+    private suspend fun markFullScan(id: Long, phraseId: String) {
+        if (owedWrite("full Bitcoin scan not marked") { accounts.wallets.owesFullScan(id) }) fullScanOwed.remove(id) else fullScanOwed[id] = phraseId
+    }
+
+    private suspend fun owedWrite(what: String, write: suspend () -> Unit): Boolean = try {
+        write()
+        true
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("FlickAccounts", "new wallet: $what (${e.javaClass.simpleName}); retried when Home opens")
+        false
+    }
+
+    suspend fun retryNewWalletWrites() {
+        val listed = accounts._walletList.value.associate { it.id to it.phraseId }
+        for ((id, p) in backupMarkOwed.toList()) if (listed[id] == p) markBackupOwed(id, p) else if (id in listed) backupMarkOwed.remove(id, p)
+        for ((id, p) in fullScanOwed.toList()) if (listed[id] == p) markFullScan(id, p) else if (id in listed) fullScanOwed.remove(id, p)
     }
 
     data class ImportPlan(val gen: Long, val accounts: List<ScannedAccount>, val firstStored: Boolean = false)
@@ -314,7 +407,7 @@ internal class WalletOnboarding(
         val derived = pending.use { secret, _ -> FlickCore.deriveAccounts(secret, coreNetwork, CHECKED) }?.sortedBy { it.index }
             ?: return@withContext Check.STALE
         val scanned = if (derived.map { it.index } != CHECKED) null else try {
-            withTimeoutOrNull(CHECK_MS) { scanAccounts(derived.map { it.address }) }
+            limited(CHECK_MS) { scanAccounts(derived.map { it.address }) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -359,14 +452,16 @@ internal class WalletOnboarding(
         else -> AppModel.ImportFinish.Failed(AppText(R.string.import_account_save_failed, 1))
     }
 
-    fun abandonCheck() {
+    fun abandonCheck(): Job {
         val gen = importGen.get()
         checkJob?.cancel()
-        scope.launch(NonCancellable) {
-            importLock.withLock {
-                if (importGen.get() == gen && _importStep.value == ImportStep.Checking) {
-                    cancelImport()
-                    _importStep.value = null
+        return scope.launch(start = CoroutineStart.ATOMIC) {
+            withContext(NonCancellable) {
+                importLock.withLock {
+                    if (importGen.get() == gen && _importStep.value == ImportStep.Checking) {
+                        cancelImport()
+                        _importStep.value = null
+                    }
                 }
             }
         }
@@ -495,17 +590,16 @@ internal class WalletOnboarding(
                 return@withContext
             }
             val keep = savedHalfId
+            val saving = savingId
             for (id in marked) {
-                if (id == keep) continue
+                if (id == keep || id == saving) continue
                 val row = all.firstOrNull { it.id == id }
                 if (id in recovered || row?.address != null) {
                     clearHalf(id)
                     continue
                 }
                 android.util.Log.w("FlickImport", "import: removing an abandoned import's saved phrase")
-                runCatching { auth.gate.vault.deleteSeed(accounts.vaultIds[id] ?: id) }
-                runCatching { accounts.vaultFor(id).destroy() }
-                if (row != null) runCatching { accounts.wallets.removeRows(id) }
+                if (!accounts.discardUnsaved(id, marked = true, owned = { id != savedHalfId && id != savingId })) continue
                 clearOwed(id)
                 clearHalf(id)
             }
@@ -619,7 +713,7 @@ internal class WalletOnboarding(
                 android.util.Log.w("FlickImport", "import: regroup failed (${e.javaClass.simpleName}); the next start regroups")
             }
             if (online() && !skipHead) runCatching {
-                withTimeoutOrNull(HEAD_MS) { readHead(r) }
+                limited(HEAD_MS) { readHead(r) }
             }
             true
         }
@@ -628,6 +722,13 @@ internal class WalletOnboarding(
             saved != true -> First.REFUSED
             else -> First.STORED
         }
+    }
+
+    @Volatile internal var limitDispatcher: CoroutineDispatcher? = null
+
+    private suspend fun <T> limited(ms: Long, block: suspend CoroutineScope.() -> T): T? {
+        val d = limitDispatcher ?: return withTimeoutOrNull(ms, block)
+        return withContext(d) { withTimeoutOrNull(ms, block) }
     }
 
     private suspend fun readHead(r: WalletRepository) {
@@ -639,7 +740,7 @@ internal class WalletOnboarding(
         try {
             hist.markImported(id)
             discardPending()
-            activateImported(id)
+            activateImported(id, pendingGen)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -650,28 +751,34 @@ internal class WalletOnboarding(
 
     private suspend fun cancelImport() = withContext(Dispatchers.IO) {
         discardPending()
-        if (accounts._walletList.value.isNotEmpty() || accounts.otherPhrasesStored(except = pendingId.takeIf { it != 0L } ?: 1L)) {
+        val own = pendingId.takeIf { it != 0L } ?: 1L
+        val otherFiles = try {
+            accounts.wipe.view().storedIds().any { it != own }
+        } catch (e: Exception) {
+            android.util.Log.w("FlickImport", "import: stored phrases not read (${e.javaClass.simpleName})")
+            true
+        }
+        val otherRows = try {
+            accounts.otherPhrasesStored(except = own)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            android.util.Log.w("FlickImport", "import: stored rows not read (${e.javaClass.simpleName})")
+            true
+        }
+        if (accounts._walletList.value.isNotEmpty() || otherFiles || otherRows) {
             val half = accounts.wallets.all().firstOrNull { it.id == pendingId && it.address == null }
-            if (half != null) {
-                runCatching { auth.gate.vault.deleteSeed(accounts.vaultIds[half.id] ?: half.id) }
-                runCatching { accounts.vaultFor(half.id).destroy() }
-                runCatching { accounts.wallets.removeRows(half.id) }
-                clearHalf(half.id)
-            }
+            if (half != null && accounts.discardUnsaved(half.id, marked = true)) clearHalf(half.id)
             pendingId = 0
             return@withContext
         }
-        accounts.vaultFor(1).destroy()
         auth.gate.dropPendingOffer()
-        auth.gate.destroyAll()
         dropPin()
-        runCatching { endpoints.resetAll() }
-        runCatching { btcw.wipeOwn() }
-        clearLastRemoved()
-        store.wipe()
+        wipeAll(false)
+        pendingId = 0
     }
 
-    private companion object {
+    internal companion object {
         val CHECKED = (0..4).toList()
         const val CHECK_MS = 15_000L
         const val HEAD_MS = 6_000L

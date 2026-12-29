@@ -130,10 +130,11 @@ impl Wallet {
 
     fn with_seed<T>(&self, f: impl FnOnce(&Seed) -> Result<T>) -> Result<T> {
         let mut guard = self.seed.lock().map_err(|_| CoreError::Internal)?;
-        if guard.is_none() {
-            *guard = Some(mnemonic::seed_from_entropy(&self.entropy, "")?);
-        }
-        f(guard.as_ref().unwrap())
+        let seed = match &mut *guard {
+            Some(seed) => seed,
+            empty => empty.insert(mnemonic::seed_from_entropy(&self.entropy, "")?),
+        };
+        f(seed)
     }
 
     pub fn entropy(&self) -> &[u8] {
@@ -142,11 +143,12 @@ impl Wallet {
 
     pub fn from_word_indices(packed: Vec<u8>) -> Result<Arc<Self>> {
         let packed = Zeroizing::new(packed);
-        if !packed.len().is_multiple_of(2) {
+        let (pairs, odd) = packed.as_chunks::<2>();
+        if !odd.is_empty() {
             return Err(crate::error::encoding("packed word indices have an odd length"));
         }
-        let mut indices = Zeroizing::new(Vec::with_capacity(packed.len() / 2));
-        indices.extend(packed.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])));
+        let mut indices = Zeroizing::new(Vec::with_capacity(pairs.len()));
+        indices.extend(pairs.iter().map(|&pair| u16::from_be_bytes(pair)));
         Self::new(mnemonic::indices_to_entropy(&indices)?)
     }
 
@@ -178,6 +180,7 @@ impl Wallet {
         if self.entropy.len() == 16 { 12 } else { 24 }
     }
 
+    #[expect(clippy::arithmetic_side_effects, reason = "at most 24 indices")]
     pub fn word_indices(&self) -> Result<Vec<u8>> {
         let indices = mnemonic::entropy_to_indices(&self.entropy)?;
         let mut packed = Zeroizing::new(Vec::with_capacity(indices.len() * 2));
@@ -207,8 +210,9 @@ impl Wallet {
     }
 
     pub fn chain_keys(&self, network: Network, indexes: Vec<u32>, chains: Vec<ChainId>) -> Result<Vec<ChainKeyRow>> {
+        let hint = indexes.len().saturating_mul(chains.len()).min(MAX_ROWS_HINT);
         self.with_seed(|seed| {
-            let mut rows = Vec::with_capacity(indexes.len() * chains.len());
+            let mut rows = Vec::with_capacity(hint);
             for &index in &indexes {
                 for &chain in &chains {
                     let (account_pub, address) = match chain {
@@ -224,6 +228,8 @@ impl Wallet {
         })
     }
 }
+
+const MAX_ROWS_HINT: usize = 1024;
 
 fn key_row<C: ChainKeys>(seed: &Seed, network: Network, index: u32) -> Result<(Option<String>, String)> {
     let account = C::account_pub(seed, network, index)?;
@@ -419,8 +425,10 @@ pub fn solana_message(network: Network, plan: SolanaPlan) -> Result<Vec<u8>> {
 }
 #[uniffi::export]
 pub fn solana_id(raw: Vec<u8>) -> Result<String> {
-    if raw.len() <= 65 || raw[0] != 1 {
-        return Err(crate::error::encoding("invalid Solana transaction"));
-    }
-    Ok(crate::codec::base58_encode(&raw[1..65]))
+    let signature = match raw.split_first() {
+        Some((1, rest)) if rest.len() > 64 => rest.first_chunk::<64>(),
+        _ => None,
+    };
+    let signature = signature.ok_or_else(|| crate::error::encoding("invalid Solana transaction"))?;
+    Ok(crate::codec::base58_encode(signature))
 }

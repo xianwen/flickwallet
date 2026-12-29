@@ -8,13 +8,30 @@ data class BtcScanState(
     val nextChange: Int = 0,
     val fullScanAt: Long? = null,
     val probeFirst: Boolean = false,
+    val receiveCursor: Int = 0,
+    val shownReceive: Set<Int> = emptySet(),
 ) {
+    val cursor: Int get() = receiveCursor
+
+    val usedNext: Int get() = (usedReceive.maxOrNull() ?: -1) + 1
+
+    fun advanced(reach: Int): BtcScanState = copy(receiveCursor = maxOf(receiveCursor, minOf(usedNext, reach + GAP_LIMIT)))
+
+    fun keeping(old: BtcScanState?): BtcScanState =
+        if (old == null) this else copy(usedReceive = usedReceive + old.usedReceive, receiveCursor = maxOf(receiveCursor, old.receiveCursor), shownReceive = shownReceive + old.shownReceive)
+
     val needsFullScan: Boolean get() = version < VERSION || fullScanAt == null
 
     companion object {
         const val VERSION = 2
 
         const val GAP_LIMIT = 20
+
+        fun reach(listed: Collection<Int>): Int {
+            var last = -1
+            for (i in listed.distinct().sorted()) if (i <= last + GAP_LIMIT) last = i else break
+            return last
+        }
 
         fun createdEmpty(nowMs: Long) = BtcScanState(fullScanAt = nowMs)
 
@@ -82,5 +99,14 @@ class BtcScanner(private val indexer: BtcIndexer, private val addresses: BtcAddr
     }
 
     fun watched(state: BtcScanState): List<Pair<Int, Int>> =
-        (listOf(0 to 0) + state.usedReceive.sorted().map { 0 to it }).distinct() + state.usedChange.sorted().map { 1 to it } + listOf(1 to state.nextChange)
+        ((0..state.cursor).map { 0 to it } + state.usedReceive.sorted().map { 0 to it }).distinct() + state.usedChange.sorted().map { 1 to it } + listOf(1 to state.nextChange)
+
+    fun open(state: BtcScanState): Set<Pair<Int, Int>> =
+        (setOf(0 to 0, 1 to state.nextChange) + (maxOf(0, state.cursor - OPEN_BACK)..state.cursor).map { 0 to it })
+
+    fun ahead(state: BtcScanState): List<Int> = ((state.cursor + 1) until (state.cursor + BtcScanState.GAP_LIMIT)).toList()
+
+    companion object {
+        const val OPEN_BACK = 4
+    }
 }

@@ -40,6 +40,7 @@ val facts by sourceSets.creating
 val time by sourceSets.creating
 val values by sourceSets.creating
 val protocol by sourceSets.creating
+val testClock by sourceSets.creating
 kotlin.sourceSets.named("protocol") {
     kotlin.setSrcDirs(listOf(project(":data").file("src/protocol/kotlin")))
 }
@@ -85,12 +86,18 @@ dependencies {
     implementation(values.output)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.coroutines.get()}")
     add(protocol.implementationConfigurationName, values.output)
+    add(testClock.implementationConfigurationName, time.output)
+    add(testClock.compileOnlyConfigurationName, transport.output)
+    add(testClock.implementationConfigurationName, libs.kotlinx.coroutines.test)
+    testImplementation(testClock.output)
+    testImplementation(transport.output)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("org.ow2.asm:asm:9.9.1")
     testImplementation(protocol.output)
 }
 
-for (role in listOf(proof, assembly, transport, observation, input, handlers, installer, due, jobs, facts, time, values, protocol)) {
+for (role in listOf(proof, assembly, transport, observation, input, handlers, installer, due, jobs, facts, time, values, protocol, testClock)) {
     val isolated = configurations.create(role.name) {
         isCanBeConsumed = true
         isCanBeResolved = false

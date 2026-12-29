@@ -1,0 +1,1 @@
+Carteira rápida, de código aberto e de autocustódia para BTC, ETH, TRX e SOL.

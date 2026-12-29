@@ -1,41 +1,44 @@
 package app.flickwallet.model
 
+import app.flickwallet.R
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.rpc.CleartextGuard
 import app.flickwallet.data.rpc.EthServerChecks
 
 object RpcServerSetup {
-    fun title(chain: ChainKind) = "Your ${ServerList.label(chain)} server"
-    const val URL_LABEL = "RPC URL"
+    fun title(chain: ChainKind) = AppText(R.string.server_rpc_title, ServerList.label(chain))
+    val URL_LABEL: String get() = AppText(R.string.server_rpc_url)
     const val EXAMPLE = "https://eth.example.com"
-    const val HELP_FIRST = "Public servers still see your addresses."
-    const val CONNECTING = "Connecting…"
-    const val OFFLINE = "Offline"
-    const val NO_ANSWER = "No answer. Check the URL."
-    const val PLAIN_PUBLIC = "Not encrypted. Use https://"
-    const val CERT = "Certificate not publicly trusted"
-    const val REFUSED = "Refused. Check the key."
+    val HELP_FIRST: String get() = AppText(R.string.server_public_still_see)
+    val CONNECTING: String get() = AppText(R.string.server_connecting)
+    val OFFLINE: String get() = AppText(R.string.server_offline)
+    val NO_ANSWER: String get() = AppText(R.string.server_rpc_no_answer)
+    val PLAIN_PUBLIC: String get() = AppText(R.string.server_rpc_plain_public)
+    val CERT: String get() = AppText(R.string.server_cert_not_trusted)
+    val REFUSED: String get() = AppText(R.string.server_rpc_refused)
 
-    fun notRpc(chain: ChainKind) = ServerList.label(chain).let { n -> "Not ${if (n.first().lowercaseChar() in "aeiou") "an" else "a"} $n RPC server" }
+    fun notRpc(chain: ChainKind) = ServerList.label(chain).let { n ->
+        AppText(if (n.first().lowercaseChar() in "aeiou") R.string.server_rpc_not_rpc_an else R.string.server_rpc_not_rpc_a, n)
+    }
 
-    const val BAD_URL = "Check the URL."
+    val BAD_URL: String get() = AppText(R.string.server_rpc_bad_url)
 
-    const val DOWN = "Using public servers"
-    const val OFF = "Off"
-    const val USE_PUBLIC = "Turn off"
-    const val ENTER_FIRST = "Enter a server first"
+    val DOWN: String get() = AppText(R.string.server_using_public)
+    val OFF: String get() = AppText(R.string.server_off)
+    val USE_PUBLIC: String get() = AppText(R.string.server_rpc_turn_off)
+    val ENTER_FIRST: String get() = AppText(R.string.server_enter_first)
 
-    fun keep(host: String) = "Keep $host"
-    fun forgot(host: String) = "Forgot $host"
+    fun keep(host: String) = AppText(R.string.server_keep, host)
+    fun forgot(host: String) = AppText(R.string.server_forgot, host)
 
     fun wrongChain(chainId: Long, mainnet: Boolean): String {
         val on = when (chainId) {
-            1L -> "Mainnet"
-            11_155_111L -> "Sepolia"
+            1L -> AppText(R.string.server_mainnet)
+            11_155_111L -> AppText(R.string.network_sepolia)
             17_000L -> "Holesky"
-            else -> "Chain $chainId"
+            else -> AppText(R.string.server_chain_id, chainId)
         }
-        return "$on, not ${if (mainnet) "mainnet" else "Sepolia"}"
+        return if (mainnet) AppText(R.string.server_wrong_not_mainnet, on) else AppText(R.string.server_wrong_not_named, on, AppText(R.string.network_sepolia))
     }
 
     sealed interface Prep {
@@ -43,6 +46,14 @@ object RpcServerSetup {
 
         data class AskPlain(val url: String) : Prep
         data class Bad(val message: String) : Prep
+
+        object Offline : Prep
+    }
+
+    data class Result(val text: String, val danger: Boolean) {
+        companion object {
+            val OFFLINE: Result get() = Result(RpcServerSetup.OFFLINE, danger = false)
+        }
     }
 
     fun normalize(text: String): String {
@@ -63,7 +74,7 @@ object RpcServerSetup {
         val url = normalize(text)
         val (scheme, host) = parts(url) ?: return Prep.Bad(BAD_URL)
         if (scheme !in setOf("https", "wss", "http", "ws")) return Prep.Bad(BAD_URL)
-        if (!online) return Prep.Bad(OFFLINE)
+        if (!online) return Prep.Offline
         if (scheme == "http" || scheme == "ws") {
             if (!CleartextGuard.allowed(host)) return Prep.Bad(PLAIN_PUBLIC)
             if (!plainOk) return Prep.AskPlain(url)

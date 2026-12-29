@@ -2,6 +2,7 @@ package app.flickwallet.data.sync
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import app.flickwallet.data.btc.BtcIndexerException
 import app.flickwallet.data.btc.BtcSync
 import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.store.WalletEntry
@@ -27,6 +28,8 @@ class BtcChainSync(
 
     companion object {
         const val KIND = "btc"
+
+        fun isRateLimit(e: Throwable): Boolean = e is BtcIndexerException && e.retryAfterMs != null && !e.unreachable
 
         const val NO_KEY = "No Bitcoin key for this wallet"
 

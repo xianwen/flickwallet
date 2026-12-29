@@ -26,7 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.model.AppText
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
 import app.flickwallet.ui.Gap
@@ -47,11 +49,12 @@ object AddWalletTags {
 @Composable
 fun AddWalletScreen(nav: Nav, model: AppModel, activity: Activity?) {
     val create = rememberCreateWallet(nav, model, activity)
-    Screen(pane = "Add wallet", title = "Add wallet", onBack = { nav.back() }) {
+    val title = AppText(R.string.add_wallet)
+    Screen(pane = title, title = title, onBack = { nav.back() }) {
         Gap(16.dp)
-        ActionCard("Create wallet", Icons.Plus, create, AddWalletTags.CREATE)
+        ActionCard(AppText(R.string.add_wallet_create), Icons.Plus, create, AddWalletTags.CREATE)
         Gap(12.dp)
-        ActionCard("Import wallet", Icons.Import, { nav.push(Route.Import()) }, AddWalletTags.IMPORT)
+        ActionCard(AppText(R.string.add_wallet_import), Icons.Import, { nav.push(Route.Import()) }, AddWalletTags.IMPORT)
     }
 }
 

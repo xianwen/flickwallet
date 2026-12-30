@@ -6,7 +6,9 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.CancellationException
 import app.flickwallet.core.Network
+import app.flickwallet.data.btc.BtcAddressBalance
 import app.flickwallet.data.btc.BtcAddressCounts
+import app.flickwallet.data.btc.BtcAddressStats
 import app.flickwallet.data.btc.BtcIndexedUtxo
 import app.flickwallet.data.btc.BtcIndexer
 import app.flickwallet.data.btc.BtcIndexerException
@@ -56,6 +58,15 @@ class ElectrumIndexer(
     }
 
     override suspend fun txCount(address: String): Int = counts(address).total
+
+    override suspend fun scanStats(address: String): BtcAddressStats = op {
+        val n = history(address).size
+        if (n == 0) return@op BtcAddressStats(0, BtcAddressBalance(0, 0))
+        val b = connection.call("blockchain.scripthash.get_balance", listOf(jStr(scripthash(address))))
+        val confirmed = long(b["confirmed"])
+        val unconfirmed = long(b["unconfirmed"])
+        BtcAddressStats(n, if (confirmed != null && unconfirmed != null) BtcAddressBalance(confirmed, unconfirmed) else null)
+    }
 
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = op {
         val h = history(address)

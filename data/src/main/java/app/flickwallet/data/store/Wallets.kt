@@ -14,7 +14,7 @@ data class WalletEntry(
     val name: String,
     val address: String?,
     val accountIndex: Int?,
-    val phraseId: String?,
+    val groupAddress: String?,
     val position: Long,
     val btcXpub: String? = null,
     val btcAddress: String? = null,
@@ -63,10 +63,10 @@ class Wallets(private val store: Store) {
                     add(
                         WalletEntry(
                             id = c.getLong(0),
-                            name = if (c.isNull(1)) WalletRules.defaultAccountName(if (c.isNull(3)) null else c.getInt(3)) else c.getString(1),
+                            name = if (c.isNull(1)) WalletRules.defaultNumberedName(if (c.isNull(3)) null else c.getInt(3)) else c.getString(1),
                             address = if (c.isNull(2)) null else c.getString(2),
                             accountIndex = if (c.isNull(3)) null else c.getInt(3),
-                            phraseId = if (c.isNull(4)) null else c.getString(4),
+                            groupAddress = if (c.isNull(4)) null else c.getString(4),
                             position = if (c.isNull(5)) c.getLong(0) else c.getLong(5),
                             btcXpub = if (c.isNull(6)) null else c.getString(6),
                             btcAddress = if (c.isNull(7)) null else c.getString(7),
@@ -142,14 +142,14 @@ class Wallets(private val store: Store) {
 
     suspend fun pendingRecovery(): List<WalletEntry> = store.read { db -> pendingOf(db, readAll(db)) }.sortedBy { it.id }
 
-    suspend fun restoreRecovered(id: Long, address: String, index: Int, phraseId: String): Boolean = store.write(setOf(Table.WALLET)) { db ->
+    suspend fun restoreRecovered(id: Long, address: String, index: Int, groupAddress: String): Boolean = store.write(setOf(Table.WALLET)) { db ->
         val clash = db.rawQuery("SELECT 1 FROM wallets WHERE id != ? AND address = ? COLLATE NOCASE", arrayOf(id.toString(), address)).use { it.moveToFirst() }
         db.update(
             "wallets",
             ContentValues().apply {
                 if (clash) putNull("address") else put("address", address)
                 put("account_index", index)
-                put("phrase_id", phraseId)
+                put("phrase_id", groupAddress)
             },
             "id = $id", null,
         )
@@ -283,16 +283,16 @@ class Wallets(private val store: Store) {
             db.rawQuery(BTC_RECEIVE, null).use { c -> buildMap { while (c.moveToNext()) if (!c.isNull(1)) put(c.getLong(0), c.getString(1)) } }
         }.distinctUntilChanged()
 
-    suspend fun setPhraseId(id: Long, phraseId: String) = store.write(setOf(Table.WALLET)) { db ->
-        db.update("wallets", ContentValues().apply { put("phrase_id", phraseId) }, "id = $id", null)
+    suspend fun setGroupAddress(id: Long, groupAddress: String) = store.write(setOf(Table.WALLET)) { db ->
+        db.update("wallets", ContentValues().apply { put("phrase_id", groupAddress) }, "id = $id", null)
     }
 
-    suspend fun saveScan(phraseId: String, funded: Collection<Int>) = store.write(setOf(Table.PHRASE_SCAN)) { db ->
+    suspend fun saveScan(groupAddress: String, funded: Collection<Int>) = store.write(setOf(Table.PHRASE_SCAN)) { db ->
         funded.forEach { i ->
             db.insertWithOnConflict(
                 "phrase_scan", null,
                 ContentValues().apply {
-                    put("phrase_id", phraseId)
+                    put("phrase_id", groupAddress)
                     put("idx", i)
                 },
                 SQLiteDatabase.CONFLICT_IGNORE,
@@ -300,8 +300,8 @@ class Wallets(private val store: Store) {
         }
     }
 
-    suspend fun funded(phraseId: String): Set<Int> = store.read { db ->
-        db.rawQuery("SELECT idx FROM phrase_scan WHERE phrase_id = ?", arrayOf(phraseId)).use { c ->
+    suspend fun funded(groupAddress: String): Set<Int> = store.read { db ->
+        db.rawQuery("SELECT idx FROM phrase_scan WHERE phrase_id = ?", arrayOf(groupAddress)).use { c ->
             buildSet { while (c.moveToNext()) add(c.getInt(0)) }
         }
     }
@@ -309,13 +309,13 @@ class Wallets(private val store: Store) {
     suspend fun removeRows(id: Long) = store.write(ROW_TABLES) { db -> deleteRows(db, id) }
 
     internal fun deleteRows(db: SQLiteDatabase, id: Long) {
-        val phraseId = db.rawQuery("SELECT phrase_id FROM wallets WHERE id = $id", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+        val groupAddress = db.rawQuery("SELECT phrase_id FROM wallets WHERE id = $id", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
         listOf("tx", "balance", "history_progress", "wallet_meta", "asset_sort", "btc_scan", "btc_address", "notify_baseline", "notify_chain", "notified").forEach { db.delete(it, "wallet_id = $id", null) }
         db.delete("wallets", "id = $id", null)
         readRecovered(db).takeIf { id in it }?.let { setRecovered(db, it - id) }
-        if (phraseId != null) {
-            val others = db.rawQuery("SELECT COUNT(*) FROM wallets WHERE phrase_id = ?", arrayOf(phraseId)).use { c -> c.moveToFirst(); c.getInt(0) }
-            if (others == 0) db.delete("phrase_scan", "phrase_id = ?", arrayOf(phraseId))
+        if (groupAddress != null) {
+            val others = db.rawQuery("SELECT COUNT(*) FROM wallets WHERE phrase_id = ?", arrayOf(groupAddress)).use { c -> c.moveToFirst(); c.getInt(0) }
+            if (others == 0) db.delete("phrase_scan", "phrase_id = ?", arrayOf(groupAddress))
         }
     }
 
@@ -414,7 +414,7 @@ object WalletRules {
     fun poolAccountN(index: Int, siblings: Collection<StoredName>): Int =
         generateSequence(index + 1) { it + 1 }.first { isFree(NameKind.ACCOUNT, it, siblings) }
 
-    fun defaultAccountName(accountIndex: Int?): String = generatedText(NameKind.ACCOUNT, (accountIndex ?: 0) + 1)
+    fun defaultNumberedName(accountIndex: Int?): String = generatedText(NameKind.ACCOUNT, (accountIndex ?: 0) + 1)
 
     private val WALLET_N = Regex("^Wallet (\\d+)$", RegexOption.IGNORE_CASE)
 

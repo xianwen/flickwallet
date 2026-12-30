@@ -76,9 +76,8 @@ jobs:
       - name: Start MobSF
         run: |
           set -euo pipefail
-          key="$(openssl rand -hex 32)"
-          echo "::add-mask::$key"
-          echo "MOBSF_KEY=$key" >> "$GITHUB_ENV"
+          (umask 077 && openssl rand -hex 32 > "$RUNNER_TEMP/mobsf.key")
+          key="$(cat "$RUNNER_TEMP/mobsf.key")"
           docker run -d --name mobsf -p 127.0.0.1:8000:8000 -e MOBSF_API_KEY="$key" "$MOBSF_IMAGE"
           for _ in $(seq 1 60); do
             if curl -fsS -o /dev/null -H "Authorization: $key" http://127.0.0.1:8000/api/v1/scans; then exit 0; fi
@@ -92,16 +91,17 @@ jobs:
         run: |
           set -euo pipefail
           api=http://127.0.0.1:8000/api/v1
+          key="$(cat "$RUNNER_TEMP/mobsf.key")"
           mkdir report
-          hash="$(curl -fsS -H "Authorization: $MOBSF_KEY" -F "file=@apk/$APK_NAME" "$api/upload" | jq -r .hash)"
+          hash="$(curl -fsS -H "Authorization: $key" -F "file=@apk/$APK_NAME" "$api/upload" | jq -r .hash)"
           if [ -z "$hash" ] || [ "$hash" = null ]; then
             echo "::error::Upload failed"
             exit 1
           fi
-          curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/scan" > /dev/null
-          curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/report_json" > report/mobsf-report.json
-          curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/download_pdf" -o report/mobsf-report.pdf || echo "::warning::No PDF report"
-          curl -fsS -H "Authorization: $MOBSF_KEY" --data-urlencode "hash=$hash" "$api/scorecard" > report/mobsf-scorecard.json || echo "::warning::No scorecard"
+          curl -fsS -H "Authorization: $key" --data-urlencode "hash=$hash" "$api/scan" > /dev/null
+          curl -fsS -H "Authorization: $key" --data-urlencode "hash=$hash" "$api/report_json" > report/mobsf-report.json
+          curl -fsS -H "Authorization: $key" --data-urlencode "hash=$hash" "$api/download_pdf" -o report/mobsf-report.pdf || echo "::warning::No PDF report"
+          curl -fsS -H "Authorization: $key" --data-urlencode "hash=$hash" "$api/scorecard" > report/mobsf-scorecard.json || echo "::warning::No scorecard"
           cp "apk/$APK_NAME.sha256" report/
           {
             echo "## MobSF scan of $APK_NAME"

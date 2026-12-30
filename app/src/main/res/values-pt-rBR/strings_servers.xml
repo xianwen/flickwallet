@@ -86,4 +86,5 @@
     <string name="servers_title">Servidores</string>
     <string name="server_edit_own">Editar seu servidor de %1$s</string>
     <string name="server_wrong_not_named">%1$s, não %2$s</string>
+    <string name="server_help_command_label">Comando</string>
 </resources>

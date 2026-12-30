@@ -100,7 +100,7 @@ internal fun ColumnScope.RecentPanel(
     val zone = java.time.ZoneId.systemDefault()
     val shown = remember(list, now / 60_000, zone) { recentRows(list, now, zone, java.util.Locale.getDefault()) }
     val form = addressForm(
-        shown, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - (Shapes.homeCardInset * 2 + Shapes.cardPad * 2 + 52.dp), AddressFormMemo.HOME,
+        shown, windowWidthDp() - (Shapes.homeCardInset * 2 + Shapes.cardPad * 2 + 52.dp), uiMemos().home,
     )
     shown.forEach { r -> ActivityRow(r, form) { onRow(r.id) } }
     }
@@ -168,6 +168,7 @@ private fun SlotLine(center: Boolean = false, content: @Composable RowScope.() -
     content = content,
 )
 
+@android.annotation.SuppressLint("ModifierParameter")
 @Composable
 internal fun RowScope.UnavailableLine(onRetry: () -> Unit, textModifier: Modifier = Modifier, online: Boolean = true) {
     Txt(HistoryText.UNAVAILABLE, T.body, colors.ink2, textModifier.weight(1f))

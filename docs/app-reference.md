@@ -17,7 +17,7 @@ For how keys are protected and which servers the app contacts, see
 - The app's manifest declares one activity, its main screen, which opens from the launcher. It
   declares no deep links, no links that open it from a web page, and no way to receive shared
   text from other apps.
-- The app has no camera or QR scanner. You enter addresses and phrases by typing or pasting.
+- Send can scan a QR code for the recipient. Only a tap on Scan asks for the camera. Frames are decoded on the phone and never stored or sent. Phrases are typed or pasted.
 - The app opens other apps when you tap:
   - Share on the Receive screen: Android's share menu, with your address as plain text
   - Contact us in Settings > About: your email app, with Flick Wallet's address filled in
@@ -315,6 +315,13 @@ app cannot reach `.onion` addresses.
   email app, the app copies the address. If it cannot copy it either, it shows the address.
 - Version shows the installed version. A tap opens a dialog with the version line, the license,
   and links to the GitHub repository and flickwallet.app. The version line cannot be copied.
+- Export logs, the last card under About, saves a copy of the app's diagnostic log to Downloads
+  as flick-wallet-log.txt and opens the share sheet. Nothing is sent unless you pick where to send
+  it. The copy stays in Downloads until you delete it; the next export replaces it. The log itself
+  stays on the phone: about 1 MB of recent events (syncs, new transactions, notification
+  decisions, the type of each error) and the last crash. The app writes no keys, recovery phrases, PINs, addresses or
+  amounts to it, and it removes text that looks like one before it saves a line. That check works
+  by the shape of the text, so it cannot recognize a short number written without a label.
 
 ## Notifications
 

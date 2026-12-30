@@ -3,6 +3,7 @@ package app.flickwallet.model
 import app.flickwallet.core.security.KeystoreAliases
 import app.flickwallet.core.security.SecretWipe
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -336,7 +337,7 @@ internal class AccountSession(
     internal fun deleteSnapshot(id: Long) = synchronized(snapshotLock) { snapshotFor(id).delete() }
 
     internal fun infoOf(e: WalletEntry) =
-        WalletInfo(e.accountIndex ?: 0, e.address!!, e.id, GeneratedNames.of(e).name, e.phraseId, e.gen).also { repoFor(e.id, e.address) }
+        WalletInfo(e.accountIndex ?: 0, e.address!!, e.id, GeneratedNames.of(e).name, e.groupAddress, e.gen).also { repoFor(e.id, e.address) }
 
     private var listWatch: Job? = null
 
@@ -356,7 +357,7 @@ internal class AccountSession(
                 if (list.any { it.groupId == null } || list.any { it.id !in vaultIds }) regroup()
                 if (!publish(rows)) return@collect
                 val w = _wallet.value ?: return@collect
-                list.firstOrNull { it.id == w.id }?.let { e -> if (GeneratedNames.of(e).name != w.name || e.phraseId != w.phraseId) activate(e) }
+                list.firstOrNull { it.id == w.id }?.let { e -> if (GeneratedNames.of(e).name != w.name || e.groupAddress != w.groupAddress) activate(e) }
             }
         }
     }
@@ -436,7 +437,7 @@ internal class AccountSession(
 
     private suspend fun recoverOnce(): List<Long> {
         if (wallets.all().isNotEmpty() && wallets.pendingRecovery().isEmpty() && wallets.recoveredIds().isEmpty()) {
-            if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false)) prefs.edit().putBoolean(AppModel.VAULT_ROWS_CHECKED, true).apply()
+            if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false)) prefs.edit { putBoolean(AppModel.VAULT_ROWS_CHECKED, true) }
             return emptyList()
         }
         val listed = KeyVault.storedIds(noBackupDir)
@@ -446,21 +447,21 @@ internal class AccountSession(
         val snaps = read.mapValues { (_, s) -> s.name to s.address }
         val added = wallets.recoverFromVaults(ids, snaps, read.filterValues { it.nameN > 0 }.mapValues { (_, s) -> s.nameN })
         if (added.isNotEmpty()) for (chain in ChainReady.KEYS.keys) ChainReady.set(prefs, chain, false)
-        if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false) && wallets.pendingRecovery().isEmpty()) prefs.edit().putBoolean(AppModel.VAULT_ROWS_CHECKED, true).apply()
+        if (!prefs.getBoolean(AppModel.VAULT_ROWS_CHECKED, false) && wallets.pendingRecovery().isEmpty()) prefs.edit { putBoolean(AppModel.VAULT_ROWS_CHECKED, true) }
         return added
     }
 
     internal suspend fun provenIndex(e: WalletEntry, secret: WalletSecret): Int? {
         if (e.accountIndex != null || e.id !in wallets.recoveredIds()) return null
         val derived = FlickCore.deriveAccounts(secret, coreNetwork, (0 until RECOVER_SCAN).toList()).map { it.address }
-        val phraseId = derived[0]
+        val groupAddress = derived[0]
         val index = e.address?.let { a -> derived.indexOfFirst { it.equals(a, ignoreCase = true) } }?.takeIf { it >= 0 }
             ?: WalletRules.nextAccountIndex(
-                wallets.all().filter { it.id != e.id && it.phraseId.equals(phraseId, ignoreCase = true) }.mapNotNull { it.accountIndex }.toSet(),
-                wallets.funded(phraseId),
+                wallets.all().filter { it.id != e.id && it.groupAddress.equals(groupAddress, ignoreCase = true) }.mapNotNull { it.accountIndex }.toSet(),
+                wallets.funded(groupAddress),
             )
         val address = if (index < derived.size) derived[index] else FlickCore.deriveAccounts(secret, coreNetwork, listOf(index)).single().address
-        wallets.restoreRecovered(e.id, address, index, phraseId)
+        wallets.restoreRecovered(e.id, address, index, groupAddress)
         return index
     }
 

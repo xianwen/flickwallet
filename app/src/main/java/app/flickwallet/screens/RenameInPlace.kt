@@ -211,7 +211,7 @@ internal fun RenameField(
                     keyboardActions = KeyboardActions(onDone = { onDone() }),
                 )
             }
-            PrimaryButton("Save", onSave, Modifier.width(76.dp).height(56.dp).testTag(AccountTags.RENAME_SAVE), enabled = saveOn)
+            PrimaryButton(AppText(R.string.rename_save), onSave, Modifier.width(76.dp).height(56.dp).testTag(AccountTags.RENAME_SAVE), enabled = saveOn)
         }
         Spacer(Modifier.height(6.dp))
         Box(

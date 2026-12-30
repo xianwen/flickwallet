@@ -20,41 +20,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install actionlint and zizmor
-        working-directory: ${{ runner.temp }}
-        env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          ZIZMOR_VERSION: 1.33.1
-          ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
-        run: |
-          set -euo pipefail
-          curl -fsSLo actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
-          curl -fsSLo zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
-          echo "${ZIZMOR_SHA256}  zizmor.tar.gz" | sha256sum -c -
-          mkdir -p bin
-          tar -xzf actionlint.tar.gz -C bin actionlint
-          tar -xzf zizmor.tar.gz -C bin zizmor
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          bin/actionlint --version
-          bin/zizmor --version
+      - name: Install the pinned actionlint, shellcheck and zizmor (.github/audit/pins.sh)
+        run: bash .github/audit/install.sh "$RUNNER_TEMP/audit-bin"
 
-      - name: actionlint
-        run: actionlint -color
-
-      - name: zizmor
+      - name: actionlint (with shellcheck) and zizmor
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/zizmor.yml" <<'CONFIG'
-          rules:
-            unpinned-uses:
-              config:
-                policies:
-                  "*": hash-pin
-            self-repository:
-              disable: true
-          CONFIG
-          zizmor --config "$RUNNER_TEMP/zizmor.yml" --format github .github/
+          ZIZMOR_FORMAT: github
+        run: bash .github/audit/audit.sh "$RUNNER_TEMP/audit-bin" .

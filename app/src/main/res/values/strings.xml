@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Flick Wallet</string>
 
     <string name="action_continue">Continue</string>
@@ -59,16 +59,17 @@
     <string name="phrase_enter_named">Enter %s\'s phrase</string>
     <string name="phrase_count_of_12">%d of 12 words</string>
     <string name="phrase_count_of_24">%d of 24 words</string>
-    <string name="phrase_count">%d words</string>
+    <string name="phrase_count" tools:ignore="PluralsCandidate">%d words</string>
     <string name="phrase_word_spoken">Word %1$d, %2$s</string>
 
     <string name="import_hint">12 or 24 words</string>
     <string name="import_check_word">Check word %d</string>
     <string name="import_invalid">Invalid phrase</string>
     <string name="import_already_added">Already added: %s</string>
+    <string name="import_refused">Already on this phone</string>
     <string name="import_add_account">Add account</string>
     <string name="import_account_save_failed">Couldn’t save account %1$d</string>
-    <string name="import_confirm_title">Import %1$d accounts</string>
+    <string name="import_confirm_title" tools:ignore="PluralsCandidate">Import %1$d accounts</string>
     <string name="import_import">Import</string>
 
     <string name="save_pin_first">Set a PIN first.</string>
@@ -97,8 +98,8 @@
     <string name="addresses_none">None</string>
     <string name="addresses_search">Search addresses</string>
     <string name="addresses_no_match">No match</string>
-    <string name="addresses_results_one">%1$s, %2$d result</string>
-    <string name="addresses_results_many">%1$s, %2$d results</string>
+    <string name="addresses_results_one" tools:ignore="PluralsCandidate">%1$s, %2$d result</string>
+    <string name="addresses_results_many" tools:ignore="PluralsCandidate">%1$s, %2$d results</string>
     <string name="about_title">About</string>
     <string name="about_version">Version</string>
     <string name="diag_export_logs">Export logs</string>
@@ -115,9 +116,9 @@
     <string name="about_site" translatable="false">flickwallet.app</string>
     <string name="about_contact_address" translatable="false">hello@flickwallet.app</string>
     <string name="notify_received">Received %1$s</string>
-    <string name="notify_received_count">%1$d received</string>
+    <string name="notify_received_count" tools:ignore="PluralsCandidate">%1$d received</string>
     <string name="notify_sent">Sent %1$s</string>
-    <string name="notify_count">%1$d transactions</string>
+    <string name="notify_count" tools:ignore="PluralsCandidate">%1$d transactions</string>
     <string name="notify_pending">Pending</string>
     <string name="notify_public_title">New transaction</string>
     <string name="notify_yesterday_at">yesterday %1$s</string>

@@ -54,8 +54,11 @@ internal class WalletKeys(
 
     internal suspend fun loadKeyFlag() = withContext(Dispatchers.IO) {
         val w = accounts._wallet.value
-        _stranded.value = w != null && auth.gate.stranded(w.id)
-        _keyInvalidated.value = w != null && w.address != null && auth.gate.hasPin() && auth.gate.needsPhrase(w.id)
+        val stranded = w != null && auth.gate.stranded(w.id)
+        val gone = w != null && w.address != null && auth.gate.hasPin() && auth.gate.needsPhrase(w.id)
+        if (accounts._wallet.value?.id != w?.id) return@withContext
+        _stranded.value = stranded
+        _keyInvalidated.value = gone
     }
 
     fun onActiveChanged(id: Long) {
@@ -66,9 +69,9 @@ internal class WalletKeys(
 
     val stranded: StateFlow<Boolean> = _stranded
 
-    suspend fun rekey(activity: Activity, phrase: String): String? = keyLock.withLock { rekeyLocked(activity, phrase) }
+    suspend fun rekey(activity: Activity, phrase: String, onMatched: suspend () -> Unit = {}): String? = keyLock.withLock { rekeyLocked(activity, phrase, onMatched) }
 
-    private suspend fun rekeyLocked(activity: Activity, phrase: String): String? {
+    private suspend fun rekeyLocked(activity: Activity, phrase: String, onMatched: suspend () -> Unit): String? {
         val w = accounts._wallet.value ?: return AppText(R.string.rekey_no_wallet)
         val secret = try {
             withOwned(WalletSecret::close, Dispatchers.Default) { FlickCore.importPhrase(phrase) }
@@ -76,24 +79,25 @@ internal class WalletKeys(
             return AppText(R.string.rekey_invalid_phrase)
         }
         secret.use { s ->
-            val (phraseId, own) = withContext(Dispatchers.Default) {
+            val (groupAddress, own) = withContext(Dispatchers.Default) {
                 val list = FlickCore.deriveAccounts(s, coreNetwork, listOf(0, w.index).distinct())
                 list.first { it.index == 0 }.address to list.first { it.index == w.index }.address
             }
-            val match = if (w.phraseId != null) phraseId.equals(w.phraseId, ignoreCase = true) else own.equals(w.address, ignoreCase = true)
+            val match = if (w.groupAddress != null) groupAddress.equals(w.groupAddress, ignoreCase = true) else own.equals(w.address, ignoreCase = true)
             if (!match) {
                 return AppText(R.string.rekey_other_wallet)
             }
-            if (w.phraseId == null) accounts.wallets.setPhraseId(w.id, phraseId)
+            onMatched()
+            if (w.groupAddress == null) accounts.wallets.setGroupAddress(w.id, groupAddress)
             val others = withContext(Dispatchers.Default) {
                 accounts._walletList.value.filter { e ->
                     e.id != w.id && e.address != null && (
-                        e.phraseId?.equals(phraseId, ignoreCase = true)
+                        e.groupAddress?.equals(groupAddress, ignoreCase = true)
                             ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(s, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
                         )
                 }
             }
-            others.filter { it.phraseId == null }.forEach { runCatching { accounts.wallets.setPhraseId(it.id, phraseId) } }
+            others.filter { it.groupAddress == null }.forEach { runCatching { accounts.wallets.setGroupAddress(it.id, groupAddress) } }
             val targets = withContext(Dispatchers.IO) {
                 (listOf(w.id) + others.map { it.id })
                     .map { accounts.vaultIds[it] ?: it }.distinct()
@@ -149,10 +153,10 @@ internal class WalletKeys(
         return if (gone) w.id else null
     }
 
-    fun notePhraseId(w: WalletInfo, secret: WalletSecret) {
-        if (w.phraseId != null) return
+    fun noteGroupAddress(w: WalletInfo, secret: WalletSecret) {
+        if (w.groupAddress != null) return
         val id0 = runCatching { FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address }.getOrNull() ?: return
-        scope.launch { runCatching { accounts.wallets.setPhraseId(w.id, id0) } }
+        scope.launch { runCatching { accounts.wallets.setGroupAddress(w.id, id0) } }
     }
 
     suspend fun revealPhrase(activity: Activity, groupId: Long? = null, subtitle: String? = null): PhraseReveal {
@@ -173,7 +177,7 @@ internal class WalletKeys(
         } ?: return PhraseReveal.Cancelled
         return withContext(Dispatchers.Default) {
             secret.use { secret ->
-                if (w != null && w.phraseId == null) runCatching { accounts.wallets.setPhraseId(w.id, FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address) }
+                if (w != null && w.groupAddress == null) runCatching { accounts.wallets.setGroupAddress(w.id, FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address) }
                 if (w != null) pool.fillPool(w.id, secret)
                 val idx = FlickCore.wordIndices(secret)
                 val list = FlickCore.wordlist

@@ -11,9 +11,9 @@ class ActiveWalletRows internal constructor(private val resolve: suspend () -> W
         createdBlock: Long?,
         nowMs: Long,
         name: String? = null,
-        phraseId: String? = null,
+        groupAddress: String? = null,
     ) =
-        resolve().saveWallet(accountIndex, address, createdBlock, nowMs, name, phraseId)
+        resolve().saveWallet(accountIndex, address, createdBlock, nowMs, name, groupAddress)
     suspend fun accountAddress() = resolve().accountAddress()
     suspend fun balances() = resolve().balances()
     suspend fun price(pair: String) = resolve().price(pair)

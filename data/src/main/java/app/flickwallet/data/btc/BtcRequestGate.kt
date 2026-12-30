@@ -100,6 +100,7 @@ class GatedIndexer(private val inner: BtcIndexer, private val gate: BtcRequestGa
     override suspend fun txCount(address: String) = g("txCount") { inner.txCount(address) }
     override val hasCounts: Boolean get() = inner.hasCounts
     override suspend fun counts(address: String) = g("txCount") { inner.counts(address) }
+    override suspend fun scanStats(address: String) = g("txCount") { inner.scanStats(address) }
     override suspend fun txs(address: String, maxConfirmed: Int) = g("txs") { inner.txs(address, maxConfirmed) }
     override suspend fun history(address: String, maxConfirmed: Int) = g("txs") { inner.history(address, maxConfirmed) }
     override suspend fun utxos(address: String) = g("utxos") { inner.utxos(address) }

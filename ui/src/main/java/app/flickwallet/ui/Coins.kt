@@ -208,7 +208,7 @@ fun TxRow(
         Column(Modifier.weight(1f)) {
             if (stack) {
                 androidx.compose.foundation.text.BasicText(verbLine, style = T.body)
-                Txt(amount, T.bodyMedium, amountColor, strike = struck)
+                AmountTxt(amount, T.bodyMedium, amountColor, strike = struck)
                 if (usd != null) Txt(usd, T.meta, c.ink2)
                 if (who.isNotEmpty() || ownName != null) whoLine(Modifier)
                 timeLine()
@@ -246,7 +246,7 @@ fun TxRow(
                             if (timeShown) {
                                 androidx.compose.foundation.text.BasicText(if (timeOnLine1) time else timeAlone, Modifier.layoutId(ROW_TIME), style = meta, softWrap = false, maxLines = 1)
                             }
-                            Txt(amount, T.bodyMedium.copy(textAlign = TextAlign.End), amountColor, Modifier.layoutId(ROW_AMOUNT), strike = struck, maxLines = 1)
+                            AmountTxt(amount, T.bodyMedium.copy(textAlign = TextAlign.End), amountColor, Modifier.layoutId(ROW_AMOUNT), strike = struck, maxLines = 1)
                             if (usd != null) androidx.compose.foundation.text.BasicText(usd, Modifier.layoutId(ROW_USD), style = meta, softWrap = false, maxLines = 1)
                             if (hasWho) whoLine(Modifier.layoutId(ROW_WHO))
                         },

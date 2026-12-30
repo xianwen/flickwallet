@@ -26,6 +26,7 @@ object GeneratedNames {
 
     fun of(g: WalletGroup): WalletGroup = g.nameN?.let { g.copy(name = shown(NameKind.WALLET, it)) } ?: g
 
+    @android.annotation.SuppressLint("AppBundleLocaleChanges")
     fun install(context: Context) {
         val app = context.applicationContext ?: context
         val languages: List<Resources> = localeTags(app).map { tag ->

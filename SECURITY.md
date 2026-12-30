@@ -54,6 +54,8 @@ Out of scope:
 
 - How the app protects keys, and what it does not protect against:
   [docs/security/architecture.md](docs/security/architecture.md)
+- The secure design principles, every cryptographic algorithm with its key length, and how weak
+  algorithms are avoided: [docs/security/security-design.md](docs/security/security-design.md)
 - The app against the OWASP MASVS: [docs/security/owasp-masvs.md](docs/security/owasp-masvs.md)
 - The automated security checks and the rules for workflows:
   [docs/security/ci-checks.md](docs/security/ci-checks.md)

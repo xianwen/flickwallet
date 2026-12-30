@@ -142,7 +142,7 @@ fun AccountsSheet(model: AppModel, onClose: () -> Unit, onSwitch: (Long) -> Unit
     val active by model.wallet.collectAsStateWithLifecycle()
     Sheet(
         AppText(R.string.accounts_title), onClose, capped = true, draggable = true, openExpanded = WalletSheet.opensExpandedFor(accounts),
-        titleAction = { SheetTextButton("Edit", "Edit accounts", onEdit, Modifier.testTag(AccountTags.EDIT)) },
+        titleAction = { SheetTextButton(AppText(R.string.accounts_edit_short), AppText(R.string.accounts_edit), onEdit, Modifier.testTag(AccountTags.EDIT)) },
         centred = true,
     ) {
         val state = rememberLazyListState()
@@ -424,7 +424,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                                 if (r is AppModel.AccountAdd.Added) {
                                     added = r.id
                                     val name = model.walletList.value.firstOrNull { it.id == r.id }?.name
-                                    if (name != null) view.announceForAccessibility("$name added")
+                                    if (name != null) view.announceForAccessibility(AppText(R.string.accounts_added_said, name))
                                 }
                             } finally {
                                 adding = false
@@ -434,7 +434,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SecondaryButton("Add wallet", { nav.push(Route.AddWallet) }, Modifier.weight(1f).testTag(AccountTags.ADD_WALLET))
+                SecondaryButton(AppText(R.string.add_wallet), { nav.push(Route.AddWallet) }, Modifier.weight(1f).testTag(AccountTags.ADD_WALLET))
             }
             Spacer(Modifier.height(clearance.height))
         }

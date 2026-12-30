@@ -8,6 +8,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.content.edit
 import java.io.File
 import javax.crypto.Cipher
 import kotlin.coroutines.resume
@@ -311,7 +312,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
     internal var pinCheck: PinCheckState
         get() = PinCheckState.decode(prefs.getString(PREF_CHECK, null)) ?: PinCheckState(System.currentTimeMillis())
         set(v) {
-            prefs.edit().putString(PREF_CHECK, v.encode()).apply()
+            prefs.edit { putString(PREF_CHECK, v.encode()) }
         }
 
     val fingerprintOn: Boolean get() = fingerprintAlive()
@@ -333,7 +334,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
         fpAlive = false
         runCatching { window.delete() }
         runCatching { deviceKey.delete() }
-        prefs.edit().remove(PREF_CHECK).apply()
+        prefs.edit { remove(PREF_CHECK) }
     }
 
     private suspend fun testKey(): VaultKey? = withOwned({ it?.close() }) {

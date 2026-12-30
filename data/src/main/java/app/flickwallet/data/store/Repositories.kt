@@ -99,7 +99,7 @@ class WalletRepository(
         const val META_GAP_BS_FAILS = "hist_gap_bs_fails"
         const val META_BTC_PENDING_LISTED_BY = "btc_pending_listed_by"
 
-        private val PER_WALLET = setOf("logs_scanned_to", "last_checked_ms", "last_finality_check", META_REJECTED_HORIZON, META_KEY_INVALIDATED, META_DEAD_HORIZON, "btc_scan_progress", META_BTC_PENDING_LISTED_BY)
+        private val PER_WALLET = setOf("logs_scanned_to", "last_checked_ms", "last_finality_check", META_REJECTED_HORIZON, META_KEY_INVALIDATED, META_DEAD_HORIZON, "btc_scan_progress", META_BTC_PENDING_LISTED_BY, "btc_address_counts")
 
         private const val SKIP_CAP = 400
 
@@ -147,7 +147,7 @@ class WalletRepository(
         createdBlock: Long?,
         nowMs: Long,
         name: String? = null,
-        phraseId: String? = null,
+        groupAddress: String? = null,
     ) = store.write(setOf(Table.WALLET, Table.ACCOUNT, Table.NOTIFY)) { db ->
             if (removed) return@write
         NoticeBaselines.open(db, walletId, nowMs)
@@ -157,13 +157,13 @@ class WalletRepository(
             put("created_block", createdBlock)
             put("created_at", nowMs)
             if (name != null) { put("name", name); putNull("name_n") }
-            if (phraseId != null) put("phrase_id", phraseId)
+            if (groupAddress != null) put("phrase_id", groupAddress)
         }
         if (db.update("wallets", values, "id = $walletId", null) == 0) {
             values.put("id", walletId)
             values.put("position", walletId)
             if (name == null) {
-                values.put("name", WalletRules.defaultAccountName(accountIndex))
+                values.put("name", WalletRules.defaultNumberedName(accountIndex))
                 values.put("name_n", (accountIndex ?: 0) + 1)
             }
             db.insertOrThrow("wallets", null, values)

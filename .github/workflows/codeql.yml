@@ -52,7 +52,10 @@ jobs:
           f=gradle/libs.versions.toml
           [ "$(grep -c '^kotlin *=' "$f")" = 1 ] || { echo "::error::$f must have exactly one kotlin line"; exit 1; }
           grep -qx "kotlin = \"$CODEQL_RELEASE_KOTLIN\"" "$f" || { echo "::error::$f no longer says kotlin = \"$CODEQL_RELEASE_KOTLIN\". Update codeql.yml (CODEQL_RELEASE_KOTLIN) and recheck the CodeQL build."; exit 1; }
-          sed -i "s/^kotlin = \"$CODEQL_RELEASE_KOTLIN\"\$/kotlin = \"$CODEQL_BUILD_KOTLIN\"/" "$f"
+          tmp="$(mktemp)"
+          sed "s/^kotlin = \"$CODEQL_RELEASE_KOTLIN\"\$/kotlin = \"$CODEQL_BUILD_KOTLIN\"/" "$f" > "$tmp"
+          cat "$tmp" > "$f"
+          rm -f "$tmp"
           grep -qx "kotlin = \"$CODEQL_BUILD_KOTLIN\"" "$f"
           [ "$(git diff --numstat)" = "$(printf '1\t1\t%s' "$f")" ] || { echo "::error::the Kotlin override changed more than the one catalog line"; git diff --stat; exit 1; }
           echo "CodeQL build: Kotlin $CODEQL_BUILD_KOTLIN (release build: $CODEQL_RELEASE_KOTLIN)"

@@ -87,4 +87,5 @@
     <string name="server_edit_own">Edit your %1$s server</string>
     <string name="server_wrong_not_named">%1$s, not %2$s</string>
     <string name="network_sepolia" translatable="false">Sepolia</string>
+    <string name="server_help_command_label">Command</string>
 </resources>

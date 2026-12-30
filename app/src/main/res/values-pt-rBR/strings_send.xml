@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="send_title">Enviar</string>
     <string name="send_review">Revisar</string>
     <string name="send_recipient">Destinatário</string>
@@ -128,8 +128,9 @@
     <string name="recipient_eth_space">Este endereço tem um espaço. Um endereço Ethereum não tem nenhum.</string>
     <string name="recipient_eth_hidden">Este endereço tem caracteres ocultos ou incomuns. Copie de novo de onde você o obteve.</string>
     <string name="recipient_eth_not">Este não é um endereço Ethereum. Cole um que comece com 0x.</string>
-    <string name="recipient_eth_hex">Este endereço tem um caractere que não é de 0 a 9 nem de a a f.</string>
+    <string name="recipient_eth_hex" tools:ignore="Typos">Este endereço tem um caractere que não é de 0 a 9 nem de a a f.</string>
     <string name="recipient_eth_length">Este endereço tem %d caracteres depois de 0x. Um endereço Ethereum tem 40.</string>
+    <string name="recipient_eth_length_one">Este endereço tem 1 caractere depois de 0x. Um endereço Ethereum tem 40.</string>
     <string name="recipient_eth_zero">Este é o endereço zero. Tudo o que for enviado para ele é perdido.</string>
     <string name="recipient_eth_unusable">Este não é um endereço Ethereum utilizável.</string>
     <string name="recipient_eth_reason">Este não é um endereço Ethereum: %s.</string>
@@ -139,7 +140,6 @@
     <string name="send_sheet_to">para …%s</string>
     <string name="unsent_mismatch">Nada foi enviado. A transação assinada não correspondia ao que você revisou.</string>
     <string name="outcome_rejected_nothing_sent">Recusado. Nada foi enviado.</string>
-    <string name="outcome_not_sent_dot">Não enviado.</string>
     <string name="reject_fee">A taxa estava abaixo do que o Ethereum exige agora. Volte à revisão para enviar com a nova taxa.</string>
     <string name="reject_nonce">Outra transação já usou este número. Volte à revisão para enviar de novo.</string>
     <string name="reject_funds">Não há ETH suficiente para o valor e a taxa. Volte e diminua o valor.</string>
@@ -236,4 +236,14 @@
     <string name="fee_spoken_dollars">%1$d dólares</string>
     <string name="fee_spoken_dollars_cents">%1$s e %2$s</string>
     <string name="fee_spoken_dollars_short">%1$s e %2$d</string>
+    <string name="send_scan_qr">Escanear código QR</string>
+    <string name="send_scan_denied">Acesso à câmera negado. Cole ou digite o endereço.</string>
+    <string name="send_scan_open_settings">Abrir configurações</string>
+    <string name="send_scan_wrong_asset">O código QR pede %1$s. Você selecionou %2$s.</string>
+    <string name="send_scan_other_network">Este código QR é para outra rede.</string>
+    <string name="send_scan_unsupported">Código QR não compatível</string>
+    <string name="send_scan_again">Escanear novamente</string>
+    <string name="send_scan_use_amount_title">Usar %1$s %2$s?</string>
+    <string name="send_scan_use_amount">Usar valor</string>
+    <string name="send_scan_camera_failed">Câmera indisponível.</string>
 </resources>

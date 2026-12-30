@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openImport
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,7 +63,7 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
         when (val st = step) {
             WalletOnboarding.ImportStep.Refused -> {
                 model.consumeImportStep(st)
-                nav.back()
+                nav.openImport(replace = true)
             }
             is WalletOnboarding.ImportStep.Failed -> {
                 failure = st.message
@@ -80,7 +81,7 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
             when (l) {
                 is WalletOnboarding.Leave.Opened -> Unit
                 is WalletOnboarding.Leave.Abandoned ->
-                    if (l.first) nav.popTo { it == Route.Welcome } else if (nav.top == Route.ImportConfirm) nav.back()
+                    if (l.first) nav.popTo { it == Route.Welcome } else if (nav.top == Route.ImportConfirm) nav.openImport(replace = true)
             }
         }.invokeOnCompletion { if (it != null) leaving = false }
     }
@@ -89,7 +90,7 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
     if (accounts == null) {
         val exiting = leaving || LocalLeaving.current
         if (!exiting && step == null) {
-            LaunchedEffect(Unit) { if (nav.top == Route.ImportConfirm) nav.back() }
+            LaunchedEffect(Unit) { if (nav.top == Route.ImportConfirm) nav.openImport(replace = true) }
         }
         return
     }

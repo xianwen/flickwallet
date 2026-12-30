@@ -25,7 +25,7 @@ class HistoryException(
 
 class HistoryClient(
     private val baseUrl: String,
-    private val client: OkHttpClient = Http.client,
+    private val client: OkHttpClient? = null,
     val timeoutMs: Long = 45_000,
     private val clock: Clock = Clock.System,
     val gate: HostGate = HostGate(clock),

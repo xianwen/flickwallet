@@ -78,6 +78,8 @@ import app.flickwallet.model.SendFlow
 import app.flickwallet.model.SendPick
 import app.flickwallet.model.SendPicker
 import app.flickwallet.model.SendRow
+import app.flickwallet.model.Scan
+import app.flickwallet.model.SendScan
 import app.flickwallet.model.SendText
 import app.flickwallet.model.TronSendFlow
 import app.flickwallet.nav.Nav
@@ -201,6 +203,48 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
     SideEffect { p.rows = rows }
     val asset = p.asset
     val form = asset?.let { rememberChainForm(model, p, it, prefillAmount) }
+    val scanState = remember { SendScanState() }
+    val onScan = rememberScanTap(scanState, activity)
+    val formNow by androidx.compose.runtime.rememberUpdatedState(form)
+    val applyScan: (Scan.Target) -> Unit = { t ->
+        scanState.open = false
+        val ui = form?.ui
+        if (t.amount != null && t.asset != null && p.asset == t.asset && ui != null && ui.asset == t.asset) {
+            when (SendScan.amountStep(t.amount, ui.text)) {
+                SendScan.AmountStep.ASK -> scanState.ask = t
+                SendScan.AmountStep.FILL -> { p.scanned(t.address); ui.onText(t.amount) }
+                else -> p.scanned(t.address)
+            }
+        } else {
+            p.scanned(t.address)
+            scanState.pending = t.takeIf { it.amount != null && it.asset != null }
+        }
+    }
+    LaunchedEffect(p.toText) {
+        scanState.denied = false
+        if (scanState.pending?.address != p.toText) scanState.pending = null
+    }
+    val pendingScan = scanState.pending
+    LaunchedEffect(pendingScan, asset) {
+        val t = pendingScan ?: return@LaunchedEffect
+        if (asset != t.asset) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        val ui = formNow?.ui?.takeIf { it.asset == t.asset } ?: return@LaunchedEffect
+        scanState.pending = null
+        when (SendScan.amountStep(t.amount, ui.text)) {
+            SendScan.AmountStep.FILL -> ui.onText(t.amount!!)
+            SendScan.AmountStep.ASK -> scanState.ask = t
+            else -> Unit
+        }
+    }
+    if (scanState.open) ScannerWindow(p, { scanState.open = false }, applyScan)
+    scanState.ask?.let { t ->
+        UseAmountDialog(t, t.asset!!, onCancel = { scanState.ask = null }) {
+            scanState.ask = null
+            p.scanned(t.address)
+            formNow?.ui?.takeIf { it.asset == t.asset }?.onText?.invoke(t.amount!!)
+        }
+    }
     val amountFocus = remember { FocusRequester() }
     var toFocus by remember { mutableStateOf(false) }
     var amtFocus by remember { mutableStateOf(false) }
@@ -256,8 +300,9 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
                 }
             }
             Gap(8.dp)
-            AddressBox(p, asset, msg?.takeIf { it.error }?.text, toFocus, { toFocus = it; if (it) amountHad[0] = false }, activity)
+            AddressBox(p, asset, msg?.takeIf { it.error }?.text, toFocus, { toFocus = it; if (it) amountHad[0] = false }, activity, onScan)
             if (p.trimmed) { Gap(8.dp); Txt(RecipientText.TRIMMED, T.uiRegular, colors.ink2) }
+            ScanDeniedLine(scanState, activity)
             msg?.let {
                 if (it.error) ErrorLine(it.text)
                 else { Gap(8.dp); Txt(it.text, T.uiRegular, colors.ink2) }
@@ -288,7 +333,7 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
 }
 
 @Composable
-private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focused: Boolean, onFocus: (Boolean) -> Unit, activity: Activity) {
+private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focused: Boolean, onFocus: (Boolean) -> Unit, activity: Activity, onScan: () -> Unit) {
     val valid = p.addr is AddressClass.Valid
     val error = errorText != null
     val recipientLabel = stringResource(R.string.send_recipient)
@@ -323,6 +368,8 @@ private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focus
             Spacer(Modifier.width(8.dp))
             IconButton(Icons.Close, stringResource(R.string.send_clear_recipient), { p.setTo("") })
         }
+        Spacer(Modifier.width(8.dp))
+        ScanButton(onScan)
     }
 }
 

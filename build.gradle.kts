@@ -24,6 +24,25 @@ allprojects {
     }
 }
 
+val globalsRules = file("gradle/globals.rules")
+allprojects {
+    tasks.withType<Test>().configureEach {
+        val reportDir = layout.buildDirectory.dir("reports/globals/$name").get().asFile
+        inputs.file(globalsRules).withPropertyName("globalsRules").withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("flick.globalsRules", globalsRules.absolutePath)
+        systemProperty("flick.globalsReportDir", reportDir.absolutePath)
+        doFirst { reportDir.deleteRecursively() }
+    }
+}
+tasks.register("verifyNoGlobals") {
+    group = "verification"
+    description = "Runs :sync-runtime:verifyNoGlobals, the gate on gradle/globals.rules."
+    dependsOn(":sync-runtime:verifyNoGlobals")
+}
+project(":app").tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn(":sync-runtime:verifyNoGlobals")
+}
+
 abstract class TestWatchdog : BuildService<BuildServiceParameters.None>, AutoCloseable {
     private val timer = java.util.Timer("flick-test-watchdog", true)
     private val armed = java.util.concurrent.ConcurrentHashMap<String, java.util.TimerTask>()
@@ -83,6 +102,7 @@ allprojects {
         timeout.set(java.time.Duration.ofSeconds(testLimitSeconds))
         usesService(watchdog)
         jvmArgs("-Dflick.testTask=$taskPath")
+        jvmArgs("-Djava.net.preferIPv4Stack=true")
         doFirst { watchdog.get().arm(taskPath, dumpAfterMs, dumpDir.get().asFile) }
         doLast { watchdog.get().disarm(taskPath) }
     }

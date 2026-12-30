@@ -143,7 +143,7 @@ internal class WalletOnboarding(
     private fun duplicateOf(secret: WalletSecret): WalletEntry? {
         val id0 = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address
         return accounts._walletList.value.firstOrNull { e ->
-            e.phraseId?.equals(id0, ignoreCase = true)
+            e.groupAddress?.equals(id0, ignoreCase = true)
                 ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(secret, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
         }
     }
@@ -306,7 +306,7 @@ internal class WalletOnboarding(
         pending.use { secret, _ ->
             val acct = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single()
             val r = accounts.repoFor(pendingId)
-            r.saveWallet(0, acct.address, null, System.currentTimeMillis(), phraseId = acct.address)
+            r.saveWallet(0, acct.address, null, System.currentTimeMillis(), groupAddress = acct.address)
             accounts.regroup()
             markBackupOwed(pendingId, acct.address)
             runCatching { accounts.wallets.saveBtcScan(pendingId, BtcScanState.createdEmpty(System.currentTimeMillis())) }
@@ -325,12 +325,12 @@ internal class WalletOnboarding(
     private val backupMarkOwed = java.util.concurrent.ConcurrentHashMap<Long, String>()
     private val fullScanOwed = java.util.concurrent.ConcurrentHashMap<Long, String>()
 
-    private suspend fun markBackupOwed(id: Long, phraseId: String) {
-        if (owedWrite("backup card not marked") { accounts.groups.markOwed(id, backup = true) }) backupMarkOwed.remove(id) else backupMarkOwed[id] = phraseId
+    private suspend fun markBackupOwed(id: Long, groupAddress: String) {
+        if (owedWrite("backup card not marked") { accounts.groups.markOwed(id, backup = true) }) backupMarkOwed.remove(id) else backupMarkOwed[id] = groupAddress
     }
 
-    private suspend fun markFullScan(id: Long, phraseId: String) {
-        if (owedWrite("full Bitcoin scan not marked") { accounts.wallets.owesFullScan(id) }) fullScanOwed.remove(id) else fullScanOwed[id] = phraseId
+    private suspend fun markFullScan(id: Long, groupAddress: String) {
+        if (owedWrite("full Bitcoin scan not marked") { accounts.wallets.owesFullScan(id) }) fullScanOwed.remove(id) else fullScanOwed[id] = groupAddress
     }
 
     private suspend fun owedWrite(what: String, write: suspend () -> Unit): Boolean = try {
@@ -344,7 +344,7 @@ internal class WalletOnboarding(
     }
 
     suspend fun retryNewWalletWrites() {
-        val listed = accounts._walletList.value.associate { it.id to it.phraseId }
+        val listed = accounts._walletList.value.associate { it.id to it.groupAddress }
         for ((id, p) in backupMarkOwed.toList()) if (listed[id] == p) markBackupOwed(id, p) else if (id in listed) backupMarkOwed.remove(id, p)
         for ((id, p) in fullScanOwed.toList()) if (listed[id] == p) markFullScan(id, p) else if (id in listed) fullScanOwed.remove(id, p)
     }
@@ -675,7 +675,7 @@ internal class WalletOnboarding(
 
     private suspend fun saveUsed(id: Long, plan: ImportPlan) {
         try {
-            groupOf(id)?.phraseId?.let { p -> accounts.wallets.saveScan(p, plan.accounts.filter { it.used }.map { it.index }) }
+            groupOf(id)?.groupAddress?.let { p -> accounts.wallets.saveScan(p, plan.accounts.filter { it.used }.map { it.index }) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -691,7 +691,7 @@ internal class WalletOnboarding(
             val r = accounts.repoFor(pendingId)
             try {
                 val a = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single()
-                r.saveWallet(0, a.address, null, System.currentTimeMillis(), phraseId = a.address)
+                r.saveWallet(0, a.address, null, System.currentTimeMillis(), groupAddress = a.address)
             } catch (_: android.database.sqlite.SQLiteConstraintException) {
                 cancelImport()
                 return@use false

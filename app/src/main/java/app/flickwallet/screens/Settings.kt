@@ -1,12 +1,13 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openRekey
+import app.flickwallet.nav.openPhraseView
 import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.PrimaryButton
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -269,7 +271,7 @@ internal object AboutContact {
         MANUAL,
     }
 
-    fun intent(address: String): Intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$address"))
+    fun intent(address: String): Intent = Intent(Intent.ACTION_SENDTO, "mailto:$address".toUri())
 
     fun open(
         context: Context,
@@ -430,7 +432,7 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
         Gap(8.dp)
         Card {
             NavRow(AppText(R.string.wallet_rename), onClick = { nav.push(Route.Rename(groupId)) })
-            NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.push(Route.PhraseView(groupId)) })
+            NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.openPhraseView(groupId) })
             var stranded by remember { mutableStateOf(false) }
             LaunchedEffect(list) { stranded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { model.walletAccounts(groupId).any { model.gate.stranded(it.id) } } }
             if (!stranded) NavRow(AppText(R.string.wallet_remove), onClick = {
@@ -518,7 +520,7 @@ fun PhraseViewScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Lon
 
 internal fun openKeyChanged(nav: Nav, model: AppModel, walletId: Long?) {
     walletId?.let { model.switchTo(it) }
-    nav.push(Route.Import(rekey = true))
+    nav.openRekey()
 }
 
 internal object PhraseGateTags {
@@ -605,7 +607,7 @@ internal object AssetsSubtitle {
     fun of(pref: AssetSort.Pref?, under: Map<AssetId, Boolean>?): String? {
         pref ?: return null
         val n = if (under == null) pref.hidden.size else AssetSort.visibility(pref, under).values.count { it == AssetSort.Seen.HIDDEN || (it == AssetSort.Seen.UNDER_ONE && !pref.showZero) }
-        return if (n > 0) "$n hidden" else null
+        return when { n == 1 -> AppText(R.string.settings_assets_hidden_one); n > 1 -> AppText(R.string.settings_assets_hidden, n); else -> null }
     }
 }
 

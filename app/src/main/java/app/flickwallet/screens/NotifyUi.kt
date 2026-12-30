@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -84,7 +85,7 @@ private fun askAndroid(onDone: () -> Unit): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onDone() }
     return {
-        NotifyPrefs.prefs(context).edit().putBoolean(NotifyPrefs.SYSTEM_ASKED, true).apply()
+        NotifyPrefs.prefs(context).edit { putBoolean(NotifyPrefs.SYSTEM_ASKED, true) }
         NotifyPrefs.markPrompted(context)
         if (Build.VERSION.SDK_INT >= 33) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) else onDone()
     }
@@ -145,7 +146,7 @@ private fun rowOf(c: Context) = NotifyRow.of(
     NotifyPrefs.prefs(c).getBoolean(NotifyPrefs.SYSTEM_ASKED, false),
 )
 
-private fun setEnabled(c: Context, on: Boolean) = NotifyPrefs.prefs(c).edit().putBoolean(NotifyPrefs.ENABLED, on).apply()
+private fun setEnabled(c: Context, on: Boolean) = NotifyPrefs.prefs(c).edit { putBoolean(NotifyPrefs.ENABLED, on) }
 
 class NotifyPrompt(val due: Boolean, val recheck: () -> Unit)
 

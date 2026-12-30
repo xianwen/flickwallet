@@ -4,6 +4,7 @@ import app.flickwallet.R
 import android.app.Activity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -401,9 +402,9 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         private set
     var rejectMessage by mutableStateOf<String?>(null)
         private set
-    var signedAtMs by mutableStateOf(0L)
+    var signedAtMs by mutableLongStateOf(0L)
         private set
-    var sentAtMs by mutableStateOf(0L)
+    var sentAtMs by mutableLongStateOf(0L)
         private set
     var keyInvalidated by mutableStateOf(false)
         private set
@@ -455,7 +456,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     private fun pipeline(r: Reviewed): SendPipeline<EthSendPlan> = model.sendPipeline(
         EthSendAdapter(service), account.id, { SendText.target(r.amount, r.asset, r.to) }, { keyInvalidated = true },
         session = { if (changedSince(r)) NothingSentReason.CHANGED else null },
-        afterSign = { secret -> model.notePhraseId(account, secret); model.fillPool(account.id, secret) },
+        afterSign = { secret -> model.noteGroupAddress(account, secret); model.fillPool(account.id, secret) },
     )
 
     suspend fun send(activity: Activity, r: Reviewed): Boolean {

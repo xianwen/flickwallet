@@ -43,7 +43,10 @@ internal class AccountRemoval(
     private val notifier: TxNotifier get() = notifierOf()
     private val endpoints: Endpoints get() = endpointsOf()
 
-    val removedName = MutableStateFlow<String?>(null)
+    val removed = MutableStateFlow<Removed?>(null)
+    private val removedSeq = java.util.concurrent.atomic.AtomicLong()
+
+    data class Removed(val name: String, val seq: Long)
 
     suspend fun walletHasFunds(groupId: Long): Boolean = hasFunds(accounts.walletAccounts(groupId))
 
@@ -112,7 +115,7 @@ internal class AccountRemoval(
             accounts.reloadList()
             true
         }.let { removed -> if (!removed) return AppModel.RemoveResult.NotRemoved }
-        removedName.value = w.name
+        removed.value = Removed(w.name, removedSeq.incrementAndGet())
         return AppModel.RemoveResult.Removed(w.name)
     }
 
@@ -228,14 +231,17 @@ internal class AccountRemoval(
             accounts.reloadList()
             true
         }.let { removed -> if (!removed) return AppModel.RemoveResult.NotRemoved }
-        removedName.value = name
+        removed.value = Removed(name, removedSeq.incrementAndGet())
         return AppModel.RemoveResult.Removed(name)
     }
 
     suspend fun removeWallet(): AppModel.RemoveResult = wipeEverything(ownServers = true)
 
-    internal suspend fun wipeEverything(ownServers: Boolean): AppModel.RemoveResult = withContext(Dispatchers.IO) {
-        val wipe = accounts.wipe
+    internal suspend fun wipeEverything(
+        ownServers: Boolean,
+        wipeOverride: SecretWipe? = null,
+    ): AppModel.RemoveResult = withContext(Dispatchers.IO) {
+        val wipe = wipeOverride ?: accounts.wipe
         val token = java.util.UUID.randomUUID().toString()
         val entry = try {
             accounts.groups.setWipeToken(token)

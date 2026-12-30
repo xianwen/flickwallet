@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.screens.secret.SecretProbe
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
 import android.app.Activity
@@ -121,13 +122,10 @@ private const val NBSP = ' '
 
 @Composable
 fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
-    var field by remember { mutableStateOf(TextFieldValue("")) }
+    val secrets = nav.secrets ?: return
+    val field = secrets.draft
     var focused by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val step by model.importStep.collectAsStateWithLifecycle()
-    val importing = step == WalletOnboarding.ImportStep.Checking || step == WalletOnboarding.ImportStep.Committing
-    var saveError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val notice by model.importNotice.collectAsStateWithLifecycle()
     val wordlist = remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(Unit) { wordlist.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { FlickCore.wordlist } }
     val wordSet = remember(wordlist.value) { wordlist.value.toHashSet() }
@@ -141,84 +139,18 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
     val state = checked?.takeIf { parsed.ready && it.first == parsed.counted }?.second
     val duplicate = (state as? AppModel.PhraseState.Duplicate)?.wallet
 
-    fun clearPastedClip() = model.clearImportPastedClip()
-
-    fun doImport() {
-        busy = true
-        saveError = null
-        val words = parsed.counted
-        scope.launch {
-            try {
-                if (model.importPhrase(words.joinToString(" ")) != AppModel.ImportResult.Ok) return@launch
-                when (val s = model.savePending(activity)) {
-                    AppModel.SaveResult.Ok -> model.startImport()
-                    AppModel.SaveResult.Cancelled -> model.discardPending()
-                    is AppModel.SaveResult.Failed -> {
-                        model.discardPending()
-                        saveError = s.message
-                    }
-                }
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    fun addAccount(groupId: Long) {
-        busy = true
-        scope.launch {
-            try {
-                var r = model.addAccount(groupId)
-                if (r == AppModel.AccountAdd.NeedsAuth) r = model.addAccountWithAuth(activity, groupId)
-                if (r is AppModel.AccountAdd.Added) {
-                    clearPastedClip()
-                    nav.reset(Route.Home)
-                }
-            } finally {
-                busy = false
-            }
-        }
-    }
-
     val flag = parsed.firstFlag
     val invalid = state == AppModel.PhraseState.Invalid
     val message: Pair<String, Boolean>? = when {
         flag != null -> stringResource(R.string.import_check_word, flag + 1) to true
         invalid -> stringResource(R.string.import_invalid) to true
         duplicate != null -> stringResource(R.string.import_already_added, groups.firstOrNull { it.id == duplicate.groupId }?.name ?: duplicate.name) to false
-        else -> saveError?.let { it to true }
-    }
-    LaunchedEffect(step) {
-        when (val st = step) {
-            WalletOnboarding.ImportStep.Confirm -> {
-                clearPastedClip()
-                if (nav.top is Route.Import) nav.push(Route.ImportConfirm)
-            }
-            is WalletOnboarding.ImportStep.Opened -> {
-                clearPastedClip()
-                if (model.takeImportOpened() != null) nav.reset(Route.Home)
-            }
-            is WalletOnboarding.ImportStep.Failed -> {
-                saveError = st.message
-                model.consumeImportStep(st)
-            }
-            WalletOnboarding.ImportStep.Refused -> model.consumeImportStep(WalletOnboarding.ImportStep.Refused)
-            else -> Unit
-        }
+        else -> notice?.let { it to true }
     }
     fun back() {
-        when (step) {
-            WalletOnboarding.ImportStep.Checking -> {
-                model.abandonImportCheck()
-                model.forgetPastedPhrase()
-                nav.back()
-            }
-            WalletOnboarding.ImportStep.Committing -> Unit
-            else -> {
-                model.forgetPastedPhrase()
-                nav.back()
-            }
-        }
+        model.forgetPastedPhrase()
+        model.consumeImportNotice()
+        nav.back()
     }
     Screen(pane = stringResource(R.string.welcome_import), onBack = { back() }, scroll = false) {
         Section {
@@ -230,8 +162,8 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
             ChipField(
                 value = field,
                 onValueChange = {
-                    field = ImportPhrase.normalize(it)
-                    saveError = null
+                    secrets.draft = ImportPhrase.normalize(it)
+                    if (notice != null) model.consumeImportNotice()
                 },
                 parsed = parsed,
                 focused = focused,
@@ -249,18 +181,18 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
                     val cm = activity.getSystemService(ClipboardManager::class.java)
                     val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString().orEmpty()
                     val v = ImportPhrase.pasted(clip)
-                    field = v
+                    secrets.draft = v
                     model.notePastedPhrase(v.text)
                 }, bm.testTag(ImportTags.PASTE), icon = Icons.Paste)
-                duplicate?.groupId != null -> PrimaryButton(stringResource(R.string.import_add_account), { addAccount(duplicate.groupId!!) }, bm.testTag(ImportTags.ADD_ACCOUNT), enabled = !busy)
-                else -> PrimaryButton(stringResource(R.string.import_import), { doImport() }, bm.testTag(ImportTags.IMPORT), enabled = state == AppModel.PhraseState.Valid && !busy && !importing)
+                duplicate?.groupId != null -> PrimaryButton(stringResource(R.string.import_add_account), { model.submitAddAccount(nav, activity, duplicate.groupId!!) }, bm.testTag(ImportTags.ADD_ACCOUNT))
+                else -> PrimaryButton(stringResource(R.string.import_import), { model.submitImport(nav, activity) }, bm.testTag(ImportTags.IMPORT), enabled = state == AppModel.PhraseState.Valid)
             }
         }
         if (focused) {
             val editing = ImportPhrase.editing(parsed, field.selection.end)
             val word = editing?.let { parsed.words[it] }
             SuggestionStrip(ImportPhrase.suggestions(word, wordlist.value, wordSet)) { s ->
-                if (editing != null) field = ImportPhrase.choose(field, parsed, editing, s)
+                if (editing != null) secrets.draft = ImportPhrase.choose(field, parsed, editing, s)
             }
         }
         Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
@@ -375,6 +307,7 @@ private fun ChipField(
     val base = T.uiRegular.copy(color = c.ink)
     val styles = rememberChipStyles(base, c)
     val view = remember(styles) { ChipStylesView(styles.number, styles.numberFlagged, styles.pad, styles.numGap, styles.gap) }
+    SecretProbe.Live(value.text.isNotEmpty())
     val mask = PhraseMask.active
     val chipText = remember(value.text, parsed, view, mask) { ChipText.build(value.text, parsed, view, mask) }
     val transformation = remember(chipText) { ChipTransformation(chipText) }

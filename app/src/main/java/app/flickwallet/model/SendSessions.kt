@@ -98,6 +98,19 @@ internal class SendSessions(
         }
 
     var picker: SendPicker? = null
+        set(value) {
+            field?.recipientChanged = null
+            field = value
+            value?.recipientChanged = { text ->
+                val flow = chainSend
+                if (flow != null && !flow.signed && flow.walletId == value.walletId) {
+                    when (flow) {
+                        is SendFlow -> if (!flow.isSpeedUp) flow.setTo(text)
+                        is ChainSendFlow<*> -> flow.setTo(text)
+                    }
+                }
+            }
+        }
 
     private var pendingTronEntry: Any? = null
     private val activeId: Long? get() = accounts._wallet.value?.id

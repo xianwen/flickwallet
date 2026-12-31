@@ -124,4 +124,11 @@
     <string name="settings_assets_hidden_one">1 oculto</string>
     <string name="settings_assets_hidden">%1$d ocultos</string>
     <string name="wallets_page_of">%1$d de %2$d</string>
+    <string name="naming_label">Nome da carteira</string>
+    <string name="naming_label_spoken">Nome da carteira, opcional</string>
+    <string name="naming_count">%1$d / %2$d</string>
+    <string name="naming_taken">Já existe uma carteira com este nome. Escolha outro ou limpe o campo.</string>
+    <string name="naming_too_long">Use %1$d caracteres ou menos.</string>
+    <string name="naming_clear">Limpar nome da carteira</string>
+    <string name="naming_create">Criar carteira</string>
 </resources>

@@ -36,6 +36,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import app.flickwallet.ui.ButtonAction
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -63,6 +66,7 @@ object DockTags {
     const val RECEIVE = "home-receive"
     const val SNACK = "home-snack"
     const val SNACK_ACTION = "home-snack-action"
+    const val CONFIRMED = "confirmed-snack"
     const val FADE = "home-pill-fade"
 }
 
@@ -139,8 +143,10 @@ internal fun HomeDock(
                 )
             },
             {
-                Pill(AppText(R.string.send_title), Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND, if (sendEnabled) onSend else onSendOff, offReason = sendReason.takeIf { !sendEnabled })
-                Pill(AppText(R.string.receive), Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE, onReceive, enabled = receiveEnabled)
+                Pill(AppText(R.string.send_title), Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND,
+                    ButtonAction.of(sendEnabled, onSend, sendReason, sendReason?.let { onSendOff }))
+                Pill(AppText(R.string.receive), Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE,
+                    ButtonAction.of(receiveEnabled, onReceive))
             },
             { SnackSlot(snack?.let { Triple(it, snackAction, snackTag) }, clipBelow = 8.dp) { (text, action, tag) -> HomeSnack(text, onSnack, action, tag) } },
             { if (prompt != null) prompt() },
@@ -196,12 +202,21 @@ internal fun pillFade(page: Color, dockH: Float, height: Float): Brush {
 }
 
 @Composable
-private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, onClick: () -> Unit, offReason: String? = null, enabled: Boolean = true) {
+private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, action: ButtonAction) {
     val words = app.flickwallet.ui.LocalUiWords.current
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     val shadowPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
-    val off = offReason != null || !enabled
+    val off = action as? ButtonAction.Disabled
+    val current by androidx.compose.runtime.rememberUpdatedState(action)
+    val tap: () -> Unit = remember {
+        {
+            when (val now = current) {
+                is ButtonAction.Ready -> now.run()
+                is ButtonAction.Disabled -> now.explain?.invoke()
+            }
+        }
+    }
     Row(
         Modifier.heightIn(min = PILL_H)
             .then(if (look.shadows.isEmpty()) Modifier else Modifier.drawBehind {
@@ -217,16 +232,16 @@ private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, o
                 }
             })
             .clip(CircleShape)
-            .background(if (pressed && !off) look.pressed else look.fill)
+            .background(if (pressed && action.enabled) look.pressed else look.fill)
             .border(look.rimWidth, look.rim, CircleShape)
             .testTag(tag)
-            .clickable(press, androidx.compose.foundation.LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(press, androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = tap)
             .clearAndSetSemantics {
                 this.text = androidx.compose.ui.text.AnnotatedString(text)
                 role = Role.Button
-                if (off) stateDescription = words.disabled(offReason)
-                if (!enabled) disabled()
-                onClick { if (enabled) onClick(); enabled }
+                if (off != null) stateDescription = words.disabled(off.reason)
+                if (!action.enabled) disabled()
+                onClick { tap(); current.enabled }
             }
             .padding(horizontal = PILL_PAD),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -259,5 +274,8 @@ private fun HomeSnack(text: String, onTap: () -> Unit, action: SnackAction? = nu
         }
     }
 }
+
+@Composable
+internal fun ConfirmedSnack(text: String, onTap: () -> Unit) = HomeSnack(text, onTap, tag = DockTags.CONFIRMED)
 
 internal class SnackAction(val label: String, val onClick: () -> Unit)

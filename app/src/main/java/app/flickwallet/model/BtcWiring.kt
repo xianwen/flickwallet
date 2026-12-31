@@ -37,6 +37,7 @@ import app.flickwallet.data.rpc.Clock
 import app.flickwallet.data.sync.BtcChainSync
 import app.flickwallet.data.sync.ChainReadState
 import app.flickwallet.data.sync.ReadSeat
+import app.flickwallet.data.sync.launchOutstanding
 internal class BtcWiring(
     private val scope: CoroutineScope,
     private val database: Lazy<Store.Launch>,
@@ -182,7 +183,7 @@ internal class BtcWiring(
             if (s == null) ownSecrets.destroy() else ownSecrets.save(s.encode())
             publish(s)
         }
-        if (refresh) scope.launch { runCatching { btcSync.runBackgroundOnce(skipRecent = false) } }
+        if (refresh) launchRead { runCatching { btcSync.runBackgroundOnce(skipRecent = false) } }
     }
 
     suspend fun saveOwn(s: OwnBtcServer) {
@@ -232,8 +233,11 @@ internal class BtcWiring(
     val btcReads: StateFlow<Map<Long, ChainReadState>> get() = btcSync.reads
 
     fun refreshBtc(id: Long, manual: Boolean = true) {
-        scope.launch { runCatching { btcSync.refresh(id, manual) } }
+        launchRead { runCatching { btcSync.refresh(id, manual) } }
     }
+
+    private fun launchRead(block: suspend () -> Unit) =
+        launchOutstanding(scope, if (syncStarted) listOf(btcSync) else emptyList()) { block() }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun btcInputsOf(id: Long): kotlinx.coroutines.flow.Flow<ChainInputs> =
@@ -246,6 +250,7 @@ internal class BtcWiring(
                     ChainInputs(
                         ChainKind.BTC, e.btcAddress, b.filterKeys { it.chain == ChainKind.BTC }, a.rows, a.hidden.map { it.row },
                         if (rec > 0) mapOf(btc to java.math.BigInteger.valueOf(rec)) else emptyMap(),
+                        notSpam = a.hidden.filter { !it.reason.spam }.mapTo(HashSet()) { it.row.id },
                     )
                 }
             }

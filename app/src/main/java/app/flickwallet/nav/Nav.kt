@@ -1,8 +1,8 @@
 package app.flickwallet.nav
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import app.flickwallet.data.model.AssetId
@@ -58,11 +58,20 @@ sealed interface Route {
     data class Rename(val groupId: Long) : Route
     data object EditAccounts : Route
     data object AddWallet : Route
+    data class NameWallet(val first: Boolean) : Route
 }
 
 class Nav(start: Route) {
-    val stack = mutableStateListOf(start)
-    val top: Route get() = stack.last()
+    private var entries: List<Route> by mutableStateOf(listOf(start), referentialEqualityPolicy())
+
+    val stack: List<Route> get() = entries
+
+    val top: Route get() = entries.last()
+
+    private fun publish(next: List<Route>) {
+        check(next.isNotEmpty()) { "the stack is never empty" }
+        entries = next
+    }
     var onChange: (() -> Unit)? = null
 
     var secrets: SecretScope? by mutableStateOf(if (start.phrase) SecretScope() else null)
@@ -101,7 +110,7 @@ class Nav(start: Route) {
         }
     }
 
-    val anySecure: Boolean get() = stack.any { it.secure }
+    val anySecure: Boolean get() = entries.any { it.secure }
 
     var lastOp: NavOp = NavOp.RESET
         private set
@@ -126,19 +135,28 @@ class Nav(start: Route) {
 
     val idle: Boolean get() = transition.done || transition.motion.ms == 0
 
+    internal fun speedUpAction(id: Long, start: () -> Unit): () -> Unit {
+        val visit = transition.id
+        return {
+            if (transition.id == visit && top == Route.TxDetail(id)) {
+                push(Route.Review)
+                start()
+            }
+        }
+    }
+
     fun push(r: Route) {
         checkEntry(r)
         if (r == top) return
         val from = showing()
-        stack += r
-        changed(NavOp.PUSH, from)
+        changed(NavOp.PUSH, from, entries + r)
     }
 
     fun back(): Boolean {
-        if (stack.size <= 1) return false
+        val now = entries
+        if (now.size <= 1) return false
         val from = showing()
-        stack.removeAt(stack.lastIndex)
-        changed(NavOp.POP, from)
+        changed(NavOp.POP, from, now.dropLast(1))
         return true
     }
 
@@ -149,30 +167,28 @@ class Nav(start: Route) {
             r == previous.copy(to = null, amount = null)
         ) r.entry = previous.entry
         if (top::class == r::class) {
-            stack[stack.lastIndex] = r
+            publish(entries.dropLast(1) + r)
             lastOp = NavOp.REPLACE
             transition = if (transition.done) Transition(transition.id + 1, top, r, Motion.NONE) else transition.copy(to = r)
             onChange?.invoke()
             return
         }
         val from = if (!transition.done) transition.from ?: top else showing()
-        stack[stack.lastIndex] = r
-        changed(NavOp.REPLACE, from)
+        changed(NavOp.REPLACE, from, entries.dropLast(1) + r)
     }
 
     fun reset(r: Route) {
         require(!r.phrase) { "a reset never lands on a phrase route" }
         val from = showing()
-        stack.clear()
-        stack += r
-        changed(NavOp.RESET, from)
+        changed(NavOp.RESET, from, listOf(r))
     }
 
     fun popTo(match: (Route) -> Boolean) {
         if (match(top)) return
         val from = showing()
-        while (stack.size > 1 && !match(top)) stack.removeAt(stack.lastIndex)
-        changed(NavOp.POP, from)
+        var next = entries
+        while (next.size > 1 && !match(next.last())) next = next.dropLast(1)
+        changed(NavOp.POP, from, next)
     }
 
     fun transitionDone(id: Int) {
@@ -181,9 +197,9 @@ class Nav(start: Route) {
         if (transition.motion == Motion.SHRINK || transition.motion == Motion.CUT) (transition.from as? Route.TxDetail)?.let { RowOrigins.remove(it.id) }
     }
 
-    private fun changed(op: NavOp, from: Route) {
-        if (!top.phrase && stack.any { it.phrase }) stack.removeAll { it.phrase }
-        if (stack.none { it.phrase }) {
+    private fun changed(op: NavOp, from: Route, next: List<Route>) {
+        publish(if (!next.last().phrase && next.any { it.phrase }) next.filterNot { it.phrase } else next)
+        if (entries.none { it.phrase }) {
             secrets?.detach()
             secrets = null
         } else if (secrets == null) {

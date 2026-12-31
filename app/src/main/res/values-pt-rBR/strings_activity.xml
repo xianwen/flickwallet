@@ -98,14 +98,12 @@
     <string name="row_fee_charged">Taxa cobrada.</string>
     <string name="row_reverted_fee">Revertido. Taxa cobrada.</string>
     <string name="row_out_of_gas_fee">Sem gás. Taxa cobrada.</string>
-    <string name="row_final_in">Final em ~%1$d min</string>
     <string name="row_btc_conf_one">1 conf</string>
     <string name="row_btc_confs">%1$d confs</string>
     <string name="detail_sat_one">1 sat</string>
     <string name="detail_sats">%1$s sats</string>
     <string name="row_data_output">Saída de dados</string>
     <string name="row_many_addresses">%1$d endereços</string>
-    <string name="status_final">Final</string>
     <string name="status_confirmed">Confirmado</string>
     <string name="detail_date">Data</string>
     <string name="detail_confirmations">Confirmações</string>

@@ -185,6 +185,18 @@ class SendPicker(
 
     var rows: List<SendRow> = emptyList()
 
+    var book by mutableStateOf<app.flickwallet.data.store.BookEntry?>(null)
+        private set
+
+    var bookCleared by mutableStateOf<app.flickwallet.data.store.BookEntry?>(null)
+
+    fun pickBook(entry: app.flickwallet.data.store.BookEntry) {
+        trimmed = false
+        linkAmount = null
+        apply(entry.address)
+        book = entry.takeIf { toText == it.address }
+    }
+
     init {
         if (!initialTo.isNullOrEmpty()) apply(initialTo, focus = false)
     }
@@ -208,9 +220,14 @@ class SendPicker(
         apply(address)
     }
 
+    internal var recipientChanged: ((String) -> Unit)? = null
+
     private fun apply(text: String, focus: Boolean = true) {
         if (text == toText) return
         toText = text
+        recipientChanged?.invoke(text)
+        if (book?.address != text) book = null
+        if (text.isNotEmpty()) bookCleared = null
         line = null
         val c = SendPick.classify(text, network)
         addr = c
@@ -229,6 +246,13 @@ class SendPicker(
         if (fixed != null) return false
         val row = rows.firstOrNull { it.asset == a } ?: return false
         if (!SendPick.selectable(row, (addr as? AddressClass.Valid)?.kind, rows)) return false
+        book?.let { b ->
+            if (!app.flickwallet.core.AddressBookCore.compatible(b.chain, b.network, a.chain, network)) {
+                bookCleared = b
+                book = null
+                apply("", focus = false)
+            }
+        }
         asset = a
         line = null
         if (addr is AddressClass.Valid) focusAmount++

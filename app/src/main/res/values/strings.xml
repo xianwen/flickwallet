@@ -69,8 +69,7 @@
     <string name="import_refused">Already on this phone</string>
     <string name="import_add_account">Add account</string>
     <string name="import_account_save_failed">Couldn’t save account %1$d</string>
-    <string name="import_confirm_title" tools:ignore="PluralsCandidate">Import %1$d accounts</string>
-    <string name="import_import">Import</string>
+    <string name="import_confirm_title" tools:ignore="PluralsCandidate">%1$d accounts</string>
 
     <string name="save_pin_first">Set a PIN first.</string>
     <string name="save_no_storage">Can\'t save. Free up storage.</string>
@@ -94,7 +93,10 @@
     <string name="addresses_tx_one">%d TX</string>
     <string name="addresses_tx_many">%d TXs</string>
     <string name="addresses_sats" translatable="false">%s sats</string>
-    <string name="addresses_row_spoken">Address %1$d, ending %2$s</string>
+    <string name="addresses_row_spoken_receive">Receive address %1$d, ending %2$s</string>
+    <string name="addresses_row_spoken_change">Change address %1$d, ending %2$s</string>
+    <string name="addresses_receive">Receive</string>
+    <string name="addresses_change">Change</string>
     <string name="addresses_none">None</string>
     <string name="addresses_search">Search addresses</string>
     <string name="addresses_no_match">No match</string>
@@ -120,6 +122,8 @@
     <string name="notify_sent">Sent %1$s</string>
     <string name="notify_count" tools:ignore="PluralsCandidate">%1$d transactions</string>
     <string name="notify_pending">Pending</string>
+    <string name="notify_confirmed">Transaction confirmed</string>
+    <string name="notify_confirmed_count" tools:ignore="PluralsCandidate">%1$d transactions confirmed</string>
     <string name="notify_public_title">New transaction</string>
     <string name="notify_yesterday_at">yesterday %1$s</string>
     <string name="notify_channel">Transactions</string>
@@ -140,4 +144,8 @@
     <string name="wallet_remove_pending">Another wallet on this phone is pending setup or recovery. Wait until it appears before removing this one.</string>
     <string name="wallet_remove_failed">Couldn\'t remove. Try again.</string>
     <string name="wallet_list_unavailable">Wallet list unavailable</string>
+    <string name="import_review_title">Review wallet</string>
+    <string name="import_review_unchecked">Other accounts could not be checked.</string>
+    <string name="naming_next_import">Next</string>
+    <string name="import_review_no_address">No address could be derived.</string>
 </resources>

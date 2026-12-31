@@ -2,6 +2,7 @@ package app.flickwallet.data.sync
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,7 +37,7 @@ class BatchLifetime internal constructor(
     fun <S> subscribe(open: () -> S, collect: suspend (S) -> Unit, start: (S) -> Unit) {
         if (pump?.isActive == true) return
         val stream = open()
-        pump = scope.launch { collect(stream) }
+        pump = scope.launch(start = CoroutineStart.UNDISPATCHED) { collect(stream) }
         start(stream)
     }
 

@@ -12,12 +12,15 @@ object BtcAmount {
         }
     }
 
-    fun list(sats: BigInteger, sep: Separators = Separators.APP): String =
-        if (sats.signum() == 0) "0" else grouped(stripped(BigDecimal(sats.abs(), SATS)), sep)
-
-    fun exact(sats: BigInteger, sep: Separators = Separators.APP): String {
-        val s = stripped(BigDecimal(sats.abs(), SATS))
-        return grouped(if (s.scale() <= 4) s else s.setScale(SATS), sep)
+    fun amount(sats: BigInteger, sep: Separators = Separators.APP): String {
+        val exact = BigDecimal(sats.abs(), SATS)
+        val digits = stripped(exact).scale()
+        val shown = when {
+            digits <= 2 -> 2
+            digits <= 5 -> 5
+            else -> SATS
+        }
+        return grouped(exact.setScale(shown), sep)
     }
 
     fun grouped(v: BigDecimal, sep: Separators = Separators.APP): String {

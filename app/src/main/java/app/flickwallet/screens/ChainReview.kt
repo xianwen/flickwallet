@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -95,22 +93,24 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
     val reviewed = f.sendPlan()
     val label = stringResource(R.string.review_send_amount, f.amountLabel(amt))
     val la = f.lookAlike?.let { m -> ReviewLookAlike(to, m, f.ownAddress, f.sentTo, f.chain) { a -> f.walletAt(a)?.name } }
-    var armed by remember { mutableStateOf(false) }
+    DisposableEffect(f) { onDispose { f.reviewActions.invalidate() } }
     val leave = {
         model.endSend()
         nav.popTo { it == Route.Home }
     }
+    val exit = f.reviewActions.exit { if (phase != null) leave() else nav.back() }
     val status = rememberSendStatus(model, f.chain, onRefresh = { f.reload() }, shown = phase == null, read = f)
     ReviewFrame(
         pane = stringResource(R.string.review_title),
         title = stringResource(if (phase is ChainSendFlow.Phase.Sent) R.string.outcome_sent else R.string.review_title),
         status = status,
-        signing = { phase is ChainSendFlow.Phase.Signing },
-        onBack = { if (phase != null) leave() else nav.back() },
+        signing = phase is ChainSendFlow.Phase.Signing,
+        onBack = exit,
         sendError = f.sendError,
         keyInvalidated = f.keyInvalidated,
         reviewLines = phase == null || phase is ChainSendFlow.Phase.Signing,
         buttons = {
+            val send = reviewed?.let { f.reviewActions.command(it, la != null) { plan -> f.send(plan) } }
             when (phase) {
                 is ChainSendFlow.Phase.Sent, is ChainSendFlow.Phase.Failed -> {
                     (phase as? ChainSendFlow.Phase.Failed)?.let { Txt(it.message, T.uiRegular, colors.danger); Gap(8.dp) }
@@ -120,12 +120,11 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
                     PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, round = true, unavailable = status.unavailable, onUnavailable = status.blocked)
                 } else if (la != null) {
                     LookAlikeButtons(
-                        f.amountLabel(amt), armed, { armed = it }, signing = phase is ChainSendFlow.Phase.Signing,
-                        canSend = phase == null && reviewed != null, idle = nav.idle, onEdit = { nav.back() },
-                        onSend = { if (reviewed != null) f.send(reviewed) },
+                        f.amountLabel(amt), send, signing = phase is ChainSendFlow.Phase.Signing,
+                        canSend = phase == null && send != null && nav.idle, onEdit = exit,
                     )
                 } else {
-                    PrimaryButton(label, { if (nav.idle && reviewed != null) f.send(reviewed) }, Modifier.fillMaxWidth(), enabled = phase == null && reviewed != null, round = true)
+                    PrimaryButton(label, send?.run ?: app.flickwallet.ui.NoAction, Modifier.fillMaxWidth(), enabled = phase == null && send != null && nav.idle, round = true)
                 }
             }
         },
@@ -145,7 +144,7 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
             ReviewToLabel(stringResource(R.string.review_to_address, spec.chainName), if (la == null && !f.isOwnAddress) f.ownWallet?.name else null)
             Gap(8.dp)
             AddressBlock(to, bright = la == null, highlight = la?.groups.orEmpty().toSet())
-            ReviewToNotes(la, f.isOwnAddress, known = to in f.sentTo || f.ownWallet != null)
+            ReviewToNotes(la, f.isOwnAddress, known = to in f.sentTo || f.ownWallet != null, saved = model.addressBook.pickedFor(f.chain, to))
         }
         Gap(16.dp)
         Card(rowPad = 16.dp) {

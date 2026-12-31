@@ -77,6 +77,7 @@ import app.flickwallet.ui.colors
 
 import app.flickwallet.LocalPull
 import app.flickwallet.core.ChainKind
+import app.flickwallet.core.NetworkOrder
 import app.flickwallet.data.format.forAsset
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.model.AssetId
@@ -194,7 +195,9 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
     val found by model.importFound.collectAsStateWithLifecycle()
     found?.let { f -> LaunchedEffect(f.seq) { kotlinx.coroutines.delay(UNDO_MS); model.dismissImportFound() } }
     val foundText = found?.let { if (it.count == 1) AppText(R.string.home_found_one) else AppText(R.string.home_found_many, it.count) }
-    val snack = sendSnack?.first ?: removed?.let { AppText(R.string.home_removed, it.name) } ?: shownHistoryNotice?.text ?: foundText
+    val confirmed by model.confirmedSnack.collectAsStateWithLifecycle()
+    val confirmedText = confirmed?.let { app.flickwallet.notify.NotifyText.confirmed(it) }
+    val snack = sendSnack?.first ?: removed?.let { AppText(R.string.home_removed, it.name) } ?: shownHistoryNotice?.text ?: foundText ?: confirmedText
     val foundShown = foundText != null && sendSnack == null && removed == null && shownHistoryNotice?.text == null
     val snackAction = if (foundShown) SnackAction(AppText(R.string.home_show)) {
         model.dismissImportFound()
@@ -207,7 +210,8 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         gradient = true,
     ) {
         val snapshotName = snapshot?.let { s -> if (s.nameN > 0) app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, s.nameN) else s.name.takeIf { it.isNotEmpty() } }
-        val names = usable.map { it.name }.ifEmpty { listOf(wallet?.name ?: snapshotName ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
+        val groupsForName by model.groupsNow.collectAsStateWithLifecycle()
+        val names = usable.map { app.flickwallet.model.WalletLabels.homeName(it, walletList, groupsForName) }.ifEmpty { listOf(wallet?.name ?: snapshotName ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
         WalletBar(
             names = names,
             active = activeIndex.coerceAtMost(names.lastIndex),
@@ -237,7 +241,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         val tronAddresses by model.tronAddresses.collectAsStateWithLifecycle()
         val solana = model.solanaAddresses.collectAsStateWithLifecycle().value[e?.id ?: wallet?.id]
         val tronAddr = tronAddresses[e?.id ?: wallet?.id]
-        val lineChains = ChainKind.entries.filter { c ->
+        val lineChains = NetworkOrder.DISPLAY.filter { c ->
             c.linesBeforeKey || (c == ChainKind.SOLANA && solana != null) || (c == ChainKind.TRON && tronAddr != null)
         }
         val fs = LocalConfiguration.current.fontScale
@@ -384,7 +388,8 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
                     sendSnack != null -> sendSnack = null
                     removed != null -> model.removed.value = null
                     shownHistoryNotice != null -> model.dismissHistoryNotice(shownHistoryNotice.episode)
-                    else -> model.dismissImportFound()
+                    foundText != null -> model.dismissImportFound()
+                    else -> model.dismissConfirmed()
                 }
             },
             snackAction = if (goneText != null) null else snackAction,

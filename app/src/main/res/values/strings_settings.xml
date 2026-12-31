@@ -124,4 +124,11 @@
     <string name="settings_assets_hidden_one">1 hidden</string>
     <string name="settings_assets_hidden" tools:ignore="PluralsCandidate">%1$d hidden</string>
     <string name="wallets_page_of">%1$d of %2$d</string>
+    <string name="naming_label">Wallet name</string>
+    <string name="naming_label_spoken">Wallet name, optional</string>
+    <string name="naming_count" tools:ignore="PluralsCandidate">%1$d / %2$d</string>
+    <string name="naming_taken">A wallet already has this name. Choose another or clear the field.</string>
+    <string name="naming_too_long" tools:ignore="PluralsCandidate">Use %1$d characters or fewer.</string>
+    <string name="naming_clear">Clear wallet name</string>
+    <string name="naming_create">Create wallet</string>
 </resources>

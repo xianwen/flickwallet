@@ -15,6 +15,7 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod address_book;
 pub mod btc;
 pub mod chain;
 pub mod codec;
@@ -24,6 +25,8 @@ pub mod ffi;
 pub mod hd;
 pub mod keccak;
 pub mod mnemonic;
+pub mod notice;
+pub mod naming;
 pub mod slip10;
 pub mod tron;
 pub mod vault;

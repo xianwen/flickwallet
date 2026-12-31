@@ -349,6 +349,7 @@ class ReadMailbox private constructor(
     private val slots = mutableMapOf<Long, Slot>()
     private val active = mutableSetOf<Ticket>()
     private val count = MutableStateFlow(0)
+    private val launched = MutableStateFlow(emptySet<Job>())
     @Volatile private var stopped = false
 
     @Synchronized fun wallets(list: List<SyncWallet>) {
@@ -638,8 +639,14 @@ class ReadMailbox private constructor(
     }
 
     fun backingOff(id: Long) = (reads.value[id]?.retryAtMs ?: Long.MIN_VALUE) > clock.elapsedMs()
-    fun quiet() = count.value == 0
+    fun outstanding(job: Job) {
+        launched.update { it + job }
+        job.invokeOnCompletion { launched.update { s -> s - job } }
+    }
+
+    fun quiet() = count.value == 0 && launched.value.isEmpty()
     suspend fun awaitIdle() {
+        launched.first { it.isEmpty() }
         count.first { it == 0 }
         reader.awaitIdle()
     }

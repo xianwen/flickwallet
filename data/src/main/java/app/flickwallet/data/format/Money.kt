@@ -25,9 +25,9 @@ object Money {
 
     private val GAP_BETWEEN_DIGITS = Regex("(?<=[0-9])\u00A0(?=[0-9])")
 
-    private fun btc(units: BigInteger): String = (if (units.signum() < 0) "−" else "") + BtcAmount.exact(units)
+    private fun btc(units: BigInteger): String = (if (units.signum() < 0) "−" else "") + BtcAmount.amount(units)
 
-    fun list(units: BigInteger, asset: AssetId): String = if (asset == AssetId.BTC) BtcAmount.list(units) else amount(units, asset)
+    fun list(units: BigInteger, asset: AssetId): String = if (asset == AssetId.BTC) BtcAmount.amount(units) else amount(units, asset)
 
     fun listWithUnit(units: BigInteger, asset: AssetId): String = list(units, asset) + NBSP + asset.symbol
 

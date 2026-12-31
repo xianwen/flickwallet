@@ -28,6 +28,7 @@ internal class KeyFill(
     private val showRecovered: suspend (Collection<Long>) -> Unit,
     private val onStored: () -> Unit,
     private val refresh: (Long) -> Unit,
+    private val keysStored: (ChainKind, Set<Long>) -> Unit,
     private val readAll: () -> Unit,
     private val noteError: (Long, String) -> Unit,
 ) {
@@ -109,6 +110,7 @@ internal class KeyFill(
 
     suspend fun storeMissingKeys(key: VaultKey): List<Long> = withContext(Dispatchers.IO) {
         val done = ArrayList<Long>()
+        val lacked = ChainReady.KEYS.keys.associateWith { accounts.groups.missingChainKey(it) }
         for (e in walletsMissingKeys()) {
             if (e.accountIndex != null && e.id !in missingIds()) {
                 done += e.id
@@ -129,6 +131,7 @@ internal class KeyFill(
             }
         }
         markKeysReady()
+        for ((chain, before) in lacked) (before - accounts.groups.missingChainKey(chain)).takeIf { it.isNotEmpty() }?.let { keysStored(chain, it) }
         done
     }
 

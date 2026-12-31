@@ -30,6 +30,7 @@ data class Incoming(
     val knownAt: Long? = at,
     val out: Boolean = false,
     val status: TxStatus = TxStatus.CONFIRMED,
+    val block: Long? = null,
 ) {
     val pending: Boolean get() = status == TxStatus.PENDING
 
@@ -45,11 +46,13 @@ data class Gone(val walletId: Long, val key: String)
 data class Settled(
     val confirmed: List<Incoming> = emptyList(),
     val gone: List<Gone> = emptyList(),
+    val progress: List<Incoming> = emptyList(),
 )
 
 class IncomingNotices(
     private val store: Store,
     private val outgoing: OutgoingNotice = OutgoingNotice.CURRENT,
+    private val visibleProgress: () -> Set<Long> = { emptySet() },
     private val clock: () -> Long,
 ) {
     suspend fun take(silent: (walletId: Long) -> Boolean, onQuiet: (Incoming) -> Unit = {}): List<Incoming> {
@@ -69,6 +72,7 @@ class IncomingNotices(
         val hidden = db.rawQuery("SELECT id FROM wallets WHERE hidden = 1", null).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
         val own by lazy { ownAddressMap(db) }
         val out = ArrayList<Incoming>()
+        val prices = WalletRepository.usdPrices(db)
         for (id in wallets) {
             if (!hasBaseline(db, id)) {
                 NoticeBaselines.open(db, id, now)
@@ -93,11 +97,13 @@ class IncomingNotices(
                     )
                 val covered = if (placeholder) byReal
                 else realEth && cand.block != null && placeholderTop != null && cand.block <= placeholderTop
-                val spam = SpamRules.isDust(cand.row) && SpamRules.reason(
-                    cand.row, refs.getOrPut(cand.address to cand.asset.chain) { WalletRepository.spamRefs(db, id, cand.address, cand.asset.chain) },
-                ) != null
+                val hiddenBy = if (!SpamRules.isCandidate(cand.row, prices)) null else SpamRules.reason(
+                    cand.row, refs.getOrPut(cand.address to cand.asset.chain) { WalletRepository.spamRefs(db, id, cand.address, cand.asset.chain) }, prices,
+                )
+                val spam = hiddenBy?.spam == true
+                val underCent = hiddenBy == SpamRules.Hidden.UNDER_CENT
                 val sendNotPosted = cand.out && !outgoing.posts(cand.origin, ownTransfer(db, id, cand, own))
-                val reason = NoticeReason.of(isHidden, quiet, sendNotPosted, spam, cand.amount.signum() <= 0, covered)
+                val reason = NoticeReason.of(isHidden, quiet, sendNotPosted, spam, cand.amount.signum() <= 0, covered, underCent)
                 val mute = reason != NoticeReason.POST
                 if (Diag.on) {
                     decided += cand.incoming.rowId
@@ -110,7 +116,7 @@ class IncomingNotices(
                 if (placeholder && cand.block != null && !byReal) placeholderTop = maxOf(placeholderTop ?: cand.block, cand.block)
                 if (realEth && cand.block != null && !mute) realEthTop = maxOf(realEthTop ?: cand.block, cand.block)
                 if (!mute) out += cand.incoming
-                else if (quiet && !isHidden && !spam && !cand.out && cand.amount.signum() > 0 && !covered) muted += cand.incoming
+                else if (quiet && !isHidden && !spam && !underCent && !cand.out && cand.amount.signum() > 0 && !covered) muted += cand.incoming
             }
         }
         if (Diag.on) runCatching { traceWaiting(db, fresh, decided) }
@@ -152,14 +158,23 @@ class IncomingNotices(
         }
     }
 
-    suspend fun settle(): Settled = store.write(setOf(Table.NOTIFY)) { db -> settleWatched(db) }
+    suspend fun settle(): Settled {
+        val visible = visibleProgress()
+        return store.write(setOf(Table.NOTIFY)) { db -> settleWatched(db, visible) }
+    }
 
-    private fun settleWatched(db: SQLiteDatabase): Settled {
+    private fun settleWatched(db: SQLiteDatabase, visible: Set<Long>): Settled {
         val watched = db.rawQuery("SELECT wallet_id, key FROM notified WHERE pending = 1", null).use { c ->
             buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) }
         }
-        if (watched.isEmpty()) return Settled()
         val confirmed = ArrayList<Incoming>()
+        val progress = ArrayList<Incoming>()
+        if (visible.isNotEmpty()) {
+            val args = visible.map { it.toString() }.toTypedArray()
+            db.rawQuery("$SELECT_ROW, wallet_id FROM tx WHERE id IN (${visible.joinToString { "?" }})", args).use { c ->
+                while (c.moveToNext()) incomingOf(c.getLong(12), c)?.let(progress::add)
+            }
+        }
         val gone = ArrayList<Gone>()
         for ((id, key) in watched) {
             val rows = rowsOf(db, id, key)
@@ -173,7 +188,7 @@ class IncomingNotices(
             db.update("notified", ContentValues().apply { put("pending", 0) }, "wallet_id = ? AND key = ?", arrayOf(id.toString(), key))
             if (Diag.on) Diag.trace("settled wallet=$id tx=${Diag.short(key.substringAfter(':').substringBeforeLast(':'))} dir=${key.substringAfterLast(':')} end=$end")
         }
-        return Settled(confirmed, gone)
+        return Settled(confirmed, gone, progress)
     }
 
     private fun rowsOf(db: SQLiteDatabase, id: Long, key: String): List<Incoming> {
@@ -193,6 +208,7 @@ class IncomingNotices(
             id, c.getLong(0), c.getString(1), c.getLong(2), asset, c.getString(4).toBigIntegerOrNull() ?: BigInteger.ZERO, at,
             if (c.isNull(7)) null else c.getLong(7), out = c.getString(10) == Direction.OUT.name,
             status = storedEnum<TxStatus>(c.getString(11)) ?: TxStatus.CONFIRMED,
+            block = if (c.isNull(6)) null else c.getLong(6),
         )
     }
 

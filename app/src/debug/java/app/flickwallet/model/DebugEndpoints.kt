@@ -44,7 +44,8 @@ object DebugEndpoints {
 
     fun override(defaults: List<EndpointConfig>): List<EndpointConfig> {
         val url = rpcUrl ?: return defaults
-        return listOf(EndpointConfig("debug", url, url.replaceFirst("http", "ws"), EndpointKind.DEFAULT, 100, 1_000, 1_000.0, 1_000))
+        val ws = if (android.os.Build.FINGERPRINT == "robolectric") null else url.replaceFirst("http", "ws")
+        return listOf(EndpointConfig("debug", url, ws, EndpointKind.DEFAULT, 100, 1_000, 1_000.0, 1_000))
     }
 
     fun vault(dir: File, walletId: Long = 1): KeyVault? = if (noAuthVault) KeyVault.forTesting(dir, walletId) else null

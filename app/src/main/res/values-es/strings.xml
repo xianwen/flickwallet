@@ -64,8 +64,7 @@
     <string name="import_refused">Ya está en este teléfono</string>
     <string name="import_add_account">Agregar cuenta</string>
     <string name="import_account_save_failed">No se pudo guardar la cuenta %1$d</string>
-    <string name="import_confirm_title">Importar %1$d cuentas</string>
-    <string name="import_import">Importar</string>
+    <string name="import_confirm_title">%1$d cuentas</string>
     <string name="save_pin_first">Primero crea un PIN.</string>
     <string name="save_no_storage">No se puede guardar. Libera espacio.</string>
     <string name="save_nothing">No hay nada que guardar.</string>
@@ -86,7 +85,10 @@
     <string name="addresses_current">Actual</string>
     <string name="addresses_tx_one">%d TX</string>
     <string name="addresses_tx_many">%d TXs</string>
-    <string name="addresses_row_spoken">Dirección %1$d, termina en %2$s</string>
+    <string name="addresses_row_spoken_receive">Dirección de recepción %1$d, termina en %2$s</string>
+    <string name="addresses_row_spoken_change">Dirección de cambio %1$d, termina en %2$s</string>
+    <string name="addresses_receive">Recepción</string>
+    <string name="addresses_change">Cambio</string>
     <string name="addresses_none">Ninguna</string>
     <string name="addresses_search">Buscar direcciones</string>
     <string name="addresses_no_match">Sin coincidencias</string>
@@ -107,6 +109,8 @@
     <string name="notify_sent">Enviaste %1$s</string>
     <string name="notify_count">%1$d transacciones</string>
     <string name="notify_pending">Pendiente</string>
+    <string name="notify_confirmed">Transacción confirmada</string>
+    <string name="notify_confirmed_count">%1$d transacciones confirmadas</string>
     <string name="notify_public_title">Nueva transacción</string>
     <string name="notify_yesterday_at">ayer %1$s</string>
     <string name="notify_channel">Transacciones</string>
@@ -127,4 +131,8 @@
     <string name="wallet_remove_pending">Otra billetera en este teléfono está pendiente de configuración o recuperación. Espera a que aparezca para quitar esta.</string>
     <string name="wallet_remove_failed">No se pudo quitar. Inténtalo de nuevo.</string>
     <string name="wallet_list_unavailable">Lista de billeteras no disponible</string>
+    <string name="import_review_title">Revisar billetera</string>
+    <string name="import_review_unchecked">No se pudieron comprobar otras cuentas.</string>
+    <string name="naming_next_import">Siguiente</string>
+    <string name="import_review_no_address">No se pudo derivar una dirección.</string>
 </resources>

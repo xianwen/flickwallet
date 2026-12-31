@@ -1,6 +1,7 @@
 package app.flickwallet.data.store
 
 import app.flickwallet.data.rpc.Clock
+import app.flickwallet.core.WalletNaming
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import java.math.BigInteger
@@ -413,6 +414,12 @@ object WalletRules {
 
     fun poolAccountN(index: Int, siblings: Collection<StoredName>): Int =
         generateSequence(index + 1) { it + 1 }.first { isFree(NameKind.ACCOUNT, it, siblings) }
+
+    fun newAccountName(walletText: String?, index: Int, siblings: Collection<StoredName>): StoredName =
+        when (val a = WalletNaming.account(walletText, index, taken(NameKind.ACCOUNT, siblings))) {
+            is WalletNaming.AccountName.Typed -> StoredName(a.name, null)
+            WalletNaming.AccountName.Generated -> poolAccountN(index, siblings).let { StoredName(generatedText(NameKind.ACCOUNT, it), it) }
+        }
 
     fun defaultNumberedName(accountIndex: Int?): String = generatedText(NameKind.ACCOUNT, (accountIndex ?: 0) + 1)
 

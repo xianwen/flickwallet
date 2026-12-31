@@ -98,14 +98,12 @@
     <string name="row_fee_charged">Fee charged.</string>
     <string name="row_reverted_fee">Reverted. Fee charged.</string>
     <string name="row_out_of_gas_fee">Out of gas. Fee charged.</string>
-    <string name="row_final_in">Final in ~%1$d min</string>
     <string name="row_btc_conf_one">1 conf</string>
     <string name="row_btc_confs" tools:ignore="PluralsCandidate">%1$d confs</string>
     <string name="detail_sat_one">1 sat</string>
     <string name="detail_sats">%1$s sats</string>
     <string name="row_data_output">Data output</string>
     <string name="row_many_addresses" tools:ignore="PluralsCandidate">%1$d addresses</string>
-    <string name="status_final">Final</string>
     <string name="status_confirmed">Confirmed</string>
     <string name="detail_date">Date</string>
     <string name="detail_confirmations">Confirmations</string>

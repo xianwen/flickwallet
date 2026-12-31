@@ -1,6 +1,7 @@
 package app.flickwallet.model
 
 import app.flickwallet.R
+import app.flickwallet.ui.ButtonAction
 import android.app.Activity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,27 +95,31 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     val sentStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sent_eth) else AppText(R.string.step_sent_on, model.net.displayName)
 
     val sendingStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sending_eth) else AppText(R.string.step_sending_on, model.net.displayName)
-    var asset by mutableStateOf(initial ?: model.lastAsset ?: AssetId.ETH)
+    var asset by ReviewInput(initial ?: model.lastAsset ?: AssetId.ETH) { reviewActions.retirePlan() }
         private set
     var toText by mutableStateOf("")
         private set
-    var amountText by mutableStateOf("")
+    var amountText by ReviewInput("") { reviewActions.retirePlan() }
         private set
-    var check by mutableStateOf<AddressCheck?>(null)
+    var check by ReviewInput<AddressCheck?>(null) { reviewActions.retirePlan() }
         private set
-    var quote by mutableStateOf<QuoteResult?>(null)
+    var quote by ReviewInput<QuoteResult?>(null) { reviewActions.retirePlan() }
         private set
 
     override val readFailed: Boolean get() = quote is QuoteResult.Unavailable
     var quoting by mutableStateOf(false)
         private set
-    var speed by mutableStateOf(Speed.NORMAL)
+    var speed by ReviewInput(Speed.NORMAL) { reviewActions.retirePlan() }
     var speedMovedFrom by mutableStateOf<Speed?>(null)
-    var armed by mutableStateOf(false)
+    internal val reviewActions: ReviewActions<Reviewed> = ReviewActions<Reviewed>({ phase == Phase.SIGNING }) { plan, warning ->
+        model.send === this && phase == null && reviewed == plan && speedUpMatches &&
+            (isSpeedUp || (warning == (lookAlike != null) && !overBalance && !noEthForFee))
+    }
+    val armed: Boolean get() = reviewActions.armedFor(reviewed)
 
-    var balances by mutableStateOf<Map<AssetId, BigInteger>>(emptyMap())
+    var balances by ReviewInput<Map<AssetId, BigInteger>>(emptyMap()) { reviewActions.retirePlan() }
         private set
-    var activity by mutableStateOf<List<TxRow>>(emptyList())
+    var activity by ReviewInput<List<TxRow>>(emptyList()) { reviewActions.retirePlan() }
         private set
     var price by mutableStateOf<PriceRow?>(null)
         private set
@@ -122,7 +127,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     var stable by mutableStateOf(model.savedPrices.value?.prices?.stableOnly())
         private set
 
-    var counterparties by mutableStateOf<List<Counterparty>>(emptyList())
+    var counterparties by ReviewInput<List<Counterparty>>(emptyList()) { reviewActions.retirePlan() }
         private set
     var loaded by mutableStateOf(false)
         private set
@@ -131,8 +136,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     private var quotedFor: Pair<String, AssetId>? = null
     var quotedAtMs = 0L
         private set
-    var maxPending by mutableStateOf(false)
-        private set
+    internal val maxDraft = DraftMax()
 
     var speedUpOf by mutableStateOf<TxRow?>(null)
         private set
@@ -206,7 +210,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     fun selectAsset(a: AssetId) {
         if (a == asset) return
         asset = a
-        maxPending = false
+        maxDraft.cancel()
         model.lastAsset = a
         amountText = ""
         requote()
@@ -214,10 +218,11 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     fun setTo(text: String) {
         if (text == toText) return
+        maxDraft.cancel()
         toText = text
         trimmedOnPaste = false
         check = null
-        armed = false
+        reviewActions.invalidate()
         requote()
         launch {
             val c = if (text.isBlank()) null else withContext(Dispatchers.Default) { FlickCore.validateAddress(model.coreNetwork, text) }
@@ -241,7 +246,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     fun setAmount(text: String) {
         amountText = text
-        maxPending = false
+        maxDraft.cancel()
         requote()
     }
 
@@ -289,19 +294,34 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     val canReview: Boolean
         get() = loaded && recipient != null && recipientIsTokenContract == null && amount != null && !overBalance && okQuote != null && !noEthForFee
 
-    fun max() {
-        if (asset == AssetId.ETH && okQuote == null) {
-            maxPending = true
-            return
+    internal val maxAction: ButtonAction
+        get() {
+            if (asset == AssetId.ETH) {
+                val picked = model.sendPicker?.takeIf { it.toText == toText && toText == toText.trim() }
+                val valid = (picked?.addr as? AddressClass.Valid)?.takeIf { it.kind == AddressKind.ETHEREUM }
+                val to = recipient ?: valid?.normalized?.takeIf { check == null }
+                    ?: return ButtonAction.Disabled(recipientError ?: AppText(R.string.send_needs_eth, asset.symbol))
+                val token = model.net.tokens.firstOrNull { model.net.tokenContract(it).equals(to, ignoreCase = true) }
+                if (token != null) return ButtonAction.Disabled(AppText(R.string.send_token_contract, token.symbol))
+                if (quote is QuoteResult.FeeOverLimit) return ButtonAction.Disabled(SendText.FEE_OVER_LIMIT)
+                if (quote is QuoteResult.WouldFail) return ButtonAction.Disabled(AppText(R.string.send_would_fail))
+            }
+            val request = maxDraft.request
+            return request.action(spendable.signum() > 0) { applyMax(request) }
         }
-        maxPending = false
-        amountText = if (asset == AssetId.ETH) {
+
+    fun max() = maxAction.click()
+
+    private fun applyMax(request: DraftMax.Request) {
+        if (!request.current || !request.requested) return
+        val units = if (asset == AssetId.ETH) {
             val fast = okQuote?.options?.last() ?: return
-            Money.input(FeeMath.ethMax(ethSpendable, fast), AssetId.ETH)
-        } else {
-            Money.input(spendable, asset)
+            FeeMath.ethMax(ethSpendable, fast)
+        } else spendable
+        request.complete {
+            amountText = Money.input(units, asset)
+            requote()
         }
-        requote()
     }
 
     fun waitingText(): String? {
@@ -345,6 +365,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         if (recipientIsTokenContract != null) return
         val amt = amount ?: BigInteger.ONE
         val forAsset = asset
+        val draft = maxDraft.request
         val speeding = speedUpOf
         quoteJob = launch {
             quoting = true
@@ -376,11 +397,13 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
             } catch (_: Exception) {
                 QuoteResult.Unavailable(null)
             }
+            if (!draft.current) return@launch
             quote = r
             quotedFor = to to forAsset
             quotedAtMs = System.currentTimeMillis()
             quoting = false
-            if (maxPending && okQuote != null) max()
+            if (okQuote != null) applyMax(draft)
+            else if (r is QuoteResult.FeeOverLimit || r is QuoteResult.WouldFail) maxDraft.cancel()
             retryAfterLimit()
             retryUnavailable(r)
         }
@@ -576,11 +599,13 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         rejectMessage = null
         localRefusal = null
         sendError = null
-        armed = false
+        reviewActions.invalidate()
         requote()
     }
 
     override fun close() {
+        maxDraft.cancel()
+        reviewActions.invalidate()
         priceWatch?.cancel()
         stableWatch?.cancel()
         if (model.send === this) model.send = null

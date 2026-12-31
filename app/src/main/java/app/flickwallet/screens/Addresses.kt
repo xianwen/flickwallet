@@ -69,6 +69,7 @@ import app.flickwallet.ui.shortAddress
 
 import app.flickwallet.Clipboard
 import app.flickwallet.core.ChainKind
+import app.flickwallet.core.NetworkOrder
 import app.flickwallet.data.format.HomeFormat
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.ui.OptionSheet
@@ -87,7 +88,7 @@ private val RECEIVE_CHAINS = listOf(
 )
 
 fun chainAddresses(byChain: Map<ChainKind, String?>): List<ChainAddress> =
-    RECEIVE_CHAINS.mapNotNull { c -> byChain[c.chain]?.let { ChainAddress(c.chain, c.name, c.symbol, it, AppText(c.forLine), AppText(c.clipLabel)) } }
+    NetworkOrder.sort(RECEIVE_CHAINS) { it.chain }.mapNotNull { c -> byChain[c.chain]?.let { ChainAddress(c.chain, c.name, c.symbol, it, AppText(c.forLine), AppText(c.clipLabel)) } }
 
 @Composable
 private fun walletAddresses(model: AppModel, id: Long, eth: String): Map<ChainKind, String?> {

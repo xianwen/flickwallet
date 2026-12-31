@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_title">Address book</string>
+    <string name="book_open">Address book</string>
+    <string name="book_choose_asset_first">Choose what to send to see addresses for that network.</string>
+    <string name="book_search">Search by name or address</string>
+    <string name="book_empty">No saved addresses on this network</string>
+    <string name="book_no_match">No matching addresses</string>
+    <string name="book_add">Add address</string>
+    <string name="book_suspended">This payment no longer confirms the address. Verify it with the recipient and add it again.</string>
+    <string name="book_saved_from_payment">Saved from a payment</string>
+    <string name="book_add_title">Add address</string>
+    <string name="book_save_title">Save address</string>
+    <string name="book_address">Address</string>
+    <string name="book_name">Name</string>
+    <string name="book_name_hint">For example, Rent</string>
+    <string name="book_network">Network: %s</string>
+    <string name="book_check_hint">Before saving, confirm the full address and network with the recipient through a channel you already trust.</string>
+    <string name="book_save">Save address</string>
+    <string name="book_cancel">Cancel</string>
+    <string name="book_bad_address">Not a valid %s address.</string>
+    <string name="book_bad_checksum">The address may contain a typo. Check it with the recipient.</string>
+    <string name="book_name_empty">Enter a name.</string>
+    <string name="book_name_long">Use %d characters or fewer.</string>
+    <string name="book_name_hidden">The name has a hidden or direction-changing character. Remove it.</string>
+    <string name="book_existing">Already saved as %s.</string>
+    <string name="book_lookalike_title">This is a different address</string>
+    <string name="book_lookalike_body">This address looks like the one saved as %s. Check every character with the recipient.</string>
+    <string name="book_lookalike_spoken">Different address. Similar to the address saved as %1$s. Differences: %2$d. Check every character with the recipient.</string>
+    <string name="book_lookalike_new">New address</string>
+    <string name="book_lookalike_saved">Saved as %s</string>
+    <string name="book_save_different">Save as a separate address</string>
+    <string name="book_payment_gone">This payment can no longer confirm the recipient. Nothing was saved.</string>
+    <string name="book_save_from_sent">Save address</string>
+    <string name="book_saved_as">Saved as %s</string>
+    <string name="book_picked">%1$s, %2$s</string>
+    <string name="book_picked_change">Change</string>
+    <string name="book_network_changed">%1$s is saved for %2$s. Choose a %3$s address.</string>
+    <string name="book_label_not_proof">A saved name doesn’t prove you’ve paid this address.</string>
+    <string name="book_payment_identity">A past payment doesn’t prove who owns this address.</string>
+    <string name="book_change_spoken">Change recipient</string>
+    <string name="book_close_spoken">Close address book</string>
+</resources>

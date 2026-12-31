@@ -48,11 +48,6 @@ data class RowUi(
     fun whoIn(form: AddressForm): String = address?.let(form::of) ?: who
 
     companion object {
-        fun finalMinutes(block: Long, head: Long): Long? {
-            val blocks = block + 96 - head
-            return if (blocks <= 0) null else (blocks * 12 + 59) / 60
-        }
-
         const val PENDING = "Pending"
 
         fun groupLabel(group: String): String = when (group) {
@@ -82,7 +77,7 @@ data class RowUi(
             val p = RowParts(t, own, amount, usd, known, group, if (group == PENDING) null else t.knownAt, who.orEmpty(), address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
-                p.row(verb, whoLine, status, tone, struck, dir, time)
+                p.row(verb, whoLine, status ?: TransactionStatusText.progress(t, head), tone, struck, dir, time)
             return when {
                 !out && who != null -> r(OutWords.RECEIVED, AppText(R.string.row_from, who), dir = Dir.IN)
                 !out -> r(OutWords.RECEIVED, AppText(R.string.row_sender_unknown), dir = Dir.IN)
@@ -92,8 +87,6 @@ data class RowUi(
                 t.status == TxStatus.REJECTED -> r(AppText(R.string.row_not_sent), to, AppText(R.string.row_rejected), struck = true, dir = Dir.FAILED)
                 t.status == TxStatus.FAILED -> r(AppText(R.string.row_failed), to, AppText(if (t.error == "reverted") R.string.row_reverted_fee else R.string.row_out_of_gas_fee), Tone.DANGER, true, Dir.FAILED)
                 unsent != null -> UnsentText.of(t, unsent).let { u -> r(u.rowVerb, to, u.rowStatus, struck = true, dir = u.dir) }
-                t.status == TxStatus.CONFIRMED && head != null && t.block != null ->
-                    r(OutWords.verb(t), to, TransactionStatusText.confirmed(t, head, now).row)
                 else -> r(OutWords.verb(t), to)
             }
         }
@@ -117,16 +110,14 @@ data class RowUi(
             val p = RowParts.of(t, own, amount, usd, pending, now, who.orEmpty(), address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
-                p.row(verb, whoLine, status, tone, struck, dir, time)
-            val confirmedLine = if (t.status == TxStatus.CONFIRMED || t.status == TxStatus.FINAL) BtcConfs.line(t.block, tip) else null
-            val unconfirmed = AppText(R.string.activity_pending)
+                p.row(verb, whoLine, status ?: TransactionStatusText.progress(t, tip), tone, struck, dir, time)
             return when {
-                !out && pending -> r(AppText(R.string.row_receiving), AppText(R.string.row_from, who ?: "").trimEnd(), unconfirmed, tone = Tone.WARN, dir = Dir.PENDING, time = since)
-                !out -> r(OutWords.RECEIVED, AppText(R.string.row_from, who ?: "").trimEnd(), confirmedLine, dir = Dir.IN)
+                !out && pending -> r(AppText(R.string.row_receiving), AppText(R.string.row_from, who ?: "").trimEnd(), tone = Tone.WARN, dir = Dir.PENDING, time = since)
+                !out -> r(OutWords.RECEIVED, AppText(R.string.row_from, who ?: "").trimEnd(), dir = Dir.IN)
                 t.status == TxStatus.UNSEEN -> r(AppText(R.string.row_sending), AppText(R.string.row_to, who ?: ""), AppText(R.string.row_retrying), Tone.WARN, dir = Dir.PENDING, time = since)
-                pending -> r(AppText(R.string.row_sending), AppText(R.string.row_to, who ?: ""), unconfirmed, tone = Tone.WARN, dir = Dir.PENDING, time = since)
+                pending -> r(AppText(R.string.row_sending), AppText(R.string.row_to, who ?: ""), tone = Tone.WARN, dir = Dir.PENDING, time = since)
                 rejected -> r(AppText(R.string.row_not_sent), AppText(R.string.row_to, who ?: ""), AppText(R.string.row_rejected), struck = true, dir = Dir.FAILED)
-                else -> r(OutWords.verb(t), AppText(R.string.row_to, who ?: ""), confirmedLine)
+                else -> r(OutWords.verb(t), AppText(R.string.row_to, who ?: ""))
             }
         }
 
@@ -142,7 +133,7 @@ data class RowUi(
             val p = RowParts.of(t, own, amount, usd, pending, now, who, address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
-                p.row(verb, whoLine, status, tone, struck, dir, time)
+                p.row(verb, whoLine, status ?: TransactionStatusText.progress(t), tone, struck, dir, time)
             return when {
                 !out -> r(OutWords.RECEIVED, AppText(R.string.row_from, who).trimEnd(), dir = Dir.IN)
                 t.status == TxStatus.UNSEEN -> r(AppText(R.string.row_sending), AppText(R.string.row_to, who), AppText(R.string.row_retrying), Tone.WARN, dir = Dir.PENDING, time = since)
@@ -150,8 +141,6 @@ data class RowUi(
                 t.status == TxStatus.REJECTED -> r(AppText(R.string.row_not_sent), AppText(R.string.row_to, who), AppText(R.string.row_rejected), struck = true, dir = Dir.FAILED)
                 t.status == TxStatus.EXPIRED -> r(AppText(R.string.row_not_sent), AppText(R.string.row_to, who), AppText(R.string.row_expired), struck = true, dir = Dir.ENDED)
                 t.status == TxStatus.FAILED -> r(AppText(R.string.row_failed), AppText(R.string.row_to, who), AppText(R.string.row_fee_charged), Tone.DANGER, true, Dir.FAILED)
-                t.status == TxStatus.CONFIRMED -> r(OutWords.verb(t), AppText(R.string.row_to, who),
-                    if (t.asset.chain == ChainKind.SOLANA) null else AppText(R.string.row_final_in, 1))
                 else -> r(OutWords.verb(t), AppText(R.string.row_to, who))
             }
         }
@@ -194,18 +183,21 @@ private class RowParts(
 }
 
 object TransactionStatusText {
-    val FINAL: String get() = AppText(R.string.status_final)
+    fun progress(t: TxRow, head: Long? = null) = progress(t.asset.chain, t.status, t.block, head)
 
-    val CONFIRMED: String get() = AppText(R.string.status_confirmed)
-
-    data class Confirmed(val row: String?, val detail: String, val confirmations: Long?)
-
-    fun confirmed(t: TxRow, head: Long?, now: Long): Confirmed {
-        val block = t.block
-        val minutes = if (block != null && head != null) RowUi.finalMinutes(block, head) else null
-        val row = minutes?.let { AppText(R.string.row_final_in, it) }
-        val detail = CONFIRMED
-        val confirmations = if (block != null && head != null && head >= block) head - block + 1 else null
-        return Confirmed(row, detail, confirmations)
+    fun progress(chain: ChainKind, status: TxStatus, block: Long?, head: Long?): String? {
+        if (status == TxStatus.SIGNED || status == TxStatus.PENDING) return AppText(R.string.activity_pending)
+        if (status != TxStatus.CONFIRMED) return null
+        if (chain == ChainKind.BTC && BtcConfs.final(block, head)) return null
+        val depth = when (chain) {
+            ChainKind.BTC -> BtcConfs.of(block, head)
+            ChainKind.ETH -> DetailRows.confirmations(status, block, head)
+            else -> null
+        }
+        return when (depth) {
+            null -> AppText(R.string.status_confirmed)
+            1L -> AppText(R.string.row_btc_conf_one)
+            else -> AppText(R.string.row_btc_confs, depth)
+        }
     }
 }

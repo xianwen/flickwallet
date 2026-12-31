@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.ui.ButtonAction
 import app.flickwallet.R
 import app.flickwallet.model.AppText
 import androidx.compose.foundation.background
@@ -246,7 +247,7 @@ fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASS
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .then(if (enabled) Modifier else Modifier.alpha(0.45f))
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = ButtonAction.of(enabled, onClick).click) else Modifier)
             .clearAndSetSemantics {
                 contentDescription = said
                 if (onClick != null) role = Role.Button

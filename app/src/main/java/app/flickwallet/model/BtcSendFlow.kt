@@ -49,9 +49,13 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
 
     override val asset: AssetId get() = AssetId.BTC
 
-    var tier by mutableStateOf(Tier.NORMAL)
+    var tier: Tier by ReviewInput(Tier.NORMAL) {
+        reviewActions.retirePlan()
+        val held = current()
+        if (held == null) replan() else beginMax().publish(held.forMax[tier], ::refusalText)
+    }
     var tierMovedFrom by mutableStateOf<Tier?>(null)
-    var spendable by mutableStateOf<BtcSpendable?>(null)
+    var spendable by ReviewInput<BtcSpendable?>(null) { reviewActions.retirePlan() }
         private set
     var price by mutableStateOf<PriceRow?>(null)
 
@@ -139,22 +143,28 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
 
     private data class Inputs(val to: String?, val amountSat: Long?, val spendable: BtcSpendable?)
 
-    private class Plans(val inputs: Inputs, val forAmount: Map<Tier, PlanResult<BtcSendPlan>>, val forMax: Map<Tier, PlanResult<BtcSendPlan>>)
+    private class Plans(val request: DraftMax.Request, val inputs: Inputs, val forAmount: Map<Tier, PlanResult<BtcSendPlan>>, val forMax: Map<Tier, PlanResult<BtcSendPlan>>)
 
-    private var plans by mutableStateOf<Plans?>(null)
+    private var plans by ReviewInput<Plans?>(null) { reviewActions.retirePlan() }
 
     private val session = SendSession<Plans>(CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)) {
         plans = it
-        if (maxPending && current() != null) max()
+        if (it != null && current() === it) it.request.publish(it.forMax[tier], ::refusalText)
     }
 
     private fun inputs() = Inputs(recipient, amount?.takeIf { it <= MAX_SAT }?.longValueExact(), spendable)
 
     val planning: Boolean get() = session.busy || plans?.inputs != inputs()
 
-    private var maxPending = false
+    private fun beginMax() = maxDraft.begin { units ->
+        setAmount(Money.input(units, asset))
+        isMax = true
+    }
+
+    internal val maxAction get() = maxDraft.action
 
     private fun replan() {
+        maxDraft.cancel()
         val i = inputs()
         val to = i.to
         val s = i.spendable
@@ -165,9 +175,10 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
         val e = entry
         val network = model.coreNetwork
         val rates = Tier.entries.associateWith { rateFrom(s, it) }
+        val request = beginMax()
         session.replan {
             fun planAll(amountSat: Long?) = Tier.entries.mapNotNull { t -> rates[t]?.let { r -> t to BtcSendPlan.plan(e, network, s, to, amountSat, r) } }.toMap()
-            Plans(i, if (i.amountSat != null) planAll(i.amountSat) else emptyMap(), planAll(null))
+            Plans(request, i, if (i.amountSat != null) planAll(i.amountSat) else emptyMap(), planAll(null))
         }
     }
 
@@ -183,23 +194,17 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
         get() {
             if (recipient == null || amount == null || rate(tier) == null) return null
             val r = held(tier, isMax) as? PlanResult.Refused ?: return null
-            return when (val e = r.cause) {
-                is CoreFailure.InsufficientFunds -> AppText(R.string.btc_not_enough)
-                is CoreFailure.AmountTooSmall -> AppText(R.string.btc_too_small)
-                else -> e?.message ?: r.refusal.text()
-            }
+            return refusalText(r)
         }
 
-    fun max() {
-        val p = plan(tier, max = true)
-        if (p == null) {
-            maxPending = planning && recipient != null
-            return
+    private fun refusalText(r: PlanResult.Refused): String =
+        when (val e = r.cause) {
+            is CoreFailure.InsufficientFunds -> AppText(R.string.btc_not_enough)
+            is CoreFailure.AmountTooSmall -> AppText(R.string.btc_too_small)
+            else -> e?.message ?: r.refusal.text()
         }
-        maxPending = false
-        setAmount(Money.input(BigInteger.valueOf(p.amountSat), AssetId.BTC))
-        isMax = true
-    }
+
+    fun max() = maxAction.click()
 
     fun amountFor(t: Tier): BigInteger? = if (isMax) plan(t)?.let { BigInteger.valueOf(it.amountSat) } else amount
 

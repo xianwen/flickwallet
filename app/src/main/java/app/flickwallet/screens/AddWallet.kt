@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openImport
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,7 +55,7 @@ fun AddWalletScreen(nav: Nav, model: AppModel, activity: Activity?) {
         Gap(16.dp)
         ActionCard(AppText(R.string.add_wallet_create), Icons.Plus, create, AddWalletTags.CREATE)
         Gap(12.dp)
-        ActionCard(AppText(R.string.add_wallet_import), Icons.Import, { nav.push(Route.Import()) }, AddWalletTags.IMPORT)
+        ActionCard(AppText(R.string.add_wallet_import), Icons.Import, { nav.openImport() }, AddWalletTags.IMPORT)
     }
 }
 

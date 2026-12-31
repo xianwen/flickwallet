@@ -3,8 +3,8 @@ package app.flickwallet.screens
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.core.net.toUri
 import app.flickwallet.Clipboard
 import app.flickwallet.R
 import app.flickwallet.model.AppText
@@ -36,7 +36,7 @@ internal object UpdateText {
 }
 
 internal fun openSite(context: Context): Boolean {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(UpdateText.SITE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val intent = Intent(Intent.ACTION_VIEW, UpdateText.SITE.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return try {
         context.startActivity(intent)
         true

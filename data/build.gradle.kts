@@ -83,7 +83,7 @@ dependencies {
 
 val hostLibDir = project(":core-rust").layout.buildDirectory.dir("rust/host")
 val dataTestForks: Int = providers.gradleProperty("flick.dataTestForks").orNull.let { raw ->
-    if (raw == null) 1 else raw.trim().toIntOrNull()?.takeIf { it > 0 }
+    if (raw == null) 4 else raw.trim().toIntOrNull()?.takeIf { it > 0 }
         ?: throw GradleException("-Pflick.dataTestForks must be a positive integer, got '$raw'")
 }
 tasks.withType<Test>().configureEach {
@@ -98,4 +98,7 @@ tasks.withType<Test>().configureEach {
     }
     maxHeapSize = "2g"
     maxParallelForks = dataTestForks
+    val tmp = layout.buildDirectory.dir("tmp/$name-jvm")
+    doFirst { tmp.get().asFile.mkdirs() }
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Djava.io.tmpdir=${tmp.get().asFile.absolutePath}") })
 }

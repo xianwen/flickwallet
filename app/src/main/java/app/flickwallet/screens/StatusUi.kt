@@ -134,7 +134,7 @@ fun StatusChipView(chip: StatusChip, onOpen: (() -> Unit)?, modifier: Modifier =
 private fun ChipMark(chip: StatusChip, dot: Dp, arc: Dp, stroke: Dp) {
     val c = colors
     when {
-        chip.arc -> LoadingArc(boxSize = arc, stroke = stroke)
+        chip.arc -> Box(Modifier.testTag(CHIP_ARC)) { LoadingArc(boxSize = arc, stroke = stroke) }
         chip.mark != null -> Box(
             Modifier.offset(y = 1.dp).size(dot).clip(CircleShape)
                 .background(if (chip.mark == StatusChip.Mark.OFFLINE) c.danger else c.warn)
@@ -144,6 +144,8 @@ private fun ChipMark(chip: StatusChip, dot: Dp, arc: Dp, stroke: Dp) {
 }
 
 internal const val CHIP_DOT_OFFLINE = "chip-dot-offline"
+
+internal const val CHIP_ARC = "chip-arc"
 internal const val CHIP_DOT_NETWORKS = "chip-dot-networks"
 
 @Composable

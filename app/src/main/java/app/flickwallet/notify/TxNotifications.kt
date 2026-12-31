@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.edit
 import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
@@ -38,7 +39,7 @@ object NotifyPrefs {
         return Build.VERSION.SDK_INT >= 33 && enabled(c) && !p.getBoolean(PROMPTED, false) && p.getBoolean(PROMPT_PENDING, false) && !systemAllowed(c)
     }
 
-    fun markPrompted(c: Context) = prefs(c).edit().putBoolean(PROMPTED, true).putBoolean(PROMPT_PENDING, false).apply()
+    fun markPrompted(c: Context) = prefs(c).edit { putBoolean(PROMPTED, true); putBoolean(PROMPT_PENDING, false) }
 
     fun enabled(c: Context) = prefs(c).getBoolean(ENABLED, true)
 
@@ -52,11 +53,12 @@ object NotifyPrefs {
         .putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+    @androidx.annotation.WorkerThread
     fun tapToken(c: Context): String {
         val p = prefs(c)
         p.getString(TAP_TOKEN, null)?.let { return it }
         val t = java.util.UUID.randomUUID().toString()
-        p.edit().putString(TAP_TOKEN, t).apply()
+        p.edit { putString(TAP_TOKEN, t) }
         return t
     }
 
@@ -207,7 +209,7 @@ class TxNotifier(
 
     private fun post(list: List<Incoming>, again: List<Incoming>, arrivedUnasked: Boolean): List<Incoming> {
         if (arrivedUnasked && NotifyPrefs.enabled(context) && !NotifyPrefs.prefs(context).getBoolean(NotifyPrefs.PROMPTED, false)) {
-            NotifyPrefs.prefs(context).edit().putBoolean(NotifyPrefs.PROMPT_PENDING, true).apply()
+            NotifyPrefs.prefs(context).edit { putBoolean(NotifyPrefs.PROMPT_PENDING, true) }
             promptChanges.value++
         }
         val all = (again + list).distinct()
@@ -350,6 +352,7 @@ class TxNotifier(
         fun summaryId(walletId: Long): Int = ("group:$walletId").hashCode()
         fun groupOf(walletId: Long) = "flick.tx.$walletId"
 
+        @androidx.annotation.WorkerThread
         fun tapOf(intent: Intent?, context: Context): Tap? {
             if (intent?.action != ACTION_OPEN) return null
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null

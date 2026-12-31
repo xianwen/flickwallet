@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import app.flickwallet.data.health.HostState
 
 import androidx.compose.foundation.layout.Column
@@ -340,7 +342,7 @@ private fun FingerprintHelp(port: Int, onClose: () -> Unit) {
                 Modifier.semantics { contentDescription = command },
             )
             Gap(16.dp)
-            SecondaryButton(BtcServerSetup.HELP_COPY, { Clipboard.copyText(context, "Command", command) }, Modifier.fillMaxWidth())
+            SecondaryButton(BtcServerSetup.HELP_COPY, { Clipboard.copyText(context, AppText(R.string.server_help_command_label), command) }, Modifier.fillMaxWidth())
             Gap(8.dp)
         }
     }

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import app.flickwallet.ui.LocalLeaving
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 
 object RowOrigins {
     private val map = HashMap<Long, Float>()
@@ -64,7 +65,7 @@ fun NavHost(nav: Nav, onIdle: (Boolean) -> Unit, content: @Composable (Route) ->
         val live = nav.stack.map(::routeKey).toSet()
         known.filter { it !in live }.forEach { holder.removeState(it); known.remove(it) }
     }
-    val leaving = if (animate) tr.from?.takeIf { routeKey(it) != routeKey(nav.top) } else null
+    val leaving = if (animate) tr.from?.takeIf { !it.phrase && routeKey(it) != routeKey(nav.top) } else null
     val leavingOnTop = tr.motion == Motion.SHRINK || tr.motion == Motion.AXIS_BACK
     val top = nav.top
     val layers = when {
@@ -85,7 +86,8 @@ fun NavHost(nav: Nav, onIdle: (Boolean) -> Unit, content: @Composable (Route) ->
                         .then(if (isLeaving) LeavingModifier else Modifier.testTag(ScreenTags.of(route))),
                 ) {
                     CompositionLocalProvider(LocalLeaving provides isLeaving) {
-                        holder.SaveableStateProvider(k) { content(route) }
+                        if (route.phrase) CompositionLocalProvider(LocalSaveableStateRegistry provides null) { content(route) }
+                        else holder.SaveableStateProvider(k) { content(route) }
                     }
                 }
             }

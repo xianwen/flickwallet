@@ -4,23 +4,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.TextFieldValue
 import app.flickwallet.data.model.AssetId
 
 import app.flickwallet.core.ChainKind
+enum class Secrecy { NONE, SECURE, PHRASE_ENTRY, PHRASE_REVEAL }
+
 sealed interface Route {
-    val secure: Boolean get() = false
+    val secrecy: Secrecy get() = Secrecy.NONE
+
+    val secure: Boolean get() = secrecy != Secrecy.NONE
+
+    val phrase: Boolean get() = secrecy >= Secrecy.PHRASE_ENTRY
+
+    val cut: Boolean get() = phrase || this is SetPin
 
     data object Welcome : Route
-    data class SetPin(val purpose: SetPinPurpose) : Route { override val secure = true }
+    data class SetPin(val purpose: SetPinPurpose) : Route { override val secrecy = Secrecy.SECURE }
 
     enum class SetPinPurpose { CREATE, IMPORT, MIGRATE, CHANGE }
 
     enum class BackupEnd { HOME, RECEIVE }
 
-    data class Backup(val end: BackupEnd) : Route { override val secure = true }
+    data class Backup(val end: BackupEnd) : Route { override val secrecy = Secrecy.PHRASE_REVEAL }
 
-    data class CheckPhrase(val end: BackupEnd) : Route { override val secure = true }
-    data class Import(val rekey: Boolean = false) : Route { override val secure = true }
+    data class CheckPhrase(val end: BackupEnd) : Route { override val secrecy = Secrecy.PHRASE_REVEAL }
+    data object Import : Route { override val secrecy = Secrecy.PHRASE_ENTRY }
+    data object Rekey : Route { override val secrecy = Secrecy.PHRASE_ENTRY }
+    data class Work(val kind: WorkKind) : Route { override val secrecy = Secrecy.SECURE }
+    enum class WorkKind { IMPORT, ADD_ACCOUNT, REKEY }
     data object ImportConfirm : Route
     data object Home : Route
     data class Asset(val asset: AssetId) : Route
@@ -31,12 +43,12 @@ sealed interface Route {
     data class Send(val asset: AssetId? = null, val to: String? = null, val amount: String? = null, val fixed: Boolean = false, val token: AssetId? = null) : Route {
         internal var entry = Any()
     }
-    data object Review : Route { override val secure = true }
+    data object Review : Route { override val secrecy = Secrecy.SECURE }
 
-    data object ChainReview : Route { override val secure = true }
+    data object ChainReview : Route { override val secrecy = Secrecy.SECURE }
     data object Outcome : Route
     data object Settings : Route
-    data class PhraseView(val groupId: Long) : Route { override val secure = true }
+    data class PhraseView(val groupId: Long) : Route { override val secrecy = Secrecy.PHRASE_REVEAL }
     data object Assets : Route
     data class Wallet(val groupId: Long) : Route
     data object Endpoints : Route
@@ -52,6 +64,42 @@ class Nav(start: Route) {
     val stack = mutableStateListOf(start)
     val top: Route get() = stack.last()
     var onChange: (() -> Unit)? = null
+
+    var secrets: SecretScope? by mutableStateOf(if (start.phrase) SecretScope() else null)
+        private set
+
+    fun commit(next: Route): String? {
+        require(!next.phrase) { "a commit leaves phrase UI" }
+        if (top.secrecy != Secrecy.PHRASE_ENTRY) return null
+        val text = secrets?.draft?.text.orEmpty()
+        replaceTop(next)
+        return text
+    }
+
+    private var entering = false
+
+    private fun checkEntry(r: Route) = require(!r.phrase || entering) { "a phrase route is entered only through Nav.enterPhrase: $r" }
+
+    internal fun enterPhrase(r: Route, replace: Boolean = false) {
+        require(r.phrase) { "not a phrase route: $r" }
+        entering = true
+        try {
+            if (replace) replaceTop(r) else push(r)
+        } finally {
+            entering = false
+        }
+    }
+
+    fun dropSecrets() {
+        secrets?.clear()
+    }
+
+    fun guardOverlay() {
+        if (secrets?.empty == false) {
+            app.flickwallet.screens.secret.SecretProbe.violations.incrementAndGet()
+            dropSecrets()
+        }
+    }
 
     val anySecure: Boolean get() = stack.any { it.secure }
 
@@ -79,6 +127,7 @@ class Nav(start: Route) {
     val idle: Boolean get() = transition.done || transition.motion.ms == 0
 
     fun push(r: Route) {
+        checkEntry(r)
         if (r == top) return
         val from = showing()
         stack += r
@@ -94,6 +143,7 @@ class Nav(start: Route) {
     }
 
     fun replaceTop(r: Route) {
+        checkEntry(r)
         val previous = top
         if (previous is Route.Send && r is Route.Send && previous.to != null &&
             r == previous.copy(to = null, amount = null)
@@ -111,6 +161,7 @@ class Nav(start: Route) {
     }
 
     fun reset(r: Route) {
+        require(!r.phrase) { "a reset never lands on a phrase route" }
         val from = showing()
         stack.clear()
         stack += r
@@ -131,6 +182,13 @@ class Nav(start: Route) {
     }
 
     private fun changed(op: NavOp, from: Route) {
+        if (!top.phrase && stack.any { it.phrase }) stack.removeAll { it.phrase }
+        if (stack.none { it.phrase }) {
+            secrets?.detach()
+            secrets = null
+        } else if (secrets == null) {
+            secrets = SecretScope()
+        }
         lastOp = op
         val motion = Motion.of(op, from, top).let { if (it.ms > 0 && !animationsOn()) Motion.CUT else it }
         transition = Transition(transition.id + 1, from, top, motion, done = motion.ms == 0)
@@ -145,6 +203,34 @@ fun secureFlag(nav: Nav, locked: Boolean, allowScreenshots: Boolean, idle: Boole
     return if (secure) true else if (idle) false else null
 }
 
+class SecretScope internal constructor() {
+    private var detached = false
+    private var draftState by mutableStateOf(TextFieldValue(""))
+    private var wordsState by mutableStateOf(emptyList<String>())
+
+    var draft: TextFieldValue
+        get() = draftState
+        set(v) { if (!detached) draftState = v }
+
+    val words: List<String> get() = wordsState
+
+    val empty: Boolean get() = draftState.text.isEmpty() && wordsState.isEmpty()
+
+    fun show(words: List<String>) {
+        if (!detached) wordsState = words
+    }
+
+    fun clear() {
+        draftState = TextFieldValue("")
+        wordsState = emptyList()
+    }
+
+    internal fun detach() {
+        clear()
+        detached = true
+    }
+}
+
 enum class NavOp { PUSH, POP, REPLACE, RESET }
 
 data class Transition(val id: Int, val from: Route?, val to: Route, val motion: Motion, val done: Boolean = true)
@@ -153,10 +239,8 @@ enum class Motion(val ms: Int) {
     CUT(0), NONE(0), GROW(250), SHRINK(150), AXIS_FORWARD(250), AXIS_BACK(200), FADE_IN(200), FADE_BACK(150);
 
     companion object {
-        private fun cuts(r: Route) = r is Route.Backup || r is Route.CheckPhrase || r is Route.PhraseView || r is Route.Import || r is Route.SetPin
-
         fun of(op: NavOp, from: Route, to: Route): Motion = when {
-            cuts(from) || cuts(to) -> CUT
+            from.cut || to.cut -> CUT
             op == NavOp.RESET -> CUT
             op == NavOp.REPLACE && from::class == to::class -> NONE
             op == NavOp.REPLACE -> AXIS_FORWARD

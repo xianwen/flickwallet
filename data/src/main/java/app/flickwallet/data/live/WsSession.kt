@@ -51,7 +51,7 @@ sealed interface WsEvent {
 class WsSession(
     private val endpoints: () -> List<EndpointConfig>,
     @Volatile private var filters: List<JsonValue>,
-    private val client: OkHttpClient = Http.client,
+    private val client: OkHttpClient? = null,
     private val scope: CoroutineScope,
     random: Random = Random.Default,
     private val retryAllMs: Long = 60_000,
@@ -145,7 +145,7 @@ class WsSession(
             }
         }
         val query = StreamRequest(Request.Builder().url(ep.wsUrl!!).build(), listener)
-        val ws = StreamExchange.connect(client, attempt.dispatch(ep, query))
+        val ws = StreamExchange.connect(client ?: Http.client, attempt.dispatch(ep, query))
         socket = ws
         val subIds = HashMap<Long, String>()
         val kinds = HashMap<String, String>()

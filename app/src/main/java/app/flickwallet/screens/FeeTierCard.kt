@@ -12,7 +12,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -29,7 +29,7 @@ import app.flickwallet.model.spokenAmount
 data class FeeTier<K>(val key: K, val name: String, val rate: String?, val time: String?, val main: String, val sub: String?, val enabled: Boolean = true, val timeSpoken: String? = null)
 
 @Composable
-private fun narrow(): Boolean = LocalConfiguration.current.let { it.screenWidthDp / it.fontScale < 330f }
+private fun narrow(): Boolean = windowWidthDp().value / LocalDensity.current.fontScale < 330f
 
 @Composable
 fun <K> FeeTierCard(group: String, tiers: List<FeeTier<K>>, selected: K, onPick: (K) -> Unit, enabled: Boolean) {

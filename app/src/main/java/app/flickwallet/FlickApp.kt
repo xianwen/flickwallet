@@ -38,6 +38,8 @@ class FlickApp : Store.Launch.Root(), DueHost {
     @Volatile private var _model: AppModel? = null
     val model: AppModel get() = Start.current(this)
 
+    val uiMemos = app.flickwallet.screens.UiMemos()
+
     fun republishNames() {
         _model?.republishNames()
     }

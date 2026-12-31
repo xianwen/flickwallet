@@ -49,6 +49,7 @@ class BtcRouter(private val public: BtcIndexer) : BtcIndexer {
     override suspend fun txCount(address: String): Int = route { it.txCount(address) }
     override val hasCounts: Boolean get() = own?.indexer?.hasCounts ?: public.hasCounts
     override suspend fun counts(address: String): BtcAddressCounts? = route { it.counts(address) }
+    override suspend fun scanStats(address: String): BtcAddressStats = route { it.scanStats(address) }
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = route { it.txs(address, maxConfirmed) }
     override suspend fun history(address: String, maxConfirmed: Int): BtcHistory = route { it.history(address, maxConfirmed) }
     override suspend fun utxos(address: String): List<BtcIndexedUtxo> = route { it.utxos(address) }

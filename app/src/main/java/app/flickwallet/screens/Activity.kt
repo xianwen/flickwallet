@@ -49,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -62,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import app.flickwallet.ui.LoadingArc
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import app.flickwallet.data.format.HomeFormat
@@ -171,7 +171,7 @@ fun ExplorerIconButton(model: AppModel, nav: Nav, activity: Activity, hash: Stri
     val explorer = Explorers.of(chain)
     val url = explorer.txUrl(model.coreNetwork, hash) ?: return
     val open: () -> Unit = {
-        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, url.toUri())
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             activity.startActivity(intent)
@@ -213,7 +213,7 @@ fun AddressFieldBlock(
         }
         if (activity != null) {
             CopyIconButton(
-                AppText(R.string.receive_copy_address), "Ethereum address", address, activity,
+                AppText(R.string.receive_copy_address), AppText(R.string.send_address_eth), address, activity,
                 Modifier.align(Alignment.BottomEnd).offset(x = Shapes.iconHang, y = 24.dp - lineHeight / 2),
             )
         }
@@ -244,7 +244,7 @@ fun TransactionIdBlock(model: AppModel, nav: Nav, activity: Activity, hash: Stri
             Modifier.align(Alignment.TopEnd).offset(x = Shapes.iconHang),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CopyIconButton(AppText(R.string.detail_copy_tx), "Transaction ID", hash, activity)
+            CopyIconButton(AppText(R.string.detail_copy_tx), AppText(R.string.detail_tx_label), hash, activity)
             if (explorer) ExplorerIconButton(model, nav, activity, hash, { linkCopied++ })
         }
     }
@@ -354,11 +354,20 @@ fun addressForm(rows: List<RowUi>, column: androidx.compose.ui.unit.Dp, memo: Ad
 
 class AddressFormMemo {
     @Volatile var last: Pair<Triple<Int, Float, Float>, AddressForm>? = null
+}
 
-    companion object {
-        val HOME = AddressFormMemo()
-        val ASSET = AddressFormMemo()
-    }
+class UiMemos {
+    val home = AddressFormMemo()
+
+    val asset = AddressFormMemo()
+
+    @Volatile var threeLines: Pair<Triple<Int, Float, Float>, Boolean>? = null
+}
+
+@Composable
+fun uiMemos(): UiMemos {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    return (context as? app.flickwallet.FlickApp)?.uiMemos ?: androidx.compose.runtime.remember { UiMemos() }
 }
 
 const val ASSET_MAIN = "asset-main"
@@ -436,7 +445,7 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
     val items = androidx.compose.runtime.remember(listItems, expanded) { ActivityItems.flatten(listItems, expanded) }
     val form = addressForm(
         androidx.compose.runtime.remember(items) { items.mapNotNull { (it as? ActivityItem.Tx)?.row } },
-        assetAddressColumn(LocalConfiguration.current.screenWidthDp.dp), AddressFormMemo.ASSET,
+        assetAddressColumn(windowWidthDp()), uiMemos().asset,
     )
     val display by model.display.collectAsStateWithLifecycle()
     val chipScope = token?.let { networks.map { it.chain }.toSet() }
@@ -748,7 +757,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
 }
 
 @Composable
-private fun BigAmount(number: String, unit: String, color: Color, strike: Boolean = false, usd: String? = null, said: String? = null) {
+private fun BigAmount(number: String, unit: String, color: Color, strike: Boolean = false, usd: String? = null, said: String? = null, sats: String? = null) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -761,11 +770,13 @@ private fun BigAmount(number: String, unit: String, color: Color, strike: Boolea
             st
         }
         val m = Modifier.semantics { contentDescription = said ?: spokenAmount("$number $unit") }
-        Txt("$number $unit", style, color, m, strike = strike, speak = false)
+        app.flickwallet.ui.AmountTxt("$number $unit", style, color, m, sign = app.flickwallet.ui.SignedAmount.DETAIL, strike = strike)
     }
-    if (usd != null) {
+    if (usd != null || sats != null) {
+        val line = listOfNotNull(sats, usd).joinToString(" \u00B7 ")
+        val spoken = listOfNotNull(sats, usd?.let(::spokenAmount)).joinToString(", ")
         Gap(2.dp)
-        Txt(usd, T.body, colors.ink2, Modifier.speaksAmount(usd))
+        Txt(line, T.body, colors.ink2, Modifier.semantics { contentDescription = spoken })
         Gap(2.dp)
     }
 }
@@ -953,7 +964,7 @@ internal object DetailBodies {
         val sym = t.asset.symbol
         val ended = t.status == TxStatus.REJECTED || t.status == TxStatus.EXPIRED
         val solana = t.asset.chain == ChainKind.SOLANA
-        val block = t.block?.takeUnless { solana }?.let { "block ${"%,d".format(it)}" }
+        val block = t.block?.takeUnless { solana }?.let { "%,d".format(it) }
         return DetailBody(
             title = when {
                 ended -> AppText(R.string.row_not_sent)
@@ -1022,7 +1033,7 @@ private fun ChainTxDetail(
             CoinIcon(d.coin, d.dir, if (tight) Tight.coin() else 56.dp, colors.page)
             Gap(g(12.dp))
             val usdIn by model.amountUsd.collectAsStateWithLifecycle()
-            BigAmount(d.amount, d.unit, d.amountTone.color(), strike = d.strike, usd = usdIn.of(t.amount, t.asset), said = d.said)
+            BigAmount(d.amount, d.unit, d.amountTone.color(), strike = d.strike, usd = usdIn.of(t.amount, t.asset), said = d.said, sats = app.flickwallet.model.BtcSats.line(t.amount, t.asset))
             Gap(g(6.dp))
             if (liveStatus) {
                 androidx.compose.foundation.layout.Column(Modifier.semantics(mergeDescendants = true) { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {

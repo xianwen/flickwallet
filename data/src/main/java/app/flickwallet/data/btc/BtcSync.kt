@@ -25,6 +25,12 @@ import app.flickwallet.data.store.WalletEntry
 import app.flickwallet.data.store.WalletRepository
 import app.flickwallet.data.store.Wallets
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import app.flickwallet.data.net.HeadTracker
 import app.flickwallet.data.net.HostCaps
 import app.flickwallet.data.net.RateWindow
@@ -67,7 +73,7 @@ data class BtcNetwork(
     }
 }
 
-data class BtcReceiveAddress(val index: Int, val address: String, val txCount: Int?, val balanceSat: Long?, val used: Boolean)
+data class BtcReceiveAddress(val index: Int, val address: String, val txCount: Int?, val balanceSat: Long?, val used: Boolean, val unread: Boolean = false, val change: Boolean = false)
 
 data class BtcSpendable(val coins: List<BtcCoin>, val changeIndex: Int, val feeRates: Map<Int, Double>)
 
@@ -82,6 +88,21 @@ class BtcSync(
 ) {
     companion object {
         const val SCAN_PROGRESS = "btc_scan_progress"
+
+        const val ADDRESS_COUNTS = "btc_address_counts"
+
+        internal const val READ_PARALLEL = 4
+
+        internal fun encodeCounts(m: Map<String, Pair<Int, Long>>): String =
+            m.entries.sortedBy { it.key }.joinToString(";") { "${it.key}:${it.value.first}:${it.value.second}" }
+
+        internal fun decodeCounts(s: String?): Map<String, Pair<Int, Long>> =
+            s.orEmpty().split(';').mapNotNull { e ->
+                val p = e.split(':')
+                val n = p.getOrNull(1)?.toIntOrNull()
+                val sat = p.getOrNull(2)?.toLongOrNull()
+                if (p.size == 3 && p[0].isNotEmpty() && n != null && sat != null) p[0] to (n to sat) else null
+            }.toMap()
 
         private const val HISTORY_CONFIRMED = 200
 
@@ -136,6 +157,20 @@ class BtcSync(
 
     private val lastRead = ConcurrentHashMap<String, Seen>()
 
+    private val _firstReads = MutableStateFlow<Set<Long>>(emptySet())
+
+    val firstReads: StateFlow<Set<Long>> = _firstReads
+
+    private val readsFlow = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    val reads: kotlinx.coroutines.flow.StateFlow<Long> get() = readsFlow
+
+    private fun remember(address: String, seen: Seen): Seen {
+        lastRead[address] = seen
+        readsFlow.update { it + 1 }
+        return seen
+    }
+
     private val locks = ConcurrentHashMap<Long, kotlinx.coroutines.sync.Mutex>()
 
     private fun lockOf(entry: WalletEntry) = locks.getOrPut(entry.id) { kotlinx.coroutines.sync.Mutex() }
@@ -166,12 +201,44 @@ class BtcSync(
         val xpub = entry.btcXpub ?: return emptyList()
         val state = wallets.btcScan(entry.id) ?: BtcScanState()
         val addrs = addresses(xpub)
-        return ((0..state.cursor) + state.usedReceive).distinct().sorted().map { i ->
-            val a = addrs.at(0, i)
+        val stored = storedCounts(entry.id)
+        fun row(change: Int, i: Int, marked: Boolean): BtcReceiveAddress {
+            val a = addrs.at(change, i)
             val seen = lastRead[a]
-            val count = seen?.let { it.counts?.total ?: it.txs.size }
-            BtcReceiveAddress(i, a, count, seen?.utxos?.sumOf { it.valueSat }, used = count?.let { it > 0 } ?: (i in state.usedReceive))
+            val cached = stored[a]
+            val count = seen?.let { it.counts?.total ?: it.txs.size } ?: cached?.first
+            val balance = if (seen != null) seen.utxos.sumOf { it.valueSat } else cached?.second
+            return BtcReceiveAddress(i, a, count, balance, used = count?.let { it > 0 } ?: marked, unread = count == null, change = change == 1)
         }
+        val receive = ((0..state.cursor) + state.usedReceive).distinct().sorted().map { i -> row(0, i, i in state.usedReceive) }
+        val change = changeIndexes(state).map { i -> row(1, i, i in state.usedChange) }.filter { it.used }
+        return receive + change
+    }
+
+    private fun changeIndexes(state: BtcScanState): List<Int> = (state.usedChange + state.nextChange).distinct().sorted()
+
+    private val countsSaved = ConcurrentHashMap<Long, Map<String, Pair<Int, Long>>>()
+
+    private suspend fun storedCounts(id: Long): Map<String, Pair<Int, Long>> = countsSaved[id] ?: run {
+        val m = decodeCounts(WalletRepository(store, id).meta(ADDRESS_COUNTS))
+        countsSaved.putIfAbsent(id, m) ?: m
+    }
+
+    private suspend fun saveCounts(entry: WalletEntry, xpub: String) {
+        val state = wallets.btcScan(entry.id) ?: return
+        val addrs = addresses(xpub)
+        val old = storedCounts(entry.id)
+        val now = HashMap<String, Pair<Int, Long>>()
+        val ats = ((0..state.cursor) + state.usedReceive).distinct().map { 0 to it } + changeIndexes(state).map { 1 to it }
+        for ((c, i) in ats) {
+            val a = addrs.at(c, i)
+            val seen = lastRead[a]
+            if (seen != null) now[a] = (seen.counts?.total ?: seen.txs.size) to seen.utxos.sumOf { it.valueSat }
+            else old[a]?.let { now[a] = it }
+        }
+        if (now == old) return
+        WalletRepository(store, entry.id).putMeta(ADDRESS_COUNTS, encodeCounts(now))
+        countsSaved[entry.id] = now
     }
 
     suspend fun receiveAddress(entry: WalletEntry): String? = wallets.btcReceive(entry.id)
@@ -274,25 +341,37 @@ class BtcSync(
             .forEach { HistorySkips.clear(repo, ChainKind.BTC, net.network, it.id) }
     }
 
-    private suspend fun fullScan(entry: WalletEntry, scanner: BtcScanner): BtcScanState {
+    private suspend fun fullScan(entry: WalletEntry, scanner: BtcScanner, early: Boolean = false): BtcScanState {
         val repo = WalletRepository(store, entry.id)
         val from = BtcScanProgress.decode(repo.meta(SCAN_PROGRESS)) ?: BtcScanProgress.START
-        val state = scanner.fullScan(now(), from) { repo.putMeta(SCAN_PROGRESS, it.encode()) }
+        val btcRepo = if (early) repository(entry) else null
+        var total = if (btcRepo != null) from.found.values.toList() else null
+        if (btcRepo != null) _firstReads.update { it + entry.id }
+        val state = scanner.fullScan(now(), from) {
+            repo.putMeta(SCAN_PROGRESS, it.encode())
+            if (btcRepo != null && it.found.values.toList() != total) { total = it.found.values.toList(); saveEarly(btcRepo, it.found.values) }
+        }
         repo.deleteMeta(SCAN_PROGRESS)
         return state
+    }
+
+    private suspend fun saveEarly(repo: WalletRepository, found: Collection<BtcAddressBalance>) {
+        val spendable = found.sumOf { it.confirmedSat + minOf(it.mempoolSat, 0) }.coerceAtLeast(0)
+        val receiving = found.sumOf { maxOf(it.mempoolSat, 0) }
+        repo.saveBtcSync(emptyList(), spendable, receiving, now())
     }
 
     private suspend fun readAddress(address: String, incremental: Boolean, known: Boolean = true): Seen {
         asked[address] = askSeq.incrementAndGet()
         val counts = if (indexer.hasCounts) indexer.counts(address) else null
         lastRead[address]?.takeIf { incremental && counts != null && it.counts == counts }?.let { return it }
-        if (!known && counts != null && counts.total == 0 && lastRead[address]?.used != true) return Seen(counts, emptyList(), emptyList(), emptyList()).also { lastRead[address] = it }
+        if (!known && counts != null && counts.total == 0 && lastRead[address]?.used != true) return remember(address, Seen(counts, emptyList(), emptyList(), emptyList()))
         val h = indexer.history(address)
         val txs = h.txs
         val confirmed = txs.count { it.height != null }
         val agrees = h.complete && counts != null && txs.count { it.height == null } == counts.mempool &&
             (confirmed == counts.chain || (counts.chain > HISTORY_CONFIRMED && confirmed >= HISTORY_CONFIRMED))
-        return Seen(counts.takeIf { agrees }, txs, indexer.utxos(address), h.skipped).also { lastRead[address] = it }
+        return remember(address, Seen(counts.takeIf { agrees }, txs, indexer.utxos(address), h.skipped))
     }
 
     private suspend fun read(entry: WalletEntry, xpub: String, knownTip: Long? = null, incremental: Boolean = false): Read {
@@ -303,7 +382,7 @@ class BtcSync(
             stored != null && stored.probeFirst ->
                 (if (indexer.txCount(addrs.at(0, 0)) == 0 && indexer.txCount(addrs.at(1, 0)) == 0) BtcScanState.createdEmpty(now())
                 else fullScan(entry, scanner)).keeping(stored)
-            stored == null || stored.needsFullScan -> fullScan(entry, scanner).keeping(stored)
+            stored == null || stored.needsFullScan -> fullScan(entry, scanner, early = stored?.fullScanAt == null).keeping(stored)
             else -> scanner.extend(stored)
         }
         if (stored == null || stored.needsFullScan || stored.probeFirst) state = state.advanced(BtcScanState.reach(state.usedReceive))
@@ -323,13 +402,18 @@ class BtcSync(
             val ahead = scanner.ahead(state).map { 0 to it }.filter { it !in seen }
             val turn = (rest + ahead).sortedWith(compareBy<Pair<Int, Int>>({ asked[addrs.at(it.first, it.second)] ?: Long.MIN_VALUE }, { it.first }, { it.second })).take(rotate)
             rotate -= turn.size
-            for (at in ask + rest.filter { it in turn }) seen[at] = readAddress(addrs.at(at.first, at.second), incremental, known = marked(at))
+            val wanted = ask + rest.filter { it in turn }
+            val permits = kotlinx.coroutines.sync.Semaphore(READ_PARALLEL)
+            val got = kotlinx.coroutines.coroutineScope {
+                wanted.map { at -> async { permits.withPermit { readAddress(addrs.at(at.first, at.second), incremental, known = marked(at)) } } }.awaitAll()
+            }
+            wanted.forEachIndexed { k, at -> seen[at] = got[k] }
             for (at in rest) if (at !in seen) seen[at] = lastRead.getValue(addrs.at(at.first, at.second))
             for (at in ahead.filter { it in turn }) {
                 val a = addrs.at(0, at.second)
                 asked[a] = askSeq.incrementAndGet()
                 val n = indexer.txCount(a)
-                if (n == 0 && indexer.hasCounts) lastRead[a] = Seen(BtcAddressCounts(0, 0), emptyList(), emptyList(), emptyList())
+                if (n == 0 && indexer.hasCounts) remember(a, Seen(BtcAddressCounts(0, 0), emptyList(), emptyList(), emptyList()))
                 else if (n > 0) seen[at] = readAddress(a, incremental = false, known = false)
             }
             val found = seen.filter { (at, s) -> at.first == 0 && s.used }.keys.map { it.second }
@@ -372,8 +456,13 @@ class BtcSync(
         val repo = repository(entry) ?: return@withLock null
         val tip = checked(indexer.tipHeight())
         quickRead(entry, xpub, tip)?.let { save(repo, it) }
-        val r = read(entry, xpub, tip, incremental = true)
+        val r = try {
+            read(entry, xpub, tip, incremental = true)
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { runCatching { saveCounts(entry, xpub) } }
+        }
         save(repo, r, order)
+        _firstReads.update { it - entry.id }
         dropVanished(repo, r.txs.map { it.txid }.toSet() + r.skipped.map { it.id })
         if (r.complete) PendingTracker(BtcProbe(repo, r.txs.map { it.txid }.toSet()), BtcPending(entry, repo, now())).run()
         r.tip

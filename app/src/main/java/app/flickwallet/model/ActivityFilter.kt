@@ -96,7 +96,7 @@ object ActivityFilters {
         row.asset?.let { a ->
             if (flat(a.symbol).contains(q) || flat(HomeFormat.name(a)).contains(q) || flat(network(a)).contains(q)) return true
         }
-        return amountQ.isNotEmpty() && flat(row.amount).replace(",", "").contains(amountQ)
+        return amountQ.isNotEmpty() && flat(row.searchAmount).replace(",", "").contains(amountQ)
     }
 
     const val HIDDEN_MIN = 6

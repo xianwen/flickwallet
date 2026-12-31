@@ -197,7 +197,7 @@ class ChainlinkSource(
 }
 
 abstract class HttpTickerSource(
-    private val client: OkHttpClient,
+    private val client: OkHttpClient?,
     private val now: () -> Long,
 ) : PriceSource {
     protected abstract fun url(pair: PricePair): String?
@@ -223,7 +223,7 @@ abstract class HttpTickerSource(
 
 class CoinbaseSource(
     private val baseUrl: String = "https://api.coinbase.com",
-    client: OkHttpClient = Http.client,
+    client: OkHttpClient? = null,
     now: () -> Long = System::currentTimeMillis,
 ) : HttpTickerSource(client, now) {
     override val name = "coinbase"
@@ -235,7 +235,7 @@ class CoinbaseSource(
 
 class KrakenSource(
     private val baseUrl: String = "https://api.kraken.com",
-    client: OkHttpClient = Http.client,
+    client: OkHttpClient? = null,
     now: () -> Long = System::currentTimeMillis,
 ) : HttpTickerSource(client, now) {
     override val name = "kraken"

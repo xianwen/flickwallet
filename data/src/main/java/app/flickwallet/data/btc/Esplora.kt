@@ -54,6 +54,10 @@ data class BtcAddressCounts(val chain: Int, val mempool: Int) {
     val total: Int get() = chain + mempool
 }
 
+data class BtcAddressBalance(val confirmedSat: Long, val mempoolSat: Long)
+
+data class BtcAddressStats(val txCount: Int, val balance: BtcAddressBalance?)
+
 interface BtcIndexer {
     val host: String
     suspend fun tipHeight(): Long
@@ -63,6 +67,8 @@ interface BtcIndexer {
     val hasCounts: Boolean get() = false
 
     suspend fun counts(address: String): BtcAddressCounts? = null
+
+    suspend fun scanStats(address: String): BtcAddressStats = BtcAddressStats(txCount(address), null)
 
     suspend fun txs(address: String, maxConfirmed: Int = 200): List<BtcTx>
 
@@ -286,6 +292,7 @@ class FailoverIndexer(
     override suspend fun txCount(address: String): Int = race { it.txCount(address) }
     override val hasCounts: Boolean get() = members.all { it.hasCounts }
     override suspend fun counts(address: String): BtcAddressCounts? = race { it.counts(address) }
+    override suspend fun scanStats(address: String): BtcAddressStats = race { it.scanStats(address) }
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> = race { m -> m.txs(address, maxConfirmed).also { noteListed(m, it) } }
 
     override suspend fun history(address: String, maxConfirmed: Int): BtcHistory {
@@ -347,7 +354,7 @@ class FailoverIndexer(
 
 class EsploraIndexer(
     private val baseUrl: String,
-    private val client: OkHttpClient = Http.client,
+    private val client: OkHttpClient? = null,
     private val timeoutMs: Long = 20_000,
     private val nextPage: (suspend (host: String) -> Unit)? = null,
     now: (() -> Long)? = null,
@@ -392,6 +399,21 @@ class EsploraIndexer(
     override suspend fun counts(address: String): BtcAddressCounts {
         val a = json("/address/$address")
         return BtcAddressCounts(EsploraJson.int(a["chain_stats"]["tx_count"]), EsploraJson.int(a["mempool_stats"]["tx_count"]))
+    }
+
+    override suspend fun scanStats(address: String): BtcAddressStats {
+        val a = json("/address/$address")
+        val c = a["chain_stats"]
+        val m = a["mempool_stats"]
+        val count = EsploraJson.int(c["tx_count"]) + EsploraJson.int(m["tx_count"])
+        fun net(x: JsonValue): Long? {
+            val f = EsploraJson.long(x["funded_txo_sum"]) ?: return null
+            val sp = EsploraJson.long(x["spent_txo_sum"]) ?: return null
+            return f - sp
+        }
+        val confirmed = net(c)
+        val mempool = net(m)
+        return BtcAddressStats(count, if (confirmed != null && mempool != null) BtcAddressBalance(confirmed, mempool) else null)
     }
 
     override suspend fun txs(address: String, maxConfirmed: Int): List<BtcTx> {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="update_action">Update</string>
     <string name="update_action_spoken">Update, opens flickwallet.app</string>
     <string name="update_link_copied">Link copied</string>
@@ -30,7 +30,7 @@
     <string name="settings_fingerprint_unlock">Fingerprint unlock</string>
     <string name="settings_pin_checks">PIN checks</string>
     <string name="settings_one_issue">1 issue</string>
-    <string name="settings_issues">%1$d issues</string>
+    <string name="settings_issues" tools:ignore="PluralsCandidate">%1$d issues</string>
     <string name="lock_off">Off</string>
     <string name="lock_immediately">Immediately</string>
     <string name="lock_one_minute">After 1 minute away</string>
@@ -82,10 +82,10 @@
     <string name="rename_wallet">Rename wallet</string>
     <string name="rename_save">Save</string>
     <string name="rename_name">Name</string>
-    <string name="rename_count">%1$d of %2$d characters</string>
+    <string name="rename_count" tools:ignore="PluralsCandidate">%1$d of %2$d characters</string>
     <string name="rename_in_use">Name in use</string>
-    <string name="rename_max">Max %1$d characters</string>
-    <string name="rename_max_spoken">%1$d character limit</string>
+    <string name="rename_max" tools:ignore="PluralsCandidate">Max %1$d characters</string>
+    <string name="rename_max_spoken" tools:ignore="PluralsCandidate">%1$d character limit</string>
     <string name="accounts_title">Accounts</string>
     <string name="accounts_balance_not_read">balance not read yet</string>
     <string name="accounts_hidden_spoken">hidden</string>
@@ -119,4 +119,9 @@
     <string name="account_phrase_not_here">This wallet\'s phrase is not on this phone.</string>
     <string name="account_enter_phrase_first">Enter this wallet\'s phrase first.</string>
     <string name="account_vault_error">Vault error</string>
+    <string name="accounts_edit_short">Edit</string>
+    <string name="accounts_added_said">%1$s added</string>
+    <string name="settings_assets_hidden_one">1 hidden</string>
+    <string name="settings_assets_hidden" tools:ignore="PluralsCandidate">%1$d hidden</string>
+    <string name="wallets_page_of">%1$d of %2$d</string>
 </resources>

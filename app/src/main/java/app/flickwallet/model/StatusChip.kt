@@ -43,6 +43,8 @@ enum class ChipPlace {
 object StatusChips {
     val OFFLINE: String get() = AppText(R.string.chip_offline)
     val REFRESHING: String get() = AppText(R.string.chip_refreshing)
+
+    fun backgroundRead(): StatusChip = StatusChip(null, REFRESHING, arc = true)
     val CHECKED: String get() = AppText(R.string.chip_checked)
     val SERVERS: String get() = AppText(R.string.servers_title)
     val REFRESH: String get() = AppText(R.string.chip_refresh)

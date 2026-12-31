@@ -61,6 +61,7 @@
     <string name="import_check_word">Revisa la palabra %d</string>
     <string name="import_invalid">Frase no válida</string>
     <string name="import_already_added">Ya se agregó: %s</string>
+    <string name="import_refused">Ya está en este teléfono</string>
     <string name="import_add_account">Agregar cuenta</string>
     <string name="import_account_save_failed">No se pudo guardar la cuenta %1$d</string>
     <string name="import_confirm_title">Importar %1$d cuentas</string>

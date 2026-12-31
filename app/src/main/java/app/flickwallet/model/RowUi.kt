@@ -41,6 +41,7 @@ data class RowUi(
     val groupMs: Long? = null,
     val whoSaid: String = who,
     val address: String? = null,
+    val searchAmount: String = amount,
 ) {
     enum class Tone { NORMAL, WARN, DANGER }
 
@@ -72,7 +73,7 @@ data class RowUi(
             val who = if (own != null) "" else t.counterparty?.let(::shortAddress)
             val address = t.counterparty.takeIf { own == null }
             val to = who?.let { AppText(R.string.row_to, it) } ?: ""
-            val value = Money.amountWithUnit(t.amount, t.asset)
+            val value = Money.listWithUnit(t.amount, t.asset)
             val movedNothing = unsent != null || t.status == TxStatus.REJECTED
             val amount = if (Money.isLess(t.amount, t.asset) || (out && movedNothing)) value else (if (out) "−" else "+") + value
             val known = t.shownAt(info?.earliestMs)
@@ -108,7 +109,7 @@ data class RowUi(
                 t.counterparty == BtcLedger.DATA_OUTPUT -> AppText(R.string.row_data_output)
                 else -> t.counterparty?.let(::shortAddress)
             }
-            val value = Money.amountWithUnit(t.amount, t.asset)
+            val value = Money.listWithUnit(t.amount, t.asset)
             val rejected = t.status == TxStatus.REJECTED
             val amount = if (out && rejected) value else (if (out) "−" else "+") + value
             val pending = t.status == TxStatus.SIGNED || t.status == TxStatus.PENDING || t.status == TxStatus.UNSEEN
@@ -134,7 +135,7 @@ data class RowUi(
             val own = t.counterparty?.let(nameOf)
             val who = if (own != null) "" else t.counterparty?.let(::shortAddress) ?: ""
             val address = t.counterparty.takeIf { own == null }
-            val value = Money.amountWithUnit(t.amount, t.asset)
+            val value = Money.listWithUnit(t.amount, t.asset)
             val ended = t.status == TxStatus.REJECTED || t.status == TxStatus.EXPIRED
             val amount = if (Money.isLess(t.amount, t.asset) || (out && ended)) value else (if (out) "−" else "+") + value
             val pending = t.status.inFlight
@@ -180,6 +181,7 @@ private class RowParts(
         RowUi(
             t.id, symbol, dir, verb, shown, time, status, tone, amount, t.direction != Direction.OUT, struck, group, own, dollars, t.asset, t.counterparty, t.hash, known,
             groupMs = groupMs, whoSaid = if (own != null) whoLine.trimEnd() else whoLine, address = address,
+            searchAmount = if (t.asset == AssetId.BTC) Money.exact(t.amount, t.asset) else amount,
         )
 
     companion object {

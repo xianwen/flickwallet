@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.R
+import app.flickwallet.model.AppText
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -154,7 +156,7 @@ fun RecipientRow(
             },
             {
                 if (activity != null) {
-                    CopyIconButton(TxDetailText.COPY_ADDRESS, "${StatusChips.name(chain)} address", address, activity)
+                    CopyIconButton(TxDetailText.COPY_ADDRESS, AppText(R.string.detail_address_clip, StatusChips.name(chain)), address, activity)
                 }
             },
         ),
@@ -227,7 +229,7 @@ fun TxIdFrame(
             }
         }
         CopyIconButton(
-            TxDetailText.COPY_TX, "Transaction ID", hash, activity,
+            TxDetailText.COPY_TX, AppText(R.string.detail_tx_label), hash, activity,
             Modifier.align(Alignment.TopEnd).offset(y = 8.dp + if (stack) 48.dp else 0.dp),
         )
     }

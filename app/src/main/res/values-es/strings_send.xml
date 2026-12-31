@@ -130,6 +130,7 @@
     <string name="recipient_eth_not">Esta no es una dirección de Ethereum. Pega una que empiece con 0x.</string>
     <string name="recipient_eth_hex">Esta dirección tiene un carácter que no es del 0 al 9 ni de la a a la f.</string>
     <string name="recipient_eth_length">Esta dirección tiene %d caracteres después de 0x. Una dirección de Ethereum tiene 40.</string>
+    <string name="recipient_eth_length_one">Esta dirección tiene 1 carácter después de 0x. Una dirección de Ethereum tiene 40.</string>
     <string name="recipient_eth_zero">Esta es la dirección cero. Todo lo que se envíe ahí se pierde.</string>
     <string name="recipient_eth_unusable">Esta no es una dirección de Ethereum utilizable.</string>
     <string name="recipient_eth_reason">Esta no es una dirección de Ethereum: %s.</string>
@@ -139,7 +140,6 @@
     <string name="send_sheet_to">a …%s</string>
     <string name="unsent_mismatch">No se envió nada. La transacción firmada no coincidía con lo que revisaste.</string>
     <string name="outcome_rejected_nothing_sent">Rechazado. No se envió nada.</string>
-    <string name="outcome_not_sent_dot">No enviado.</string>
     <string name="reject_fee">La comisión era menor de lo que Ethereum necesita ahora. Vuelve a la revisión para enviar con la nueva comisión.</string>
     <string name="reject_nonce">Otra transacción ya usó este número. Vuelve a la revisión para enviar de nuevo.</string>
     <string name="reject_funds">No hay suficiente ETH para el monto y la comisión. Vuelve y baja el monto.</string>
@@ -236,4 +236,14 @@
     <string name="fee_spoken_dollars">%1$d dólares</string>
     <string name="fee_spoken_dollars_cents">%1$s con %2$s</string>
     <string name="fee_spoken_dollars_short">%1$s con %2$d</string>
+    <string name="send_scan_qr">Escanear código QR</string>
+    <string name="send_scan_denied">Acceso a la cámara denegado. Pega o escribe la dirección.</string>
+    <string name="send_scan_open_settings">Abrir ajustes</string>
+    <string name="send_scan_wrong_asset">El código QR pide %1$s. Seleccionaste %2$s.</string>
+    <string name="send_scan_other_network">Este código QR es para otra red.</string>
+    <string name="send_scan_unsupported">Código QR no compatible</string>
+    <string name="send_scan_again">Escanear de nuevo</string>
+    <string name="send_scan_use_amount_title">¿Usar %1$s %2$s?</string>
+    <string name="send_scan_use_amount">Usar monto</string>
+    <string name="send_scan_camera_failed">Cámara no disponible.</string>
 </resources>

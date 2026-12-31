@@ -120,10 +120,10 @@ internal fun HomeDock(
     onReceive: () -> Unit,
     snack: String?,
     onSnack: () -> Unit,
+    modifier: Modifier = Modifier,
     snackAction: SnackAction? = null,
     snackTag: String? = null,
     prompt: (@Composable () -> Unit)?,
-    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val page = colors.bgBottom

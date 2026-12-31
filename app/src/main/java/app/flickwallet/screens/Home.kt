@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openRekey
 import app.flickwallet.R
 import app.flickwallet.data.store.WalletRules
 import app.flickwallet.model.AppText
@@ -183,17 +184,17 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
     val goneText = if (gone > 0) AppText(R.string.wallet_remove_gone) else null
     var sendSnack by remember { mutableStateOf<Pair<String, Int>?>(null) }
     LaunchedEffect(sendSnack) { if (sendSnack != null) { kotlinx.coroutines.delay(4_000); sendSnack = null } }
-    val removed by model.removedName.collectAsStateWithLifecycle()
-    removed?.let { name ->
-        LaunchedEffect(name) {
+    val removed by model.removed.collectAsStateWithLifecycle()
+    removed?.let { r ->
+        LaunchedEffect(r) {
             kotlinx.coroutines.delay(4_000)
-            model.removedName.value = null
+            model.removed.compareAndSet(r, null)
         }
     }
     val found by model.importFound.collectAsStateWithLifecycle()
     found?.let { f -> LaunchedEffect(f.seq) { kotlinx.coroutines.delay(UNDO_MS); model.dismissImportFound() } }
     val foundText = found?.let { if (it.count == 1) AppText(R.string.home_found_one) else AppText(R.string.home_found_many, it.count) }
-    val snack = sendSnack?.first ?: removed?.let { AppText(R.string.home_removed, it) } ?: shownHistoryNotice?.text ?: foundText
+    val snack = sendSnack?.first ?: removed?.let { AppText(R.string.home_removed, it.name) } ?: shownHistoryNotice?.text ?: foundText
     val foundShown = foundText != null && sendSnack == null && removed == null && shownHistoryNotice?.text == null
     val snackAction = if (foundShown) SnackAction(AppText(R.string.home_show)) {
         model.dismissImportFound()
@@ -255,10 +256,13 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         }
         val modelChip = StatusChips.chip(pageStatus, null)
         val pageChip = rememberHeldChip(modelChip, pageId)
+        val btcFirst by model.btc.firstReads.collectAsStateWithLifecycle()
+        val first = HomeFirstRead.of(fresh, pageId != null && pageId in btcFirst, h?.view?.loading, h?.view?.total, total, pageChip.takeIf { h != null || snapshot != null })
+        val dash = first.dash
         HomeBalanceBlock(
-            total = if (fresh) "—" else total?.takeIf { h?.view?.loading != true },
-            label = label, fresh = fresh,
-            chip = pageChip.takeIf { h != null || snapshot != null },
+            total = first.total,
+            label = label, fresh = dash,
+            chip = first.chip,
             end = end?.takeIf { it.walletId == pageId },
             endChip = { StatusChips.chip(pageStatus, null)?.takeIf { !it.arc } },
             onOpen = if (tappable) ({ sheet = true }) else null,
@@ -283,7 +287,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
                 Gap(ASSETS_PULL.dp)
                 helper?.let { Txt(it, T.uiRegular, colors.ink2); Gap(8.dp) }
                 if (invalid && isActive) {
-                    SecondaryButton(AppText(R.string.home_enter_phrase), { nav.push(Route.Import(rekey = true)) }, Modifier.fillMaxWidth())
+                    SecondaryButton(AppText(R.string.home_enter_phrase), { nav.openRekey() }, Modifier.fillMaxWidth())
                     Gap(8.dp)
                 }
             } }
@@ -294,7 +298,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         val placeholder = if (prefKnown == null) emptyList() else AssetId.of(model.net, lineChains).map { it.token }.distinct().filter { it !in hiddenNow }
         val snapNow = System.currentTimeMillis()
         val snapshotLines = if (prefKnown == null) emptyList() else snapshot?.assets?.filter { l -> l.asset.let { it == null || it == it.token } }.orEmpty()
-        val loaded = rows != null && !fresh && h?.view?.loading == false
+        val loaded = rows != null && !dash && h?.view?.loading == false
         val liveZeros = AssetSort.home(
             prefKnown ?: AssetSort.Pref.DEFAULT,
             if (loaded && prefKnown != null) rows!! else emptyList(),
@@ -319,7 +323,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
             onToggle = { model.updateAssetSort { it.copy(showZero = !it.showZero) } },
         )
         HomeCard(HomeTags.ASSETS_CARD) {
-            if (fresh) {
+            if (dash) {
                 placeholder.forEach { a ->
                     DashRow(RowFace.TOKEN.name(a), RowFace.TOKEN.coin(a))
                 }
@@ -378,7 +382,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
                 when {
                     goneText != null -> model.walletGone.value = 0
                     sendSnack != null -> sendSnack = null
-                    removed != null -> model.removedName.value = null
+                    removed != null -> model.removed.value = null
                     shownHistoryNotice != null -> model.dismissHistoryNotice(shownHistoryNotice.episode)
                     else -> model.dismissImportFound()
                 }
@@ -459,17 +463,32 @@ internal fun homeSendReason(modelReason: SendReason?, chip: StatusChip?): SendOf
     else -> modelReason?.let { SendOff(it) }
 }
 
+internal object HomeFirstRead {
+    data class Shown(val total: String?, val dash: Boolean, val chip: StatusChip?, val partial: Boolean)
+
+    fun of(fresh: Boolean, firstRead: Boolean, loading: Boolean?, stored: String?, total: String?, chip: StatusChip?): Shown {
+        val shown = when {
+            fresh && loading == false -> stored
+            fresh -> null
+            else -> total?.takeIf { loading != true }
+        }
+        if (fresh && shown == null) return Shown("—", dash = true, chip = chip, partial = false)
+        val partial = shown != null && (fresh || firstRead)
+        return Shown(shown, dash = false, chip = if (partial) chip?.copy(arc = true) ?: StatusChips.backgroundRead() else chip, partial = partial)
+    }
+}
+
 @Composable
 internal fun HomeBalanceBlock(
     total: String?,
     label: String,
     fresh: Boolean,
     chip: StatusChip?,
+    modifier: Modifier = Modifier,
     end: RefreshStates.End? = null,
     endChip: () -> StatusChip? = { null },
     onOpen: (() -> Unit)?,
     onRefresh: () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     val startTotal = remember { arrayOfNulls<String>(1) }
     val refreshing = chip?.arc == true

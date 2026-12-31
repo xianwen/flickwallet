@@ -101,7 +101,7 @@ internal fun walletBarPages(position: Float, count: Int): WalletBarPages {
 private fun WalletIndicator(count: Int, page: Int) {
     Box(Modifier.clearAndSetSemantics { }) {
         if (count > 5) {
-            Txt("${page + 1} of $count", T.meta, colors.ink2, maxLines = 1)
+            Txt(AppText(R.string.wallets_page_of, page + 1, count), T.meta, colors.ink2, maxLines = 1)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 repeat(count) { i ->
@@ -179,7 +179,7 @@ fun WalletBar(
                 WalletIndicator(n, pages.indicator)
             }
             Spacer(Modifier.width(4.dp))
-            Box(Modifier.testTag(WalletTags.GEAR)) { IconButton(Icons.Gear, "Settings", onSettings) }
+            Box(Modifier.testTag(WalletTags.GEAR)) { IconButton(Icons.Gear, AppText(R.string.settings_title), onSettings) }
         }
     }
     val pill = @Composable { if (testnet != null) Box(Modifier.testTag(WalletTags.PILL)) { TestnetPill(testnet) } }

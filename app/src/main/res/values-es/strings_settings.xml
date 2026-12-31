@@ -119,4 +119,9 @@
     <string name="account_phrase_not_here">La frase de esta billetera no está en este teléfono.</string>
     <string name="account_enter_phrase_first">Primero ingresa la frase de esta billetera.</string>
     <string name="account_vault_error">Error del almacén seguro</string>
+    <string name="accounts_edit_short">Editar</string>
+    <string name="accounts_added_said">Se agregó %1$s</string>
+    <string name="settings_assets_hidden_one">1 oculto</string>
+    <string name="settings_assets_hidden">%1$d ocultos</string>
+    <string name="wallets_page_of">%1$d de %2$d</string>
 </resources>

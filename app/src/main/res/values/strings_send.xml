@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="send_title">Send</string>
     <string name="send_review">Review</string>
     <string name="send_recipient">Recipient</string>
@@ -10,7 +10,7 @@
     <string name="send_your_wallet">Your wallet, %s</string>
     <string name="send_invalid_amount">Invalid amount</string>
     <string name="send_not_enough">Not enough %s</string>
-    <string name="send_max_decimals">Max %d decimals</string>
+    <string name="send_max_decimals" tools:ignore="PluralsCandidate">Max %d decimals</string>
     <string name="send_would_fail">Would fail. Check the amount.</string>
     <string name="send_getting_fee">Getting the fee</string>
     <string name="send_getting_fees">Getting fees</string>
@@ -78,7 +78,7 @@
     <string name="lookalike_label_sent">Sent here before</string>
     <string name="lookalike_label_sent_day">Sent here %s</string>
     <string name="lookalike_label_wallet">Your wallet %s</string>
-    <string name="lookalike_groups_differ">Groups %1$d to %2$d differ.</string>
+    <string name="lookalike_groups_differ" tools:ignore="PluralsCandidate">Groups %1$d to %2$d differ.</string>
     <string name="review_self_send">Your own address. You only pay the fee.</string>
     <string name="review_enter_phrase">Enter phrase to send.</string>
     <string name="outcome_sent">Sent</string>
@@ -134,7 +134,8 @@
     <string name="recipient_eth_hidden">This address has hidden or unusual characters. Copy it again from where you got it.</string>
     <string name="recipient_eth_not">This is not an Ethereum address. Paste one that starts with 0x.</string>
     <string name="recipient_eth_hex">This address has a character that is not 0 to 9 or a to f.</string>
-    <string name="recipient_eth_length">This address has %d characters after 0x. An Ethereum address has 40.</string>
+    <string name="recipient_eth_length" tools:ignore="PluralsCandidate">This address has %d characters after 0x. An Ethereum address has 40.</string>
+    <string name="recipient_eth_length_one">This address has 1 character after 0x. An Ethereum address has 40.</string>
     <string name="recipient_eth_zero">This is the zero address. Anything sent to it is lost.</string>
     <string name="recipient_eth_unusable">This is not a usable Ethereum address.</string>
     <string name="recipient_eth_reason">This is not an Ethereum address: %s.</string>
@@ -145,7 +146,6 @@
     <string name="send_sheet_to">to …%s</string>
     <string name="unsent_mismatch">Nothing was sent. The signed transaction did not match what you reviewed.</string>
     <string name="outcome_rejected_nothing_sent">Rejected. Nothing sent.</string>
-    <string name="outcome_not_sent_dot">Not sent.</string>
     <string name="reject_fee">The fee was below what Ethereum needs right now. Go back to review to send with the new fee.</string>
     <string name="reject_nonce">Another transaction already used this number. Go back to review to send again.</string>
     <string name="reject_funds">There isn\'t enough ETH for the amount and the fee. Go back and lower the amount.</string>
@@ -238,9 +238,19 @@
     <string name="speedup_result_stopped_note">Your phone stopped the speed up. Your send is still waiting.</string>
     <string name="speedup_pane">Review. Speed up</string>
     <string name="fee_spoken_cent_one">1 cent</string>
-    <string name="fee_spoken_cents">%1$d cents</string>
+    <string name="fee_spoken_cents" tools:ignore="PluralsCandidate">%1$d cents</string>
     <string name="fee_spoken_dollar_one">1 dollar</string>
-    <string name="fee_spoken_dollars">%1$d dollars</string>
+    <string name="fee_spoken_dollars" tools:ignore="PluralsCandidate">%1$d dollars</string>
     <string name="fee_spoken_dollars_cents">%1$s %2$s</string>
     <string name="fee_spoken_dollars_short">%1$s %2$d</string>
+    <string name="send_scan_qr">Scan QR code</string>
+    <string name="send_scan_denied">Camera access denied. Paste or type the address.</string>
+    <string name="send_scan_open_settings">Open settings</string>
+    <string name="send_scan_wrong_asset">QR code requests %1$s. You selected %2$s.</string>
+    <string name="send_scan_other_network">This QR code is for another network.</string>
+    <string name="send_scan_unsupported">Unsupported QR code</string>
+    <string name="send_scan_again">Scan again</string>
+    <string name="send_scan_use_amount_title">Use %1$s %2$s?</string>
+    <string name="send_scan_use_amount">Use amount</string>
+    <string name="send_scan_camera_failed">Camera not available.</string>
 </resources>

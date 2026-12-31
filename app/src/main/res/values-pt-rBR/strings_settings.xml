@@ -119,4 +119,9 @@
     <string name="account_phrase_not_here">A frase desta carteira não está neste celular.</string>
     <string name="account_enter_phrase_first">Primeiro digite a frase desta carteira.</string>
     <string name="account_vault_error">Erro do cofre seguro</string>
+    <string name="accounts_edit_short">Editar</string>
+    <string name="accounts_added_said">Conta adicionada: %1$s</string>
+    <string name="settings_assets_hidden_one">1 oculto</string>
+    <string name="settings_assets_hidden">%1$d ocultos</string>
+    <string name="wallets_page_of">%1$d de %2$d</string>
 </resources>

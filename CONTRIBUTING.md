@@ -85,11 +85,12 @@ To build the APK, see [Reproducible build](README.md#reproducible-build) in the 
 
 ## Checks on every pull request
 
-The workflows in `.github/workflows/` run on every pull request and on every push to `main`:
+The workflows in `.github/workflows/` run on every pull request, on every push to `main` and on
+every push to a release branch (`release/vX.Y.Z`):
 
 - `tests.yml`: the Rust unit tests, `cargo clippy` with warnings denied, and an unsigned
   release APK build with the build checks
-- `codeql.yml` and `semgrep.yml`: static analysis
+- `semgrep.yml`: static analysis
 - `android-lint.yml`: Android Lint, reported to code scanning
 - `cargo-audit.yml` and `cargo-deny.yml`: known vulnerabilities, licenses and sources of the
   Rust dependencies
@@ -99,5 +100,6 @@ The workflows in `.github/workflows/` run on every pull request and on every pus
   id and attempt) and scale 100, within a 20-minute limit. The run summary shows the seed and
   the command that repeats the run. A manual run can set the seed and the scale.
 
-CodeQL, Semgrep and cargo-deny also run on a schedule every week, and cargo-audit and
-`dynamic.yml` every day.
+`codeql.yml` (static analysis) runs on every push to `main` and every night, not on pull
+requests or release branches. Semgrep and cargo-deny also run on a schedule every week, and
+cargo-audit and `dynamic.yml` every day.

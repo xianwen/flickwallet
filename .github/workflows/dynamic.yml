@@ -2,7 +2,7 @@ name: dynamic # rust/core/src/dynamic.rs with a new seed per run; tests.yml runs
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/v*', '!release/v*-*']
   pull_request:
   schedule:
     - cron: '29 4 * * *'

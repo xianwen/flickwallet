@@ -264,7 +264,7 @@ class SyncEngine(
             runCatching { header?.get("timestamp")?.stringOrNull?.let { blocks[i] to Hex.quantityLong(it) * 1000 } }.getOrNull()
         }.toMap()
         repo.saveBlockTimes(reads.net.chainId, times)
-        return BlockFill(blocks.size, times.size, r.size != blocks.size || r.any { it is RpcResult.Err })
+        return BlockFill(blocks.size, times.size, r.size != blocks.size || r.any { it is RpcResult.Err } || times.size < blocks.size)
     }
 
     fun requestBlockTimes() {

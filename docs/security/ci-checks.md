@@ -36,5 +36,10 @@ workflow-audit fails a pull request that breaks one of these:
 Reviewers check two more by hand:
 
 - A job-level grant has a comment that says why.
-- A tool downloaded in a workflow has its version and SHA-256 in `env:` and is checked with
+- A tool downloaded in a workflow has its version and SHA-256 in `env:` (or, for the workflow
+  audit's tools, in [`.github/audit/pins.sh`](../../.github/audit/pins.sh)) and is checked with
   `sha256sum -c` before it runs (see gitleaks.yml).
+
+workflow-audit runs actionlint, shellcheck and zizmor at the versions in `.github/audit/pins.sh`.
+It fails when shellcheck is missing or at another version, and before every audit it checks that
+the tools still fail a known bad workflow.

@@ -125,7 +125,7 @@ fun RoundAction(label: String, icon: ImageVector, onClick: () -> Unit, primary: 
     }
     Column(
         Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = ButtonAction.of(enabled, onClick).click)
             .semantics { if (!enabled && disabledReason != null) stateDescription = words.disabled(disabledReason) }
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

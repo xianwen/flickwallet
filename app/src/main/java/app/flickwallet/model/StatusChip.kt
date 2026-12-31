@@ -6,6 +6,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import app.flickwallet.core.ChainKind
+import app.flickwallet.core.NetworkOrder
 
 data class StatusChip(
     val mark: Mark?,
@@ -52,7 +53,7 @@ object StatusChips {
 
     const val ARC_MIN_MS = 600L
 
-    val ORDER = listOf(ChainKind.BTC, ChainKind.ETH, ChainKind.SOLANA, ChainKind.TRON)
+    val ORDER = NetworkOrder.DISPLAY
 
     const val MAX_NAMES = 2
 

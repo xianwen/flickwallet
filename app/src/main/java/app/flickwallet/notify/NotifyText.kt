@@ -12,9 +12,9 @@ import app.flickwallet.data.notify.Incoming
 object NotifyText {
     fun title(i: Incoming): String = AppText(if (i.out) R.string.notify_sent else R.string.notify_received, amount(i))
 
-    fun body(i: Incoming, walletName: String, nowMs: Long, zone: ZoneId): String {
-        val at = i.knownAt ?: return walletLabel(walletName)
-        return walletLabel(walletName) + if (nowMs - at > LATE_MS) ", " + whenText(at, nowMs, zone) else ""
+    fun body(i: Incoming, walletName: String?, nowMs: Long, zone: ZoneId): String? {
+        val late = i.knownAt?.takeIf { nowMs - it > LATE_MS }?.let { whenText(it, nowMs, zone) }
+        return listOfNotNull(walletName?.let(::walletLabel), late).joinToString(", ").ifEmpty { null }
     }
 
     fun summaryTitle(count: Int, anyOut: Boolean = false): String {
@@ -33,6 +33,11 @@ object NotifyText {
     val CHANNEL_NAME: String get() = AppText(R.string.notify_channel)
 
     val PENDING: String get() = AppText(R.string.notify_pending)
+
+    fun confirmed(count: Int): String {
+        require(count >= 1) { "a confirmation snackbar is for one or more" }
+        return if (count == 1) AppText(R.string.notify_confirmed) else AppText(R.string.notify_confirmed_count, count)
+    }
 
     fun walletLabel(name: String): String = name
 

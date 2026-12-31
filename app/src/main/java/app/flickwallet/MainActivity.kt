@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,7 @@ import app.flickwallet.model.AppModel
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
 import app.flickwallet.screens.AddWalletScreen
+import app.flickwallet.screens.NameWalletScreen
 import app.flickwallet.screens.BackupScreen
 import app.flickwallet.screens.CheckPhraseScreen
 import app.flickwallet.screens.HomeScreen
@@ -267,12 +269,12 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                     val rows = view.rows
                     val row = rows.firstOrNull { it.hash == f.hash && it.logIndex == -1L }
                     LaunchedEffect(row?.status) { f.followRow(row) }
-                    val confirmedAt = row?.takeIf { it.status == TxStatus.CONFIRMED || it.status == TxStatus.FINAL }?.updatedAt
+                    val head by model.head.collectAsStateWithLifecycle()
                     val earlierMined = f.speedUpOf?.nonce?.let { n ->
                         rows.any { it.logIndex == -1L && it.nonce == n && (it.status == TxStatus.CONFIRMED || it.status == TxStatus.FINAL) }
                     } == true
                     OutcomeScreen(
-                        nav, model, f, this@MainActivity, confirmedAt,
+                        nav, model, f, this@MainActivity, row?.let { app.flickwallet.model.TransactionStatusText.progress(it, head) },
                         onViewActivity = { nav.back(); model.endSend(); nav.popTo { it == Route.Home }; model.openActivity(nav) },
                         onDone = { nav.back(); model.endSend() },
                         earlierMined = earlierMined,
@@ -287,14 +289,12 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                             }
                         },
                         onSendAgain = {
-                            if (nav.idle) {
-                                val signed = f.sent
-                                model.endSend()
-                                if (signed != null) {
-                                    nav.replaceTop(Route.Send(signed.asset, signed.to, Money.input(signed.amount, signed.asset)))
-                                } else {
-                                    nav.back()
-                                }
+                            val signed = f.sent
+                            model.endSend()
+                            if (signed != null) {
+                                nav.replaceTop(Route.Send(signed.asset, signed.to, Money.input(signed.amount, signed.asset)))
+                            } else {
+                                nav.back()
                             }
                         },
                         onViewSend = { id -> nav.back(); model.endSend(); nav.push(Route.TxDetail(id)) },
@@ -306,6 +306,7 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 is Route.Rename -> RenameScreen(nav, model, top.groupId)
                 Route.EditAccounts -> EditAccountsScreen(nav, model, this@MainActivity)
                 Route.AddWallet -> AddWalletScreen(nav, model, this@MainActivity)
+                is Route.NameWallet -> NameWalletScreen(nav, model, this@MainActivity, top.first)
             }
         }
         }
@@ -332,6 +333,14 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 .padding(start = Shapes.gutter, end = Shapes.gutter, bottom = 96.dp),
         ) { n ->
             Snack(app.flickwallet.model.AppText(R.string.pin_wrong_tries, n))
+        }
+        val confirmed by model.confirmedSnack.collectAsStateWithLifecycle()
+        if (pad == null && nav.top != Route.Home) app.flickwallet.ui.SnackSlot(
+            confirmed,
+            androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().imePadding()
+                .padding(bottom = 96.dp),
+        ) { n ->
+            app.flickwallet.screens.ConfirmedSnack(app.flickwallet.notify.NotifyText.confirmed(n)) { model.dismissConfirmed() }
         }
         pad?.let { req ->
             androidx.compose.foundation.layout.Box(

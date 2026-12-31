@@ -19,6 +19,7 @@ data class ChainInputs(
     val activity: List<TxRow> = emptyList(),
     val hidden: List<TxRow> = emptyList(),
     val receiving: Map<AssetId, BigInteger> = emptyMap(),
+    val notSpam: Set<Long> = emptySet(),
 ) {
     val savedReadAtMs: Long? get() = balances.values.maxOfOrNull { it.readAt }
 

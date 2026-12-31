@@ -58,6 +58,8 @@ abstract class MailboxChain internal constructor(
 
     fun noteError(id: Long, message: String) = mailbox.noteError(id, message)
 
+    fun keysStored(ids: Collection<Long>) = ids.forEach { mailbox.recover(it, refresh = false) }
+
     final override fun setWallets(list: List<SyncWallet>) {
         mailbox.wallets(list)
         reader.lifecycle?.setWallets(list)
@@ -92,6 +94,8 @@ abstract class MailboxChain internal constructor(
     }
 
     final override suspend fun runBackgroundOnce(skipRecent: Boolean) = mailbox.backgroundPass(skipRecent)
+
+    final override fun outstanding(job: kotlinx.coroutines.Job) = mailbox.outstanding(job)
 
     final override fun stop() {
         mailbox.stop()

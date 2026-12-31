@@ -53,7 +53,11 @@ internal fun LookAlikeNote(la: ReviewLookAlike?) {
 }
 
 @Composable
-internal fun ReviewToNotes(la: ReviewLookAlike?, isOwn: Boolean, known: Boolean) {
+internal fun ReviewToNotes(la: ReviewLookAlike?, isOwn: Boolean, known: Boolean, saved: app.flickwallet.data.store.BookEntry? = null) {
+    if (saved != null) {
+        Gap(12.dp)
+        Txt(stringResource(R.string.book_picked, saved.name, app.flickwallet.model.DetailRows.network(saved.chain, saved.network)), T.uiRegular, colors.ink2)
+    }
     if (la != null) {
         Gap(16.dp)
         Txt(la.label, T.meta, colors.ink2)
@@ -77,13 +81,22 @@ internal fun ReviewToLabel(spoken: String, ownName: String?) {
 }
 
 @Composable
-internal fun LookAlikeButtons(amountText: String, armed: Boolean, onArm: (Boolean) -> Unit, signing: Boolean, canSend: Boolean, idle: Boolean, onEdit: () -> Unit, onSend: () -> Unit) {
+internal fun LookAlikeButtons(
+    amountText: String,
+    command: app.flickwallet.model.ReviewActions.Command?,
+    signing: Boolean,
+    canSend: Boolean,
+    onEdit: () -> Unit,
+    unavailable: String? = null,
+    onUnavailable: (() -> Unit)? = null,
+) {
     Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
         ButtonPair(
-            stringResource(R.string.review_edit_address), { if (!signing) { onArm(false); onEdit() } },
-            if (armed) stringResource(R.string.review_tap_again, amountText) else stringResource(R.string.review_send_anyway),
-            { if (idle) { if (armed) onSend() else onArm(true) } },
-            rightEnabled = canSend, rightDanger = true,
+            stringResource(R.string.review_edit_address), onEdit,
+            if (command?.confirm == true) stringResource(R.string.review_tap_again, amountText) else stringResource(R.string.review_send_anyway),
+            command?.run ?: app.flickwallet.ui.NoAction,
+            rightEnabled = canSend && command != null, rightDanger = true, leftEnabled = !signing,
+            rightUnavailable = unavailable, onRightUnavailable = onUnavailable,
         )
     }
 }

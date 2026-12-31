@@ -56,11 +56,11 @@ sealed class ChainSendFlow<P : SendPlan>(
 
     var toText by mutableStateOf("")
         protected set
-    var amountText by mutableStateOf("")
+    var amountText by ReviewInput("") { reviewActions.retirePlan() }
         protected set
-    var check by mutableStateOf<AddressCheck?>(null)
+    var check by ReviewInput<AddressCheck?>(null) { reviewActions.retirePlan() }
         protected set
-    var isMax by mutableStateOf(false)
+    var isMax by ReviewInput(false) { reviewActions.retirePlan() }
         protected set
     var loadError by mutableStateOf<String?>(null)
         protected set
@@ -76,11 +76,13 @@ sealed class ChainSendFlow<P : SendPlan>(
     var keyInvalidated by mutableStateOf(false)
         private set
 
-    var sentTo by mutableStateOf<Set<String>>(emptySet())
+    var sentTo by ReviewInput<Set<String>>(emptySet()) { reviewActions.retirePlan() }
         protected set
 
     final override val walletId: Long get() = entry.id
     final override val signed: Boolean get() = phase != null
+
+    internal val maxDraft = DraftMax()
 
     private var checkJob: Job? = null
 
@@ -90,7 +92,13 @@ sealed class ChainSendFlow<P : SendPlan>(
 
     protected abstract fun afterCheck()
 
+    protected open fun recipientEdited() {}
+
     fun setTo(text: String) {
+        reviewActions.retirePlan()
+        maxDraft.cancel()
+        check = null
+        recipientEdited()
         toText = text
         checkJob?.cancel()
         checkJob = launch {
@@ -136,6 +144,10 @@ sealed class ChainSendFlow<P : SendPlan>(
     abstract val canReview: Boolean
 
     abstract fun sendPlan(): P?
+
+    internal val reviewActions: ReviewActions<P> = ReviewActions<P>({ phase is Phase.Signing }) { plan, warning ->
+        model.chainSend === this && phase == null && sendPlan() == plan && warning == (lookAlike != null)
+    }
 
     abstract fun reload()
 
@@ -216,6 +228,8 @@ sealed class ChainSendFlow<P : SendPlan>(
     }
 
     override fun close() {
+        reviewActions.invalidate()
+        maxDraft.cancel()
         checkJob?.cancel()
     }
 

@@ -10,13 +10,14 @@ import app.flickwallet.data.format.Money
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.send.*
 import app.flickwallet.data.store.*
+import app.flickwallet.data.sync.launchOutstanding
 
 class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, override val ownAddress: String, initial: AssetId) :
     ChainSendFlow<SolanaSendPlan>(model, scope, entry, ChainKind.SOLANA) {
     private val repo = WalletRepository(model.store, entry.id, checkWalletExists = true).also { it.address = ownAddress }
-    private var chosen by mutableStateOf(initial)
+    private var chosen by ReviewInput(initial) { reviewActions.retirePlan() }
     override val asset get() = chosen
-    private var balances by mutableStateOf<Map<AssetId, BigInteger>>(emptyMap())
+    private var balances by ReviewInput<Map<AssetId, BigInteger>>(emptyMap()) { reviewActions.retirePlan() }
     val sol get() = balances[AssetId.SOL]
     override val balance get() = balances[asset] ?: BigInteger.ZERO
     override val amount get() = (parsed as? Money.Parsed.Ok)?.units?.takeIf { it.signum() > 0 && it.bitLength() <= 63 }
@@ -25,7 +26,7 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
     override val canReview get() = sendPlan() != null && !overBalance && !isOwnAddress
     var setupCost by mutableStateOf<BigInteger?>(null)
         private set
-    private var plan by mutableStateOf<SolanaSendPlan?>(null)
+    private var plan by ReviewInput<SolanaSendPlan?>(null) { reviewActions.retirePlan() }
     var loading by mutableStateOf(false)
         private set
     private var job: Job? = null
@@ -39,6 +40,13 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
 
     override fun sendPlan() = plan?.takeIf { it.to == recipient && it.to == toText.trim() && it.asset == asset && it.amount == amount }
     override fun validate(text: String) = FlickCore.validateAddress(chain, model.coreNetwork, text)
+    override fun recipientEdited() {
+        job?.cancel()
+        isMax = false
+        loading = false
+        retry = null
+        plan = null
+    }
     override fun afterCheck() = load()
     override fun addressOf(e: WalletEntry) = model.solanaAddresses.value[e.id]
     override fun ownAddresses() = model.solanaAddresses.value.values
@@ -54,11 +62,14 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
         if (value != null && amountText.isEmpty()) setAmount(value)
     }
     fun setAmount(value: String) {
+        maxDraft.cancel()
         amountText = value
         isMax = false
         load()
     }
-    fun max() = load(true)
+    internal val maxAction get() = maxDraft.request.action(
+        recipient != null && !isOwnAddress && balance.signum() > 0,
+    ) { load(true) }
     var retry by mutableStateOf<(() -> Unit)?>(null)
         private set
 
@@ -68,12 +79,12 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
     override val readFailed: Boolean get() = unreachable
 
 
-    private var lastMax = false
-
-    override fun reload() = load(lastMax)
+    override fun reload() {
+        if (isMax && !maxDraft.request.requested) maxAction.click() else load(maxDraft.request.requested)
+    }
 
     private fun load(max: Boolean = false) {
-        lastMax = max
+        val draft = maxDraft.request
         retry = null
         job?.cancel()
         plan = null
@@ -95,16 +106,18 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
                     val b = client.accounts(ownAddress, own = true)
                     b.balances to client.quote(entry.id, entry.accountIndex ?: 0, ownAddress, to, selected, if (max) null else requested, b)
                 }
+                if (!draft.current) return@launch
                 balances = result.first
                 fee(null)
                 when (val q = result.second) {
                     is PlanResult.Refused -> {
                         setupCost = q.setupCost
                         loadError = q.refusal.text()
-                        if (q.retryable) retry = { load(max) }
+                        if (q.retryable) retry = { if (draft.current) load(max) }
+                        else if (max) maxDraft.cancel()
                     }
                     is PlanResult.Ok -> {
-                        if (max) {
+                        if (max) draft.complete {
                             amountText = Money.input(q.plan.amount, selected)
                             isMax = true
                         }
@@ -119,14 +132,18 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
                 loadError = AppText(R.string.sol_fee_unavailable)
                 loading = false
                 delay(LOAD_RETRY_MS)
-                if (phase == null) load(max)
+                if (draft.current && phase == null) load(max)
             }
             finally { if (isActive) loading = false }
         }
     }
     override fun amountLabel(units: BigInteger, asset: AssetId) = Money.reviewWithUnit(units, asset)
     override fun adapter() = SolanaSendAdapter(model.solw.client, repo)
-    override fun onNothingSent(why: NothingSentReason) { if (why == NothingSentReason.EXPIRED) load(isMax) }
-    override fun refreshAfterSend() { scope.launch { model.solw.solanaSync.refresh(entry.id) } }
+    override fun onNothingSent(why: NothingSentReason) { if (why == NothingSentReason.EXPIRED) reload() }
+    override fun refreshAfterSend() {
+        launchOutstanding(scope, if (model.solw.syncStarted) listOf(model.solw.solanaSync) else emptyList()) {
+            model.solw.solanaSync.refresh(entry.id)
+        }
+    }
     override fun close() { super.close(); job?.cancel(); cache.cancel() }
 }

@@ -94,7 +94,6 @@
     <string name="step_sending_eth">Enviando ao Ethereum</string>
     <string name="step_sending_on">Enviando em %s</string>
     <string name="step_waiting">Aguardando confirmação</string>
-    <string name="step_confirmed">Confirmado %s</string>
     <string name="step_stopped_here">Interrompido neste celular</string>
     <string name="step_rejected_eth">Recusado pelo Ethereum</string>
     <string name="step_details">Detalhes</string>

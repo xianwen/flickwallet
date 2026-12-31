@@ -7,8 +7,12 @@ import app.flickwallet.data.store.Direction
 import app.flickwallet.data.store.TxRow
 
 import app.flickwallet.data.store.ChainRules
+import app.flickwallet.data.price.UsdPrices
+import app.flickwallet.data.price.stable
 object SpamRules {
-    enum class Hidden { LOOKALIKE, TINY }
+    enum class Hidden(val spam: Boolean) { LOOKALIKE(true), TINY(true), UNDER_CENT(false) }
+
+    val CENT: java.math.BigDecimal = java.math.BigDecimal("0.01")
 
     sealed interface AddressKey {
         class Edges(val fold: (String) -> Boolean, val skip: (String) -> Int) : AddressKey
@@ -79,6 +83,28 @@ object SpamRules {
         }
     }
 
+    fun centUnits(a: AssetId, prices: UsdPrices?): BigInteger? {
+        val p = prices?.answer(a)?.takeIf { it.signum() > 0 } ?: return null
+        val scaled = CENT.movePointRight(a.decimals).let { if (a.stable && p == app.flickwallet.data.price.StablePrice.ONE) it else it.movePointRight(8).divide(java.math.BigDecimal(p), 0, java.math.RoundingMode.CEILING) }
+        return scaled.setScale(0, java.math.RoundingMode.CEILING).toBigIntegerExact()
+    }
+
+    fun underCent(row: TxRow, prices: UsdPrices?): Boolean {
+        if (row.direction != Direction.IN || row.amount.signum() <= 0 || prices == null) return false
+        val v = Money.usdValue(row.amount, row.asset, prices) ?: return false
+        return v < CENT
+    }
+
+    fun hideBelow(a: AssetId, prices: UsdPrices?): BigInteger = centUnits(a, prices)?.let { maxOf(it, dust(a).dustBelow) } ?: dust(a).dustBelow
+
+    fun isCandidate(row: TxRow, prices: UsdPrices?): Boolean = row.direction == Direction.IN && row.amount < hideBelow(row.asset, prices)
+
+    fun candidateSql(prices: UsdPrices?): String =
+        AssetId.entries.joinToString(" OR ", "(direction = 'IN' AND (", "))") { a ->
+            val n = hideBelow(a, prices).toString()
+            "(asset = '${a.name}' AND (length(amount) < ${n.length} OR (length(amount) = ${n.length} AND amount < '$n')))"
+        }
+
     fun key(address: String, chain: ChainKind): String? = when (val k = chain(chain).key) {
         is AddressKey.None -> null
         is AddressKey.Edges -> address.drop(k.skip(address)).takeIf { it.length >= EDGE * 2 }
@@ -102,7 +128,10 @@ object SpamRules {
         }
     }
 
-    fun reason(row: TxRow, refs: Refs): Hidden? {
+    fun reason(row: TxRow, refs: Refs, prices: UsdPrices? = null): Hidden? =
+        spamReason(row, refs) ?: Hidden.UNDER_CENT.takeIf { underCent(row, prices) }
+
+    private fun spamReason(row: TxRow, refs: Refs): Hidden? {
         if (!isDust(row)) return null
         val from = row.counterparty ?: return null
         if (refs.known(from)) return null

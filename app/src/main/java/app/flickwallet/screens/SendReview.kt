@@ -15,7 +15,7 @@ import app.flickwallet.ui.colors
 internal fun ReviewFrame(
     pane: String,
     title: String,
-    signing: () -> Boolean,
+    signing: Boolean,
     onBack: () -> Unit,
     sendError: String?,
     keyInvalidated: Boolean,
@@ -27,7 +27,8 @@ internal fun ReviewFrame(
     Screen(
         pane = pane,
         title = title,
-        onBack = { if (!signing()) onBack() },
+        onBack = onBack,
+        backEnabled = !signing,
         moreHint = true,
         chip = status?.chipView,
         bottom = {

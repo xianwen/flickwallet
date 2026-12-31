@@ -87,8 +87,10 @@ internal class AccountSession(
 
     internal val groupNames = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
+    internal val groupTexts = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
     internal suspend fun regroup() = withContext(Dispatchers.IO) {
-        runCatching { groups.ensureGroups(hasVaultFile = { KeyVault.exists(noBackupDir, it) }, numbers = groupNames.toMap()) }
+        runCatching { groups.ensureGroups(hasVaultFile = { KeyVault.exists(noBackupDir, it) }, numbers = groupNames.toMap(), texts = groupTexts.toMap()) }
         runCatching { vaultIds = groups.vaultMap() }
     }
 

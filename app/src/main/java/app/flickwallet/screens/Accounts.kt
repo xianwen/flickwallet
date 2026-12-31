@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import app.flickwallet.ui.ButtonAction
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -301,7 +303,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     var hideAsk by remember { mutableStateOf<SheetRow?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    val additions = remember { AccountAddActions() }
     var added by remember { mutableStateOf<Long?>(null) }
     var snack by remember { mutableStateOf<RemovedSnack?>(null) }
     val clearance = rememberSnackClearance()
@@ -412,9 +414,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                             },
                         )
                     }
-                    is WalletSheet.EditItem.AddAccount -> AddAccountRow(item, headers) {
-                        if (adding) return@AddAccountRow
-                        adding = true
+                    is WalletSheet.EditItem.AddAccount -> AddAccountRow(item, headers, additions.action { finish ->
                         snack = null
                         scope.launch {
                             try {
@@ -427,10 +427,10 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                                     if (name != null) view.announceForAccessibility(AppText(R.string.accounts_added_said, name))
                                 }
                             } finally {
-                                adding = false
+                                finish()
                             }
                         }
-                    }
+                    })
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -587,22 +587,37 @@ private fun Pencil(name: String, tag: String, onClick: () -> Unit) {
     }
 }
 
+internal class AccountAddActions {
+    private var available by mutableStateOf<Any?>(Any())
+
+    fun action(start: (finish: () -> Unit) -> Unit): ButtonAction {
+        val ticket = available ?: return ButtonAction.Disabled(null)
+        return ButtonAction.Ready {
+            if (available === ticket) {
+                available = null
+                start { available = Any() }
+            }
+        }
+    }
+}
+
 @Composable
-private fun AddAccountRow(item: WalletSheet.EditItem.AddAccount, headers: Boolean, onClick: () -> Unit) {
+internal fun AddAccountRow(item: WalletSheet.EditItem.AddAccount, headers: Boolean, action: ButtonAction) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag(AccountTags.ADD + item.groupId)
-            .clickable(role = Role.Button, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = if (headers) AppText(R.string.accounts_add_to, item.walletName) else AppText(R.string.accounts_add)
                 role = Role.Button
-                onClick { onClick(); true }
+                if (!action.enabled) disabled()
+                onClick { action.click(); action.enabled }
             }
+            .clickable(enabled = action.enabled, role = Role.Button, onClick = action.click)
             .padding(horizontal = Shapes.gutter),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Icon(Icons.Plus, colors.accentText, 24.dp) }
+        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Icon(Icons.Plus, if (action.enabled) colors.accentText else colors.ink3, 24.dp) }
         Spacer(Modifier.width(12.dp))
-        Txt(AppText(R.string.accounts_add), T.ui.copy(fontWeight = FontWeight.Medium), colors.accentText)
+        Txt(AppText(R.string.accounts_add), T.ui.copy(fontWeight = FontWeight.Medium), if (action.enabled) colors.accentText else colors.ink3)
     }
 }
 

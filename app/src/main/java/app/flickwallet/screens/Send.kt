@@ -138,26 +138,28 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
     val pane = stringResource(if (match != null) R.string.review_pane_warning else R.string.review_title)
     val label = stringResource(R.string.review_send_amount, Money.reviewWithUnit(amt, f.asset))
     LaunchedEffect(Unit) { f.keepFresh() }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { f.armed = false } }
+    val exit = f.reviewActions.exit { nav.back() }
+    androidx.compose.runtime.DisposableEffect(f) { onDispose { f.reviewActions.invalidate() } }
     val status = rememberSendStatus(f.appModel, ChainKind.ETH, onRefresh = { f.requote() }, shown = f.phase == null, read = f)
     val unavailable = status.unavailable
     ReviewFrame(
         pane = pane,
         title = stringResource(R.string.review_title),
         status = status,
-        signing = { f.phase == Phase.SIGNING },
-        onBack = { nav.back() },
+        signing = f.phase == Phase.SIGNING,
+        onBack = exit,
         sendError = f.sendError,
         keyInvalidated = f.keyInvalidated,
         buttons = {
-            val sendIt: () -> Unit = {
-                if (reviewed != null) f.launchSend(activity, reviewed) {
+            val command = reviewed?.let { plan -> f.reviewActions.command(plan, match != null) { r ->
+                f.launchSend(activity, r) {
                     if (nav.top == Route.Review || nav.top is Route.Send) {
                         nav.popTo { it is Route.Send }
                         nav.replaceTop(Route.Outcome)
                     }
                 }
-            }
+            } }
+            val canSign = command != null && nav.idle && !f.overBalance
             val noFee = q != null && f.noEthForFee
             if (noFee) {
                 val o = f.option!!
@@ -171,21 +173,12 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
             when {
                 unavailable != null && match == null -> PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, round = true, unavailable = unavailable, onUnavailable = status.blocked)
                 q == null && match == null -> PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, disabledReason = if (f.quote is QuoteResult.FeeOverLimit) SendText.FEE_OVER_LIMIT else f.waitingText(), round = true)
-                match != null -> Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                    ButtonPair(
-                        stringResource(R.string.review_edit_address), {
-                            if (f.phase != Phase.SIGNING) {
-                                f.armed = false
-                                nav.back()
-                            }
-                        },
-                        if (f.armed) stringResource(R.string.review_tap_again, Money.reviewWithUnit(amt, f.asset)) else stringResource(R.string.review_send_anyway),
-                        { if (nav.idle) { if (f.armed) sendIt() else f.armed = true } },
-                        rightEnabled = f.phase == null && !noFee && unavailable == null && q != null, rightDanger = true,
-                        rightUnavailable = unavailable, onRightUnavailable = status.blocked,
-                    )
-                }
-                else -> PrimaryButton(label, { if (nav.idle) sendIt() }, Modifier.fillMaxWidth(), enabled = f.phase == null && !noFee, disabledReason = if (noFee) stringResource(R.string.fee_no_eth_short) else null, round = true)
+                match != null -> LookAlikeButtons(
+                    Money.reviewWithUnit(amt, f.asset), command, signing = f.phase == Phase.SIGNING,
+                    canSend = f.phase == null && !noFee && unavailable == null && canSign,
+                    onEdit = exit, unavailable = unavailable, onUnavailable = status.blocked,
+                )
+                else -> PrimaryButton(label, command?.run ?: app.flickwallet.ui.NoAction, Modifier.fillMaxWidth(), enabled = f.phase == null && !noFee && canSign, disabledReason = if (noFee) stringResource(R.string.fee_no_eth_short) else null, round = true)
             }
         },
     ) {
@@ -213,7 +206,7 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
             bright = match == null,
         )
         Section {
-            ReviewToNotes(la, f.isOwnAddress, known = !f.firstTime)
+            ReviewToNotes(la, f.isOwnAddress, known = !f.firstTime, saved = f.appModel.addressBook.pickedFor(ChainKind.ETH, to))
             if (q?.recipientIsContract == true) {
                 Gap(16.dp)
                 Note(stringResource(R.string.send_contract_check, f.asset.symbol), colors.warnSoft, colors.warn, Icons.Alert)
@@ -306,7 +299,8 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
         else -> null
     }
     val ready = res is SpeedUpQuote.Ok && q != null && o != null
-    val leaveSpeedUp: () -> Unit = {
+    androidx.compose.runtime.DisposableEffect(f) { onDispose { f.reviewActions.invalidate() } }
+    val leaveSpeedUp = f.reviewActions.exit {
         f.close()
         nav.back()
     }
@@ -315,7 +309,8 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
     Screen(
         pane = SpeedUpText.PANE,
         title = stringResource(R.string.review_title),
-        onBack = { if (f.phase != Phase.SIGNING) leaveSpeedUp() },
+        onBack = leaveSpeedUp,
+        backEnabled = f.phase != Phase.SIGNING,
         chip = status.chipView,
         bottom = {
             status.bottom()
@@ -331,13 +326,13 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
                 Box(Modifier.clearAndSetSemantics { }) { Txt(SpeedUpText.bigFontLine(fee(o!!.expectedCost)), T.uiRegular, colors.ink) }
                 Gap(8.dp)
             }
-            val sign: () -> Unit = {
-                if (nav.idle && reviewed != null && f.speedUpMatches) f.launchSend(activity, reviewed) {
+            val sign = reviewed?.let { plan ->
+                f.reviewActions.command(plan, warning = false) { r -> f.launchSend(activity, r) {
                     if (nav.top == Route.Review) {
                         nav.popTo { it is Route.TxDetail }
                         nav.replaceTop(Route.Outcome)
                     }
-                }
+                } }
             }
             when {
                 went -> PrimaryButton(stringResource(R.string.action_close), leaveSpeedUp, Modifier.fillMaxWidth())
@@ -349,8 +344,8 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
                 else -> {
                     val desc = if (ready) stringResource(R.string.speedup_button_spoken, SpeedUpText.SPEED_UP, fee(o!!.expectedCost)) else SpeedUpText.SPEED_UP
                     PrimaryButton(
-                        SpeedUpText.SPEED_UP, sign, Modifier.fillMaxWidth().semantics { contentDescription = desc },
-                        enabled = ready && f.phase == null && f.speedUpMatches,
+                        SpeedUpText.SPEED_UP, sign?.run ?: app.flickwallet.ui.NoAction, Modifier.fillMaxWidth().semantics { contentDescription = desc },
+                        enabled = ready && f.phase == null && sign != null && nav.idle && f.speedUpMatches,
                         disabledReason = if (loading) SpeedUpText.LOADING_REASON else blocked,
                     )
                 }
@@ -419,7 +414,7 @@ fun OutcomeScreen(
     model: AppModel,
     f: SendFlow,
     activity: Activity,
-    confirmedAtMs: Long?,
+    progress: String?,
     onViewActivity: () -> Unit,
     onDone: () -> Unit,
     earlierMined: Boolean = false,
@@ -469,7 +464,7 @@ fun OutcomeScreen(
                     nav.replaceTop(Route.Send(f.asset, fixed = model.sendPicker?.fixed != null, token = model.sendPicker?.scope))
                     nav.push(Route.Review)
                 })
-                Phase.NO_ANSWER -> ButtonPair(close, onDone, stringResource(R.string.outcome_send_now), { if (nav.idle) f.sendNow() })
+                Phase.NO_ANSWER -> ButtonPair(close, onDone, stringResource(R.string.outcome_send_now), { f.sendNow() }, rightEnabled = nav.idle)
                 Phase.UNSENT -> {
                     val a = u?.sentAction ?: UnsentText.Action.VIEW_ACTIVITY
                     ButtonPair(a.label, {
@@ -478,7 +473,7 @@ fun OutcomeScreen(
                             UnsentText.Action.VIEW_ACTIVITY -> onViewActivity()
                             else -> u?.link?.let { onViewSend(it.id) } ?: onViewActivity()
                         }
-                    }, done, onDone)
+                    }, done, onDone, leftEnabled = nav.idle)
                 }
                 else -> if (slow) {
                     SecondaryButton(stringResource(R.string.outcome_leave), onDone, Modifier.fillMaxWidth())
@@ -575,8 +570,9 @@ fun OutcomeScreen(
                 StepRow(f.sentStep, StepState.DONE, f.sentAtMs.takeIf { it > 0 }?.let { HomeFormat.timeAlone(it, now, words = AppFormatWords.current) })
                 when {
                     u != null -> StepRow(u.lastStep, u.marker, HomeFormat.timeAlone(u.stepAtMs, now, words = AppFormatWords.current))
-                    confirmedAtMs != null -> StepRow(stringResource(R.string.step_confirmed, HomeFormat.time(confirmedAtMs, now, words = AppFormatWords.current)), StepState.DONE)
-                    else -> StepRow(waiting, StepState.ACTIVE)
+                    rowStatus == TxStatus.FINAL -> Unit
+                    rowStatus == TxStatus.CONFIRMED -> progress?.let { StepRow(it, StepState.DONE) }
+                    else -> StepRow(progress ?: waiting, StepState.ACTIVE)
                 }
                 f.hash?.let { h ->
                     Gap(16.dp)

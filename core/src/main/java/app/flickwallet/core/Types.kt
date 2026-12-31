@@ -4,6 +4,18 @@ import java.math.BigInteger
 
 enum class ChainKind { ETH, BTC, TRON, SOLANA }
 
+object NetworkOrder {
+    val DISPLAY: List<ChainKind> = listOf(ChainKind.BTC, ChainKind.ETH, ChainKind.TRON, ChainKind.SOLANA)
+
+    fun rank(chain: ChainKind): Int = DISPLAY.indexOf(chain).also { check(it >= 0) { "No display place for $chain" } }
+
+    val COMPARATOR: Comparator<ChainKind> = compareBy { rank(it) }
+
+    fun of(chains: Iterable<ChainKind>): List<ChainKind> { val set = chains.toSet(); return DISPLAY.filter { it in set } }
+
+    fun <T> sort(items: Iterable<T>, chainOf: (T) -> ChainKind): List<T> = items.sortedBy { rank(chainOf(it)) }
+}
+
 enum class Network {
     MAINNET,
 

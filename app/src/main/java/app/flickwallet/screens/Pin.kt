@@ -885,8 +885,9 @@ internal fun SetPinRoute(nav: Nav, model: AppModel, purpose: Route.SetPinPurpose
             onBack = { model.dropPendingPin(); nav.back() },
             onDone = { pin ->
                 model.holdPin(pin)
-                when (val r = model.createNow(activity)) {
+                when (val r = model.createNow(activity, model.walletNameDraft.value)) {
                     AppModel.SaveResult.Ok -> {
+                        model.walletNameDraft.value = ""
                         PinHaptics.confirm(view)
                         nav.reset(Route.Home)
                         null

@@ -20,6 +20,8 @@ class ActiveWalletRows internal constructor(private val resolve: suspend () -> W
     suspend fun ownSend(hash: String) = resolve().ownSend(hash)
     suspend fun activity(limit: Int = 200) = resolve().activity(limit)
     suspend fun sentByThisWallet(id: Long) = resolve().sentByThisWallet(id)
+    suspend fun bookEvidence(id: Long, network: app.flickwallet.core.Network) = resolve().bookEvidence(id, network)
+    suspend fun bookEvidenceByKey(key: String, network: app.flickwallet.core.Network) = resolve().bookEvidenceByKey(key, network)
     suspend fun saveAddedEndpoints(
         list: List<EndpointConfig>,
         chain: ChainKind = ChainKind.ETH,

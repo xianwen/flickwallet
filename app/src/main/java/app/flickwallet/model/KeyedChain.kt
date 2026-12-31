@@ -63,6 +63,7 @@ internal class KeyedChain(
                     ChainInputs(
                         kind, a, b.filterKeys { it.chain == kind }, act.rows.filter { it.asset.chain == kind },
                         act.hidden.map { it.row }.filter { it.asset.chain == kind },
+                        notSpam = act.hidden.filter { !it.reason.spam }.mapTo(HashSet()) { it.row.id },
                     )
                 }
             }

@@ -3,6 +3,9 @@ package app.flickwallet.notify
 import app.flickwallet.data.diag.Diag
 import android.Manifest
 import android.app.Notification
+import app.flickwallet.model.TransactionStatusText
+import app.flickwallet.core.ChainKind
+import app.flickwallet.data.store.TxStatus
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -27,6 +30,7 @@ import app.flickwallet.data.notify.Incoming
 import app.flickwallet.data.notify.Settled
 import app.flickwallet.data.notify.IncomingNotices
 import app.flickwallet.data.store.Store
+import app.flickwallet.core.NoticeRules
 
 object NotifyPrefs {
     const val ENABLED = "notifications_enabled"
@@ -72,8 +76,11 @@ class TxNotifier(
     private val store: () -> Store,
     private val walletName: (Long) -> String?,
     private val now: () -> Long = System::currentTimeMillis,
+    private val screen: () -> NoticeRules.Screen = { NoticeRules.Screen.BACKGROUND },
+    private val onConfirmed: (count: Int) -> Unit = {},
+    private val progressHead: (ChainKind) -> Long? = { null },
 ) {
-    private val notices by lazy { IncomingNotices(store(), clock = now) }
+    private val notices by lazy { IncomingNotices(store(), visibleProgress = ::visibleProgress, clock = now) }
     private val lock = Mutex()
 
     val promptChanges = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -137,7 +144,11 @@ class TxNotifier(
 
     suspend fun run() = lock.withLock {
         val allowed = NotifyPrefs.allowed(context)
+        val where = screen()
+        val arrive = NoticeRules.route(NoticeRules.Event.ARRIVED, where, allowed)
+        val confirm = NoticeRules.route(NoticeRules.Event.CONFIRMED, where, allowed)
         if (Diag.on) traceState(allowed)
+        if (Diag.on) Diag.trace("notify pass screen=$where")
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             var arrivedUnasked = false
             val list = notices.take({ !allowed }) { if (!allowed) arrivedUnasked = true }
@@ -148,11 +159,22 @@ class TxNotifier(
                 if (Diag.on) Diag.trace("notify settle result=error ${e.javaClass.simpleName}")
                 Settled()
             }
+            val posting = arrive.system == NoticeRules.System.POST
             if (!allowed) traceDropped("post", retry.posts, "not_allowed")
-            val again = if (allowed) stillOwed(current(retry.posts, s)) else emptyList()
-            val posts = current(post(list, again, arrivedUnasked), s)
+            else if (!posting) traceDropped("post", retry.posts, "flick_open")
+            val again = if (posting) stillOwed(current(retry.posts, s)) else emptyList()
+            if (!posting && allowed) traceDropped("post", list, "flick_open")
+            val posts = current(post(if (posting) list else emptyList(), again, arrivedUnasked), s)
+            if (confirm.snack && s.confirmed.isNotEmpty()) {
+                try {
+                    onConfirmed(s.confirmed.size)
+                } catch (e: Exception) {
+                    if (Diag.on) Diag.trace("notify snack result=error ${e.javaClass.simpleName}")
+                }
+                if (Diag.on) Diag.trace("notify snack confirmed=${s.confirmed.size}")
+            }
             keepOwed(Owed(posts, retry.confirmed, retry.gone))
-            keepOwed(Owed(posts, confirmedInPlace(s.confirmed, retry.confirmed), takeAway(s.gone, retry.gone)))
+            keepOwed(Owed(posts, confirmedInPlace(s.confirmed + s.progress, retry.confirmed), takeAway(s.gone, retry.gone)))
         }
     }
 
@@ -184,13 +206,17 @@ class TxNotifier(
     private fun confirmedInPlace(confirmed: List<Incoming>, again: List<Incoming>): List<Incoming> {
         if (confirmed.isEmpty() && again.isEmpty()) return emptyList()
         val showing = try {
-            manager.activeNotifications.map { it.id }.toSet()
+            manager.activeNotifications.associate { it.id to it.notification.extras }
         } catch (e: Exception) {
             if (Diag.on) Diag.trace("notify confirm result=error ${e.javaClass.simpleName} next=retry")
             traceDropped("confirm", again, "retried")
             return confirmed
         }
-        val updated = (again + confirmed).distinct().filter { idOf(it) in showing }
+        val updated = (confirmed + again).distinctBy { idOf(it) }.filter { row ->
+            val extras = showing[idOf(row)] ?: return@filter false
+            !extras.containsKey(EXTRA_PROGRESS_ROW) ||
+                progress(row) != extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        }
         val failed = ArrayList<Incoming>()
         each("confirm", updated.filter { it !in again }, updated.filter { it in again }, { labelOf(it) }, failed) { manager.notify(idOf(it), child(it, alert = false)) }
         if (Diag.on) confirmed.forEach { Diag.trace("confirmed wallet=${it.walletId} tx=${Diag.short(it.hash)} updated=${idOf(it) in showing && it !in failed}") }
@@ -256,15 +282,30 @@ class TxNotifier(
         manager.cancelAll()
     }
 
+    private fun identity(walletId: Long): String? = NoticeRules.identity(walletName(walletId), concealed = false)
+    private fun progress(i: Incoming) =
+        TransactionStatusText.progress(i.asset.chain, i.status, i.block, progressHead(i.asset.chain))
+
+    private fun visibleProgress(): Set<Long> = try {
+        if (!NotifyPrefs.allowed(context)) emptySet() else manager.activeNotifications.mapNotNullTo(mutableSetOf()) {
+            val extras = it.notification.extras
+            if (extras.containsKey(EXTRA_PROGRESS_ROW)) extras.getLong(EXTRA_PROGRESS_ROW) else null
+        }
+    } catch (e: Exception) {
+        if (Diag.on) Diag.trace("notify progress result=error ${e.javaClass.simpleName}")
+        emptySet()
+    }
+
     private fun child(i: Incoming, alert: Boolean): Notification {
-        val name = walletName(i.walletId) ?: ""
+        val name = identity(i.walletId)
         val title = NotifyText.title(i)
+        val label = progress(i)
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_received)
             .setContentTitle(title)
             .setContentText(NotifyText.body(i, name, now(), ZoneId.systemDefault()))
             .setContentIntent(tap(i.walletId, i.rowId, idOf(i)))
-            .apply { if (i.pending) setSubText(NotifyText.PENDING) }
+            .setSubText(label)
             .setGroup(groupOf(i.walletId))
             .setGroupAlertBehavior(if (alert) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_SUMMARY)
             .setOnlyAlertOnce(true)
@@ -273,7 +314,11 @@ class TxNotifier(
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(NotifyText.PUBLIC_TITLE, i.knownAt))
-            .addExtras(android.os.Bundle().apply { putString(EXTRA_TITLE, NotifyText.line(i)); putBoolean(EXTRA_OUT, i.out) })
+            .addExtras(android.os.Bundle().apply {
+                putString(EXTRA_TITLE, NotifyText.line(i))
+                putBoolean(EXTRA_OUT, i.out)
+                if (i.status == TxStatus.CONFIRMED && label != null) putLong(EXTRA_PROGRESS_ROW, i.rowId)
+            })
             .build()
     }
 
@@ -287,7 +332,8 @@ class TxNotifier(
         val anyOut = kids.any { it.notification.extras.getBoolean(EXTRA_OUT) }
         kids.sortedByDescending { it.notification.`when` }.forEach { k ->
             val e = k.notification.extras
-            style.addLine(if (anyOut) e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() else e.getString(EXTRA_TITLE).orEmpty())
+            val amount = if (anyOut) e.getCharSequence(Notification.EXTRA_TITLE)?.toString() else e.getString(EXTRA_TITLE)
+            style.addLine(listOfNotNull(amount, e.getCharSequence(Notification.EXTRA_SUB_TEXT)).joinToString(" · "))
         }
         val newest = kids.maxOf { it.notification.`when` }
         val title = NotifyText.summaryTitle(kids.size, anyOut)
@@ -296,7 +342,7 @@ class TxNotifier(
             Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_received)
                 .setContentTitle(title)
-                .setSubText(walletName(walletId)?.let(NotifyText::walletLabel))
+                .setSubText(identity(walletId)?.let(NotifyText::walletLabel))
                 .setStyle(style)
                 .setContentIntent(tap(walletId, -1, summaryId(walletId)))
                 .setGroup(groupOf(walletId))
@@ -343,6 +389,7 @@ class TxNotifier(
         const val EXTRA_ROW = "notify_row"
         const val EXTRA_ID = "notify_id"
         const val EXTRA_TOKEN = "notify_token"
+        private const val EXTRA_PROGRESS_ROW = "notify_progress_row"
         private const val EXTRA_TITLE = "notify_title"
         private const val EXTRA_OUT = "notify_out"
         const val DEBOUNCE_MS = 1_500L

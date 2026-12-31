@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import app.flickwallet.data.chain.tron.TronProviders
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.format.SpamRules
+import app.flickwallet.data.price.UsdPrices
+import app.flickwallet.data.price.stable
 
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.chain.tron.TronSendAdapter
@@ -54,6 +56,24 @@ class WalletRepository(
         private const val ORDER = "ORDER BY COALESCE(block_time, created_at) DESC, id DESC"
 
         private val NEWEST_FIRST = compareByDescending<TxRow> { it.at }.thenByDescending { it.id }
+
+        internal const val PLACEHOLDER_SHOWN_SQL =
+            "NOT (tx.asset = 'ETH' AND tx.hash LIKE 'balance:%' AND tx.block IS NOT NULL AND EXISTS (" +
+                "SELECT 1 FROM tx r WHERE r.wallet_id = tx.wallet_id AND r.address = tx.address AND r.asset = 'ETH' AND r.direction = 'IN' " +
+                "AND r.hash NOT LIKE 'balance:%' AND r.block IS NOT NULL AND r.block <= tx.block AND r.block > COALESCE((" +
+                "SELECT MAX(p.block) FROM tx p WHERE p.wallet_id = tx.wallet_id AND p.address = tx.address AND p.asset = 'ETH' AND p.hash LIKE 'balance:%' " +
+                "AND p.block IS NOT NULL AND p.block < tx.block), -1)))"
+
+        internal fun usdPrices(db: SQLiteDatabase): UsdPrices {
+            val answers = app.flickwallet.data.price.PricePair.entries.mapNotNull { p ->
+                val row = db.rawQuery("SELECT answer, decimals, updated_at, read_at FROM price WHERE pair = ?", arrayOf(p.key)).use { c ->
+                    if (c.moveToFirst()) PriceRow(BigInteger(c.getString(0)), c.getInt(1), c.getLong(2), c.getLong(3)) else null
+                }
+                val answer = if (p.stable) app.flickwallet.data.price.StablePrice.shown(row) else row?.answer?.takeIf { it.signum() > 0 }
+                answer?.let { p to it }
+            }.toMap()
+            return UsdPrices(answers)
+        }
 
         internal fun spamRefs(db: SQLiteDatabase, walletId: Long, address: String, chain: ChainKind): SpamRules.Refs {
             fun list(sql: String, args: Array<String>?) = db.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
@@ -662,13 +682,13 @@ class WalletRepository(
         if (nonce > rejectedHorizon()) putMeta(META_REJECTED_HORIZON, nonce.toString())
     }
 
-    fun observeActivity(limit: Int = 200): Flow<List<TxRow>> = store.observe(setOf(Table.TX), walletId) { db -> readActivity(db, limit).rows }
+    fun observeActivity(limit: Int = 200): Flow<List<TxRow>> = store.observe(setOf(Table.TX, Table.PRICE), walletId) { db -> readActivity(db, limit).rows }
 
     fun observeTransaction(id: Long): Flow<TxRow?> = store.observe(setOf(Table.TX), walletId) { db ->
         db.rawQuery("SELECT * FROM tx WHERE wallet_id = $walletId AND id = ?", arrayOf(id.toString())).use { c -> c.rows().firstOrNull() }
     }
 
-    fun observeActivityRows(limit: Int = 200): Flow<ActivityRows> = store.observe(setOf(Table.TX), walletId) { db ->
+    fun observeActivityRows(limit: Int = 200): Flow<ActivityRows> = store.observe(setOf(Table.TX, Table.PRICE), walletId) { db ->
         val read = readActivity(db, limit)
         val rows = read.rows
         val nonces = rows.filter {
@@ -683,44 +703,48 @@ class WalletRepository(
     }
 
     private fun readActivity(db: SQLiteDatabase, limit: Int): ActivityRows {
-        val base = "$w AND ${TxRow.SHOWN_SQL}"
-        val real = db.rawQuery("SELECT * FROM tx WHERE $base AND NOT ${SpamRules.dustSql} $ORDER LIMIT $limit", null).use { c -> c.rows() }
+        val base = "$w AND ${TxRow.SHOWN_SQL} AND $PLACEHOLDER_SHOWN_SQL"
+        val prices = usdPrices(db)
+        val cand = SpamRules.candidateSql(prices)
+        val real = db.rawQuery("SELECT * FROM tx WHERE $base AND NOT $cand $ORDER LIMIT $limit", null).use { c -> c.rows() }
         val floor = if (real.size < limit) null else real.last().at
         val dust = db.rawQuery(
-            "SELECT * FROM tx WHERE $base AND ${SpamRules.dustSql}" + (floor?.let { " AND COALESCE(block_time, created_at) >= $it" } ?: "") + " $ORDER LIMIT $DUST_CAP",
+            "SELECT * FROM tx WHERE $base AND $cand" + (floor?.let { " AND COALESCE(block_time, created_at) >= $it" } ?: "") + " $ORDER LIMIT $DUST_CAP",
             null,
         ).use { c -> c.rows() }
         if (dust.isEmpty()) return ActivityRows(real)
-        val (shown, hidden) = classify(db, dust)
+        val (shown, hidden) = classify(db, dust, prices)
         val rows = if (shown.isEmpty()) real else (real + shown).sortedWith(NEWEST_FIRST)
         return ActivityRows(rows, hidden = hidden)
     }
 
-    private fun classify(db: SQLiteDatabase, dust: List<TxRow>): Pair<List<TxRow>, List<HiddenTx>> {
+    private fun classify(db: SQLiteDatabase, dust: List<TxRow>, prices: UsdPrices?): Pair<List<TxRow>, List<HiddenTx>> {
         val refs = HashMap<ChainKind, SpamRules.Refs>()
         val shown = ArrayList<TxRow>()
         val hidden = ArrayList<HiddenTx>()
         for (t in dust) {
-            val r = SpamRules.reason(t, refs.getOrPut(t.asset.chain) { spamRefs(db, walletId, address, t.asset.chain) })
+            val r = SpamRules.reason(t, refs.getOrPut(t.asset.chain) { spamRefs(db, walletId, address, t.asset.chain) }, prices)
             if (r == null) shown += t else hidden += HiddenTx(t, r)
         }
         return shown to hidden
     }
 
-    fun observeRecent(limit: Int = 5): Flow<List<TxRow>> = store.observe(setOf(Table.TX), walletId) { db ->
-        val base = "$w AND ${TxRow.SHOWN_SQL} AND NOT (direction = 'IN' AND amount = '0')"
+    fun observeRecent(limit: Int = 5): Flow<List<TxRow>> = store.observe(setOf(Table.TX, Table.PRICE), walletId) { db ->
+        val base = "$w AND ${TxRow.SHOWN_SQL} AND NOT (direction = 'IN' AND amount = '0') AND $PLACEHOLDER_SHOWN_SQL"
+        val prices = usdPrices(db)
+        val cand = SpamRules.candidateSql(prices)
         val real = db.rawQuery(
-            "SELECT * FROM tx WHERE $base AND NOT ${SpamRules.dustSql} " +
+            "SELECT * FROM tx WHERE $base AND NOT $cand " +
                 "ORDER BY (direction = 'OUT' AND log_index = -1 AND status IN ('SIGNED','PENDING','UNSEEN')) DESC, " +
                 "COALESCE(block_time, created_at) DESC, id DESC LIMIT ${limit * 4}",
             null,
         ).use { c -> c.rows() }
         val floor = if (real.size < limit * 4) null else real.last().at
         val dust = db.rawQuery(
-            "SELECT * FROM tx WHERE $base AND ${SpamRules.dustSql}" + (floor?.let { " AND COALESCE(block_time, created_at) >= $it" } ?: "") + " $ORDER LIMIT $DUST_CAP",
+            "SELECT * FROM tx WHERE $base AND $cand" + (floor?.let { " AND COALESCE(block_time, created_at) >= $it" } ?: "") + " $ORDER LIMIT $DUST_CAP",
             null,
         ).use { c -> c.rows() }
-        val shownDust = if (dust.isEmpty()) emptyList() else classify(db, dust).first.take(limit * 4)
+        val shownDust = if (dust.isEmpty()) emptyList() else classify(db, dust, prices).first.take(limit * 4)
         val window = if (shownDust.isEmpty()) real else {
             val inFlight = { r: TxRow -> r.direction == Direction.OUT && r.logIndex == -1L && r.status.inFlight }
             (real + shownDust).sortedWith(compareByDescending<TxRow> { inFlight(it) }.then(NEWEST_FIRST)).take(limit * 4)
@@ -745,6 +769,33 @@ class WalletRepository(
     suspend fun sentByThisWallet(id: Long): Boolean = store.read { db ->
         db.rawQuery("SELECT 1 FROM tx WHERE $w AND id = ? AND (($OWN_SEND_SQL) OR ($CHAIN_READ_SEND_SQL)) LIMIT 1", arrayOf(id.toString()))
             .use { it.moveToFirst() }
+    }
+
+    suspend fun bookEvidence(id: Long, network: app.flickwallet.core.Network): app.flickwallet.core.AddressBookCore.Evidence? = store.read { db ->
+        val row = db.rawQuery("SELECT * FROM tx WHERE $w AND id = ? LIMIT 1", arrayOf(id.toString())).use { c -> c.rows() }.firstOrNull()
+            ?: return@read null
+        val (ownSend, signerIsWallet) = db.rawQuery(
+            "SELECT ($OWN_SEND_SQL), (tx_sender IS NOT NULL AND (tx_sender = address OR (asset IN $FOLD_ASSETS AND LOWER(tx_sender) = LOWER(address)))) " +
+                "FROM tx WHERE $w AND id = ?",
+            arrayOf(id.toString()),
+        ).use { c -> if (c.moveToFirst()) (c.getInt(0) == 1) to (c.getInt(1) == 1) else return@read null }
+        val own = if (row.asset.chain == ChainKind.BTC) {
+            db.rawQuery("SELECT address FROM btc_own WHERE wallet_id = $walletId", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        } else {
+            listOf(address)
+        }
+        BookEvidence.of(row, ownSend, signerIsWallet, network, own)
+    }
+
+    suspend fun bookEvidenceByKey(key: String, network: app.flickwallet.core.Network): app.flickwallet.core.AddressBookCore.Evidence? {
+        val parts = key.split(":")
+        if (parts.size != 3) return null
+        val index = parts[2].toLongOrNull() ?: return null
+        val id = store.read { db ->
+            db.rawQuery("SELECT id FROM tx WHERE $w AND asset = ? AND hash = ? AND log_index = ? LIMIT 1", arrayOf(parts[0], parts[1], index.toString()))
+                .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        } ?: return null
+        return bookEvidence(id, network)
     }
 
     suspend fun counterparties(): List<Counterparty> = store.read { db ->

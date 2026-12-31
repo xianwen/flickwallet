@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.ui.ButtonAction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,9 +40,10 @@ fun <K> FeeTierCard(group: String, tiers: List<FeeTier<K>>, selected: K, onPick:
         Card(rowPad = 16.dp) {
             tiers.forEach { t ->
                 val on = t.key == selected
+                val pick = ButtonAction.of(enabled && t.enabled, { onPick(t.key) })
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                        .then(if (one) Modifier else Modifier.selectable(on, enabled = enabled && t.enabled, role = Role.RadioButton) { onPick(t.key) })
+                        .then(if (one) Modifier else Modifier.selectable(on, enabled = pick.enabled, role = Role.RadioButton, onClick = pick.click))
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

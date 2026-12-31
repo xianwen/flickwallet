@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +35,6 @@ import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
-import kotlinx.coroutines.launch
 
 object AddWalletTags {
     const val CREATE = "add-wallet-create"
@@ -49,31 +43,13 @@ object AddWalletTags {
 
 @Composable
 fun AddWalletScreen(nav: Nav, model: AppModel, activity: Activity?) {
-    val create = rememberCreateWallet(nav, model, activity)
+    val create = { if (nav.top == Route.AddWallet) { model.walletNameDraft.value = ""; nav.push(Route.NameWallet(first = false)) } }
     val title = AppText(R.string.add_wallet)
     Screen(pane = title, title = title, onBack = { nav.back() }) {
         Gap(16.dp)
         ActionCard(AppText(R.string.add_wallet_create), Icons.Plus, create, AddWalletTags.CREATE)
         Gap(12.dp)
         ActionCard(AppText(R.string.add_wallet_import), Icons.Import, { nav.openImport() }, AddWalletTags.IMPORT)
-    }
-}
-
-@Composable
-internal fun rememberCreateWallet(nav: Nav, model: AppModel, activity: Activity?): () -> Unit {
-    val scope = rememberCoroutineScope()
-    var creating by remember { mutableStateOf(false) }
-    return {
-        if (activity != null && !creating) {
-            creating = true
-            scope.launch {
-                try {
-                    if (model.createNow(activity) == AppModel.SaveResult.Ok) nav.reset(Route.Home)
-                } finally {
-                    creating = false
-                }
-            }
-        }
     }
 }
 

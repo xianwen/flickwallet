@@ -27,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +40,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import app.flickwallet.R
 import app.flickwallet.model.AppModel
 import app.flickwallet.model.DebugEndpoints
@@ -65,26 +63,16 @@ val WELCOME_LINE: String get() = AppText(R.string.welcome_chains)
 @Composable
 fun WelcomeScreen(nav: Nav, model: AppModel, activity: Activity) {
     LaunchedEffect(Unit) { model.dropPendingPin() }
-    val scope = rememberCoroutineScope()
     fun skipPin() = DebugEndpoints.noAuthVault
-    var creating by remember { mutableStateOf(false) }
     Screen(
         pane = stringResource(R.string.welcome_pane),
         gradient = true,
         scroll = false,
         bottom = {
             PrimaryButton(stringResource(R.string.welcome_create), {
-                if (!skipPin()) {
-                    nav.push(Route.SetPin(Route.SetPinPurpose.CREATE))
-                } else if (!creating) {
-                    creating = true
-                    scope.launch {
-                        try {
-                            if (model.createNow(activity) == AppModel.SaveResult.Ok) nav.reset(Route.Home)
-                        } finally {
-                            creating = false
-                        }
-                    }
+                if (nav.top == Route.Welcome) {
+                    model.walletNameDraft.value = ""
+                    nav.push(Route.NameWallet(first = true))
                 }
             }, Modifier.fillMaxWidth())
             Gap(12.dp)

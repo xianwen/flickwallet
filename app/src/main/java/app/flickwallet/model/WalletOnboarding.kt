@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import app.flickwallet.core.CoreFailure
 import app.flickwallet.core.FlickCore
+import app.flickwallet.core.WalletNaming
 import app.flickwallet.core.Network
 import app.flickwallet.core.security.VaultException
 import app.flickwallet.core.WalletSecret
@@ -72,18 +73,31 @@ internal class WalletOnboarding(
     @Volatile
     private var pendingN: Int = 1
 
-    val pendingName: String get() = GeneratedNames.shown(WalletRules.NameKind.WALLET, pendingN)
+    @Volatile
+    private var pendingText: String? = null
 
-    private suspend fun nextN(): Int {
+    val pendingName: String get() = pendingText ?: GeneratedNames.shown(WalletRules.NameKind.WALLET, pendingN)
+
+    suspend fun takenWalletNames(): List<String> = WalletRules.taken(WalletRules.NameKind.WALLET, walletNames())
+
+    suspend fun nextWalletName(): String = GeneratedNames.shown(WalletRules.NameKind.WALLET, nextN())
+
+    internal fun namesFor(walletText: String?, indexes: List<Int>): Map<Int, WalletRules.StoredName> {
+        val given = mutableListOf<WalletRules.StoredName>()
+        return indexes.sorted().associateWith { i -> WalletRules.newAccountName(walletText, i, given).also { given += it } }
+    }
+
+    private suspend fun nextN(): Int = WalletRules.nextWalletN(walletNames())
+
+    private suspend fun walletNames(): List<WalletRules.StoredName> {
         fun accountNames(list: List<app.flickwallet.data.store.WalletEntry>) = list.filter { it.nameN == null }.map { it.stored }
-        val names = try {
+        return try {
             accounts.groups.groups().map { it.stored } + accountNames(accounts._walletList.value.filter { it.groupId == null })
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
             accountNames(accounts._walletList.value)
         }
-        return WalletRules.nextWalletN(names)
     }
 
     val adding: Boolean get() = accounts._walletList.value.isNotEmpty()
@@ -200,12 +214,12 @@ internal class WalletOnboarding(
         }
     }
 
-    suspend fun savePending(activity: Activity): AppModel.SaveResult {
+    suspend fun savePending(activity: Activity, name: String? = null): AppModel.SaveResult {
         saveHook?.invoke("waiting")
-        return saveLock.withLock { saveLocked(activity) }
+        return saveLock.withLock { saveLocked(activity, name) }
     }
 
-    private suspend fun saveLocked(activity: Activity): AppModel.SaveResult = (pending.use { secret, discarded ->
+    private suspend fun saveLocked(activity: Activity, name: String? = null): AppModel.SaveResult = (pending.use { secret, discarded ->
         cleanAbandonedImports()
         val gate = auth.gate
         val (id, first) = try {
@@ -217,6 +231,13 @@ internal class WalletOnboarding(
             android.util.Log.w("FlickImport", "save: wallets not read (${e.javaClass.simpleName})")
             return@use AppModel.SaveResult.Failed(AppText(R.string.rekey_not_saved_retry))
         }
+        pendingText = when (val c = WalletNaming.check(name.orEmpty(), takenWalletNames())) {
+            is WalletNaming.Check.Ok -> c.name
+            WalletNaming.Check.Blank -> null
+            is WalletNaming.Check.Taken -> return@use AppModel.SaveResult.Failed(AppText(R.string.naming_taken))
+            is WalletNaming.Check.TooLong -> return@use AppModel.SaveResult.Failed(AppText(R.string.naming_too_long, WalletRules.MAX_NAME))
+        }
+        val firstName = (WalletNaming.account(pendingText, 0, emptyList()) as? WalletNaming.AccountName.Typed)?.name
         val pin = if (first) (pendingPin?.copyOf() ?: if (DebugEndpoints.noAuthVault) KeyGate.TEST_PIN.toByteArray() else null) else null
         if (first && pin == null) return@use AppModel.SaveResult.Failed(AppText(R.string.save_pin_first))
         var offered = false
@@ -243,7 +264,8 @@ internal class WalletOnboarding(
                 pendingGen = gen
                 savedHalfId = id
                 accounts.groupNames[id] = pendingN
-                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis())
+                pendingText?.let { accounts.groupTexts[id] = it } ?: accounts.groupTexts.remove(id)
+                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis(), name = firstName)
                 AppModel.SaveResult.Ok
             }.also { r ->
                 if (r == AppModel.SaveResult.Ok && first) {
@@ -285,13 +307,13 @@ internal class WalletOnboarding(
         saveHook?.invoke("saved")
     }
 
-    suspend fun createNow(activity: Activity): AppModel.SaveResult {
+    suspend fun createNow(activity: Activity, name: String? = null): AppModel.SaveResult {
         saveHook?.invoke("waiting")
         try {
             return saveLock.withLock {
                 saveHook?.invoke("locked")
                 createLocked()
-                val r = saveLocked(activity)
+                val r = saveLocked(activity, name)
                 if (r == AppModel.SaveResult.Ok) finishCreate() else discardPending()
                 r
             }
@@ -349,7 +371,16 @@ internal class WalletOnboarding(
         for ((id, p) in fullScanOwed.toList()) if (listed[id] == p) markFullScan(id, p) else if (id in listed) fullScanOwed.remove(id, p)
     }
 
-    data class ImportPlan(val gen: Long, val accounts: List<ScannedAccount>, val firstStored: Boolean = false)
+    data class ImportPlan(
+        val gen: Long,
+        val accounts: List<ScannedAccount>,
+        val firstStored: Boolean = false,
+        val names: Map<Int, WalletRules.StoredName> = emptyMap(),
+        val single: Boolean = false,
+        val unavailable: Boolean = false,
+        val address: String? = null,
+        val chains: Map<Int, List<app.flickwallet.core.ChainKey>> = emptyMap(),
+    )
 
     sealed interface ImportStep {
         data object Checking : ImportStep
@@ -403,6 +434,15 @@ internal class WalletOnboarding(
 
     private enum class Check { CONFIRM, DIRECT, STALE }
 
+    private suspend fun chainKeysOf(indexes: List<Int>): Map<Int, List<app.flickwallet.core.ChainKey>> = try {
+        pending.use { secret, _ -> FlickCore.chainKeys(secret, coreNetwork, indexes, app.flickwallet.core.NetworkOrder.DISPLAY) }?.groupBy { it.index }.orEmpty()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("FlickImport", "import review: addresses not derived (${e.javaClass.simpleName})")
+        emptyMap()
+    }
+
     private suspend fun checkImport(gen: Long): Check = withContext(Dispatchers.Default) {
         val derived = pending.use { secret, _ -> FlickCore.deriveAccounts(secret, coreNetwork, CHECKED) }?.sortedBy { it.index }
             ?: return@withContext Check.STALE
@@ -418,11 +458,21 @@ internal class WalletOnboarding(
             ?.takeIf { s -> s.size == derived.size && s.indices.all { i -> s[i].complete && s[i].address.equals(derived[i].address, ignoreCase = true) } }
             ?.mapIndexed { i, a -> a.copy(index = derived[i].index) }
         val top = complete?.filter { it.used }?.maxOfOrNull { it.index }
+        val shownIndexes = if (complete == null || top == null || top < 1) listOf(0) else (0..top).toList()
+        val chainKeys = chainKeysOf(shownIndexes)
         importLock.withLock {
             if (importGen.get() != gen) return@withContext Check.STALE
             if (complete == null) checkFailedGen = gen
-            if (complete == null || top == null || top < 1) return@withContext Check.DIRECT
-            _importPlan.value = ImportPlan(gen, complete.filter { it.index <= top })
+            if (complete == null || top == null || top < 1) {
+                val first = complete?.firstOrNull { it.index == 0 }
+                _importPlan.value = ImportPlan(
+                    gen, listOfNotNull(first), single = true, unavailable = first == null, address = first?.address ?: derived.firstOrNull()?.address, chains = chainKeys,
+                )
+                _importStep.value = ImportStep.Confirm
+                return@withContext Check.CONFIRM
+            }
+            val listed = complete.filter { it.index <= top }
+            _importPlan.value = ImportPlan(gen, listed, names = namesFor(pendingText, listed.map { it.index }), chains = chainKeys)
             _importStep.value = ImportStep.Confirm
             Check.CONFIRM
         }
@@ -477,7 +527,7 @@ internal class WalletOnboarding(
             val plan = _importPlan.value?.takeIf { it.gen == importGen.get() }
                 ?: return@withContext finishOf(_importStep.value)
             _importStep.value = ImportStep.Committing
-            val r = commitLocked(plan)
+            val r = if (plan.unavailable) commitFirstOnly() else commitLocked(plan)
             _importStep.value = when (r) {
                 is AppModel.ImportFinish.Opened -> ImportStep.Opened(r.id)
                 AppModel.ImportFinish.Refused -> ImportStep.Refused
@@ -485,6 +535,12 @@ internal class WalletOnboarding(
             }
             r
         }
+    }
+
+    private suspend fun commitFirstOnly(): AppModel.ImportFinish = when (storeFirst(skipHead = true)) {
+        First.FAILED -> AppModel.ImportFinish.Failed(AppText(R.string.import_account_save_failed, 1))
+        First.REFUSED -> AppModel.ImportFinish.Refused
+        First.STORED -> AppModel.ImportFinish.Opened(openImported())
     }
 
     private suspend fun commitLocked(plan: ImportPlan): AppModel.ImportFinish {

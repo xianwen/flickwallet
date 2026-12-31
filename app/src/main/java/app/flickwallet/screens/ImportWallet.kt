@@ -152,6 +152,29 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
         model.consumeImportNotice()
         nav.back()
     }
+    var naming by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { model.walletNameDraft.value = "" }
+    if (naming) {
+        val name by model.walletNameDraft.collectAsStateWithLifecycle()
+        val namingState = rememberNamingState(model, name)
+        Screen(
+            pane = stringResource(R.string.welcome_import),
+            onBack = { naming = false },
+            bottom = {
+                PrimaryButton(
+                    stringResource(R.string.naming_next_import), { if (namingState?.ok == true) model.submitImport(nav, activity, name) },
+                    Modifier.fillMaxWidth().testTag(NamingTags.SUBMIT), enabled = namingState?.ok == true,
+                )
+            },
+        ) {
+            Section {
+                Heading(stringResource(R.string.welcome_import))
+                Gap(24.dp)
+            }
+            WalletNameStep(name, { model.walletNameDraft.value = it }, namingState)
+        }
+        return
+    }
     Screen(pane = stringResource(R.string.welcome_import), onBack = { back() }, scroll = false) {
         Section {
             Heading(stringResource(R.string.welcome_import))
@@ -185,7 +208,7 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
                     model.notePastedPhrase(v.text)
                 }, bm.testTag(ImportTags.PASTE), icon = Icons.Paste)
                 duplicate?.groupId != null -> PrimaryButton(stringResource(R.string.import_add_account), { model.submitAddAccount(nav, activity, duplicate.groupId!!) }, bm.testTag(ImportTags.ADD_ACCOUNT))
-                else -> PrimaryButton(stringResource(R.string.import_import), { model.submitImport(nav, activity) }, bm.testTag(ImportTags.IMPORT), enabled = state == AppModel.PhraseState.Valid)
+                else -> PrimaryButton(stringResource(R.string.action_continue), { if (state == AppModel.PhraseState.Valid) naming = true }, bm.testTag(ImportTags.IMPORT), enabled = state == AppModel.PhraseState.Valid)
             }
         }
         if (focused) {

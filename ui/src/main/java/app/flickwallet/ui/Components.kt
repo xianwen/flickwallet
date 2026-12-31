@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
@@ -155,9 +156,10 @@ fun Screen(
     listFade: Boolean = false,
     chip: (@Composable () -> Unit)? = null,
     scrollState: androidx.compose.foundation.ScrollState? = null,
+    backEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val back = onSystemBack ?: onBack
+    val back = onSystemBack ?: onBack?.let { ButtonAction.of(backEnabled, it).click }
     if (back != null) androidx.activity.compose.BackHandler(enabled = !LocalLeaving.current, onBack = back)
     val c = colors
     Column(
@@ -168,7 +170,7 @@ fun Screen(
     ) {
         if (onBack != null || title != null) {
             TopBar(
-                back = { if (onBack != null) IconButton(if (closeIcon) Icons.Close else Icons.Back, if (closeIcon) LocalUiWords.current.close else LocalUiWords.current.back, onBack) },
+                back = { if (onBack != null) IconButton(if (closeIcon) Icons.Close else Icons.Back, if (closeIcon) LocalUiWords.current.close else LocalUiWords.current.back, onBack, enabled = backEnabled) },
                 title = { if (title != null) Heading(title, T.title, Modifier.padding(start = 4.dp)) },
                 actions = { Row(verticalAlignment = Alignment.CenterVertically, content = actions) },
                 chip = chip,
@@ -271,12 +273,13 @@ private const val NAV_FADE_ALPHA = 0.92f
 fun NavBarSpace() = Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
 
 @Composable
-fun IconButton(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = colors.ink) {
+fun IconButton(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = colors.ink, enabled: Boolean = true) {
+    val action = ButtonAction.of(enabled, onClick)
     Box(
-        Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+        Modifier.size(48.dp).clip(CircleShape).clickable(enabled = action.enabled, onClickLabel = label, role = Role.Button, onClick = action.click)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, tint) }
+    ) { Icon(icon, if (action.enabled) tint else colors.ink3) }
 }
 
 @Composable
@@ -293,18 +296,24 @@ fun PrimaryButton(
     unavailable: String? = null,
     onUnavailable: (() -> Unit)? = null,
 ) {
+    val words = LocalUiWords.current
+    val action = when {
+        unavailable != null -> ButtonAction.Disabled(words.unavailable(unavailable), onUnavailable)
+        !enabled -> ButtonAction.Disabled(disabledReason?.let { words.disabled(it) })
+        else -> ButtonAction.Ready(onClick)
+    }
     val bg = when {
-        !enabled -> colors.sunk
+        !action.enabled -> colors.sunk
         danger -> colors.dangerSoft
         else -> colors.accent
     }
     val fg = when {
-        !enabled -> colors.ink3
+        !action.enabled -> colors.ink3
         danger -> colors.danger
         else -> Color.White
     }
-    val rim = if (enabled) null else BorderStroke(1.dp, colors.line)
-    ButtonBox(text, onClick, modifier, enabled, bg, fg, rim, icon, disabledReason, iconSize = iconSize, round = round, unavailable = unavailable, onUnavailable = onUnavailable)
+    val rim = if (action.enabled) null else BorderStroke(1.dp, colors.line)
+    ButtonBox(text, action, modifier, bg, fg, rim, icon, iconSize = iconSize, round = round)
 }
 
 @Composable
@@ -318,40 +327,40 @@ fun SecondaryButton(
     onClickLabel: String? = null,
     iconSize: Dp = 20.dp,
 ) {
+    val action = ButtonAction.of(enabled, onClick)
     val fg = when {
-        !enabled -> colors.ink3
+        !action.enabled -> colors.ink3
         danger -> colors.danger
         else -> colors.ink
     }
-    ButtonBox(text, onClick, modifier, enabled, if (danger) colors.dangerSoft else colors.mutedBg, fg, null, icon, null, onClickLabel = onClickLabel, iconSize = iconSize)
+    ButtonBox(text, action, modifier, if (danger) colors.dangerSoft else colors.mutedBg, fg, null, icon, onClickLabel = onClickLabel, iconSize = iconSize)
 }
+
+val NoAction: () -> Unit = {}
 
 @Composable
 private fun ButtonBox(
     text: String,
-    onClick: () -> Unit,
+    action: ButtonAction,
     modifier: Modifier,
-    enabled: Boolean,
     bg: Color,
     fg: Color,
     border: BorderStroke?,
     icon: ImageVector?,
-    disabledReason: String?,
     onClickLabel: String? = null,
     iconSize: Dp = 20.dp,
     round: Boolean = false,
-    unavailable: String? = null,
-    onUnavailable: (() -> Unit)? = null,
 ) {
-    val words = LocalUiWords.current
     val shape = RoundedCornerShape(if (round) Shapes.pill else Shapes.button)
-    val blocked = !enabled && unavailable != null && onUnavailable != null
+    val disabled = action as? ButtonAction.Disabled
+    val explain = disabled?.explain
+    val currentExplain by rememberUpdatedState(explain)
     Row(
         modifier.heightIn(min = 52.dp).clip(shape).background(bg).then(if (border != null) Modifier.border(border, shape) else Modifier)
-            .clickable(enabled = enabled || blocked, onClickLabel = onClickLabel, role = Role.Button, onClick = if (blocked) onUnavailable!! else onClick)
+            .clickable(enabled = action.enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = action.click)
+            .then(if (explain != null) Modifier.pointerInput(Unit) { detectTapGestures { currentExplain?.invoke() } } else Modifier)
             .semantics {
-                if (blocked) stateDescription = words.unavailable(unavailable.orEmpty())
-                else if (!enabled && disabledReason != null) stateDescription = words.disabled(disabledReason)
+                disabled?.reason?.let { stateDescription = it }
             }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
@@ -369,7 +378,7 @@ private fun ButtonBox(
 fun LinkButton(text: String, onClick: () -> Unit, color: Color = colors.accentText, enabled: Boolean = true, modifier: Modifier = Modifier) {
     Box(
         modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 4.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = ButtonAction.of(enabled, onClick).click).padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) { Txt(text, T.ui.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), if (enabled) color else colors.ink3) }
 }
@@ -776,15 +785,17 @@ fun RowIconButton(
     modifier: Modifier = Modifier,
     tint: Color = colors.ink2,
     state: String? = null,
+    enabled: Boolean = true,
 ) {
+    val action = ButtonAction.of(enabled, onClick)
     Box(
-        modifier.size(48.dp).clip(RoundedCornerShape(Shapes.button)).clickable(role = Role.Button, onClick = onClick)
+        modifier.size(48.dp).clip(RoundedCornerShape(Shapes.button)).clickable(enabled = action.enabled, role = Role.Button, onClick = action.click)
             .semantics {
                 contentDescription = label
                 if (state != null) stateDescription = state
             },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, tint, 20.dp) }
+    ) { Icon(icon, if (action.enabled) tint else colors.ink3, 20.dp) }
 }
 
 @Composable

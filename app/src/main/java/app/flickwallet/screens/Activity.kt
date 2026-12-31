@@ -74,7 +74,6 @@ import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.TxStatus
 import app.flickwallet.fee.feePrices
 import app.flickwallet.model.AppModel
-import app.flickwallet.model.BtcConfs
 import app.flickwallet.model.RowUi
 import app.flickwallet.model.TransactionStatusText
 import app.flickwallet.model.SendText
@@ -182,8 +181,9 @@ fun ExplorerIconButton(model: AppModel, nav: Nav, activity: Activity, hash: Stri
     }
     RowIconButton(
         Icons.External, AppText(R.string.explorer_button, explorer.site(model.coreNetwork)),
-        { if (nav.idle) open() },
+        open,
         modifier,
+        enabled = nav.idle,
     )
 }
 
@@ -597,7 +597,6 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     val t = all.firstOrNull { it.id == id } ?: view.hidden.firstOrNull { it.row.id == id }?.row ?: stored?.takeIf { it.asset.chain == ChainKind.ETH } ?: return
     val now = androidx.compose.runtime.remember(t.status, t.updatedAt) { System.currentTimeMillis() }
     val headNow by model.head.collectAsStateWithLifecycle()
-    val confirmedText = TransactionStatusText.confirmed(t, headNow, now)
     val out = t.direction == Direction.OUT
     val checked by model.checkedMs.collectAsStateWithLifecycle()
     val info = androidx.compose.runtime.remember(all, checked) { VisibleRows.info(all, checked) }[t.id]
@@ -634,10 +633,9 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     } else if (t.status == TxStatus.PENDING && behind) {
         SpeedUpText.BEHIND_STATUS to DetailTone.WARN
     } else when (t.status) {
-        TxStatus.SIGNED, TxStatus.PENDING -> AppText(R.string.detail_waiting) to DetailTone.WARN
+        TxStatus.SIGNED, TxStatus.PENDING -> TransactionStatusText.progress(t) to DetailTone.WARN
         TxStatus.UNSEEN -> SendText.STILL_SENDING to DetailTone.WARN
-        TxStatus.CONFIRMED -> confirmedText.detail to DetailTone.INK2
-        TxStatus.FINAL -> TransactionStatusText.FINAL to DetailTone.INK2
+        TxStatus.CONFIRMED, TxStatus.FINAL -> TransactionStatusText.progress(t, headNow) to DetailTone.INK2
         TxStatus.REJECTED -> if (SendText.isMismatch(t.error)) AppText(R.string.unsent_mismatch) to DetailTone.DANGER else AppText(R.string.detail_rejected_reason, SendWords.rejectShort(t.error)) to DetailTone.INK2
         TxStatus.FAILED -> AppText(if (t.error == "reverted") R.string.detail_failed_reverted else R.string.detail_failed_gas) to DetailTone.DANGER
         TxStatus.SUPERSEDED -> AppText(R.string.detail_replaced_newer) to DetailTone.INK2
@@ -652,8 +650,8 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
     val sendNow = sendAgain && t.status == TxStatus.UNSEEN && unsentActions.isEmpty()
     val txStatus = rememberSendStatus(model, t.asset.chain, shown = speedUp || sendNow)
     val unavailable = txStatus.unavailable
-    val again = again@{
-        if (!nav.idle) return@again
+    val settled = nav.idle
+    val again = {
         model.send = null
         nav.replaceTop(Route.Send(t.asset, t.counterparty, Money.input(t.amount, t.asset)))
     }
@@ -661,7 +659,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
         {
             when (a) {
                 UnsentText.Action.SEND_AGAIN -> again()
-                else -> unsent?.link?.let { l -> if (nav.idle) nav.push(Route.TxDetail(l.id)) }
+                else -> unsent?.link?.let { l -> nav.push(Route.TxDetail(l.id)) }
             }
             Unit
         }
@@ -695,7 +693,7 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
             DetailRows.network(t.asset.chain, model.coreNetwork),
             TxDetailText.date(t, info?.earliestMs),
             spedUp,
-            DetailRows.confirmations(t.status, t.block, headNow),
+            confirmations = null,
         ),
         hash = realHash,
     )
@@ -723,32 +721,27 @@ fun TxDetailScreen(nav: Nav, model: AppModel, activity: Activity, id: Long) {
         bottom = if (unsentActions.isNotEmpty()) {
             {
                 if (unsentActions.size == 1) {
-                    PrimaryButton(unsentActions[0].label, act(unsentActions[0]), Modifier.fillMaxWidth())
+                    PrimaryButton(unsentActions[0].label, act(unsentActions[0]), Modifier.fillMaxWidth(), enabled = settled)
                 } else {
-                    ButtonPair(unsentActions[0].label, act(unsentActions[0]), unsentActions[1].label, act(unsentActions[1]))
+                    ButtonPair(unsentActions[0].label, act(unsentActions[0]), unsentActions[1].label, act(unsentActions[1]), leftEnabled = settled, rightEnabled = settled)
                 }
             }
         } else if (!speedUp && !sendAgain) null else {
             {
             if (speedUp) {
-                PrimaryButton(SpeedUpText.SPEED_UP, {
-                    if (nav.idle) {
-                        model.startSpeedUp(t)
-                        nav.push(Route.Review)
-                    }
-                }, Modifier.fillMaxWidth(), enabled = unavailable == null, unavailable = unavailable, onUnavailable = txStatus.blocked)
+                PrimaryButton(SpeedUpText.SPEED_UP, nav.speedUpAction(t.id) { model.startSpeedUp(t) }, Modifier.fillMaxWidth(), enabled = unavailable == null && settled, unavailable = unavailable, onUnavailable = txStatus.blocked)
                 if (sendAgain) Gap(12.dp)
             }
             if (sendAgain) {
                 if (t.status == TxStatus.UNSEEN && spedUpAt != null) {
-                    PrimaryButton(AppText(R.string.detail_send_now), { if (nav.idle) scope.launch { sendNowError = model.sendNow(t) } }, Modifier.fillMaxWidth(), enabled = unavailable == null, unavailable = unavailable, onUnavailable = txStatus.blocked)
+                    PrimaryButton(AppText(R.string.detail_send_now), { scope.launch { sendNowError = model.sendNow(t) } }, Modifier.fillMaxWidth(), enabled = unavailable == null && settled, unavailable = unavailable, onUnavailable = txStatus.blocked)
                 } else if (t.status == TxStatus.UNSEEN) {
                     ButtonPair(
-                        AppText(R.string.detail_send_again), again, AppText(R.string.detail_send_now), { if (nav.idle) scope.launch { sendNowError = model.sendNow(t) } },
-                        rightEnabled = unavailable == null, rightUnavailable = unavailable, onRightUnavailable = txStatus.blocked,
+                        AppText(R.string.detail_send_again), again, AppText(R.string.detail_send_now), { scope.launch { sendNowError = model.sendNow(t) } },
+                        rightEnabled = unavailable == null && settled, rightUnavailable = unavailable, onRightUnavailable = txStatus.blocked, leftEnabled = settled,
                     )
                 } else {
-                    PrimaryButton(AppText(R.string.detail_send_again), again, Modifier.fillMaxWidth())
+                    PrimaryButton(AppText(R.string.detail_send_again), again, Modifier.fillMaxWidth(), enabled = settled)
                 }
             }
             }
@@ -899,7 +892,7 @@ internal data class DetailBody(
     val unit: String,
     val amountTone: DetailTone,
     val strike: Boolean,
-    val status: String,
+    val status: String?,
     val statusTone: DetailTone,
     val who: DetailWho?,
     val chain: ChainKind,
@@ -933,11 +926,9 @@ internal object DetailBodies {
             amountTone = if (out) DetailTone.INK else DetailTone.GREEN,
             strike = t.status == TxStatus.REJECTED,
             status = when (t.status) {
-                TxStatus.SIGNED, TxStatus.PENDING -> AppText(R.string.activity_pending)
                 TxStatus.UNSEEN -> SendText.STILL_SENDING
                 TxStatus.REJECTED -> AppText(R.string.detail_rejected_nothing, t.error ?: AppText(R.string.detail_no_reason))
-                else -> BtcConfs.line(t.block, tip)
-                    ?: if (t.status == TxStatus.FINAL || BtcConfs.final(t.block, tip)) TransactionStatusText.FINAL else TransactionStatusText.CONFIRMED
+                else -> TransactionStatusText.progress(t, tip)
             },
             statusTone = when (t.status) {
                 TxStatus.SIGNED, TxStatus.PENDING, TxStatus.UNSEEN -> DetailTone.WARN
@@ -954,7 +945,7 @@ internal object DetailBodies {
             rows = DetailRows.rows(
                 DetailRows.network(ChainKind.BTC, network),
                 TxDetailText.date(t),
-                confirmations = DetailRows.confirmations(t.status, t.block, tip),
+                confirmations = null,
             ),
         )
     }
@@ -985,13 +976,11 @@ internal object DetailBodies {
             amountTone = if (ended) DetailTone.INK2 else if (out) DetailTone.INK else DetailTone.GREEN,
             strike = ended,
             status = when (t.status) {
-                TxStatus.SIGNED, TxStatus.PENDING -> AppText(R.string.detail_waiting)
                 TxStatus.UNSEEN -> if (solana) AppText(R.string.detail_waiting) else SendText.STILL_SENDING
                 TxStatus.REJECTED -> AppText(R.string.detail_rejected_short)
                 TxStatus.EXPIRED -> AppText(R.string.detail_expired_short)
                 TxStatus.FAILED -> block?.let { AppText(R.string.detail_failed_in_fee, it.toString()) } ?: AppText(R.string.detail_failed_fee)
-                TxStatus.CONFIRMED -> TransactionStatusText.CONFIRMED
-                else -> TransactionStatusText.FINAL
+                else -> TransactionStatusText.progress(t)
             },
             statusTone = when (t.status) {
                 TxStatus.SIGNED, TxStatus.PENDING, TxStatus.UNSEEN -> DetailTone.WARN
@@ -1034,14 +1023,16 @@ private fun ChainTxDetail(
             Gap(g(12.dp))
             val usdIn by model.amountUsd.collectAsStateWithLifecycle()
             BigAmount(d.amount, d.unit, d.amountTone.color(), strike = d.strike, usd = usdIn.of(t.amount, t.asset), said = d.said, sats = app.flickwallet.model.BtcSats.line(t.amount, t.asset))
-            Gap(g(6.dp))
-            if (liveStatus) {
-                androidx.compose.foundation.layout.Column(Modifier.semantics(mergeDescendants = true) { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {
-                    Txt(d.status, T.body, d.statusTone.color())
-                    statusExtra()
+            d.status?.let { label ->
+                Gap(g(6.dp))
+                if (liveStatus) {
+                    androidx.compose.foundation.layout.Column(Modifier.semantics(mergeDescendants = true) { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {
+                        Txt(label, T.body, d.statusTone.color())
+                        statusExtra()
+                    }
+                } else {
+                    Txt(label, T.body, d.statusTone.color())
                 }
-            } else {
-                Txt(d.status, T.body, d.statusTone.color())
             }
             afterStatus()
             Gap(g(16.dp))
@@ -1065,6 +1056,7 @@ private fun ChainTxDetail(
                     expanded = open,
                     onToggle = { open = !open },
                 )
+                if (t.direction == Direction.OUT) BookDetailOffer(model, t)
             }
             null -> {}
         }

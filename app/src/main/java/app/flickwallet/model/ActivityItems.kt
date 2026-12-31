@@ -38,7 +38,8 @@ object ActivityItems {
     fun label(count: Int) = if (count == 1) AppText(R.string.activity_hidden_one) else AppText(R.string.activity_hidden_count, count)
     fun said(count: Int) = if (count == 1) AppText(R.string.activity_hidden_one_said) else AppText(R.string.activity_hidden_many_said, count)
 
-    fun hiddenRow(r: RowUi): RowUi = r.copy(who = LIKELY_SPAM, whoSaid = LIKELY_SPAM, address = null, ownName = null, received = false, spam = true)
+    fun hiddenRow(r: RowUi, spam: Boolean = true): RowUi =
+        if (!spam) r else r.copy(who = LIKELY_SPAM, whoSaid = LIKELY_SPAM, address = null, ownName = null, received = false, spam = true)
 
     private val MONTH = DateTimeFormatter.ofPattern("MMM")
     private val MONTH_FULL = DateTimeFormatter.ofPattern("MMMM")

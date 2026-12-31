@@ -28,9 +28,9 @@ import app.flickwallet.data.store.WalletEntry
 import app.flickwallet.data.net.NetFailure
 class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, val from: String, private val tron: TronSync, asset: AssetId) :
     ChainSendFlow<TronSendPlan>(model, scope, entry, ChainKind.TRON) {
-    private var chosen by mutableStateOf(asset.takeIf { it.chain == ChainKind.TRON } ?: AssetId.TRX)
+    private var chosen by ReviewInput(asset.takeIf { it.chain == ChainKind.TRON } ?: AssetId.TRX) { reviewActions.retirePlan() }
     override val asset: AssetId get() = chosen
-    var inputs by mutableStateOf<TronSendInputs?>(null)
+    var inputs by ReviewInput<TronSendInputs?>(null) { reviewActions.retirePlan() }
         private set
 
     private var loadJob: Job? = null
@@ -64,6 +64,7 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
 
     override fun selectAsset(a: AssetId) {
         if (a.chain != ChainKind.TRON || a == asset) return
+        maxDraft.cancel()
         chosen = a
         isMax = false
         amountText = ""
@@ -135,14 +136,14 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
 
     private data class Key(val inputs: TronSendInputs?, val amount: BigInteger?)
 
-    private class Plans(val key: Key, val forAmount: PlanResult<TronSendPlan>?, val forMax: PlanResult<TronSendPlan>)
+    private class Plans(val request: DraftMax.Request, val key: Key, val forAmount: PlanResult<TronSendPlan>?, val forMax: PlanResult<TronSendPlan>)
 
-    private var plans by mutableStateOf<Plans?>(null)
-    private var maxPending = false
+    private var plans by ReviewInput<Plans?>(null) { reviewActions.retirePlan() }
+    internal val maxAction get() = maxDraft.action
 
     private val session = SendSession<Plans>(CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)) {
         plans = it
-        if (maxPending && current() != null) max()
+        if (it != null && current() === it) it.request.publish(it.forMax) { refusal -> refusal.refusal.text() }
     }
 
     private fun key() = Key(inputs, amount)
@@ -150,22 +151,25 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
     val planning: Boolean get() = session.busy || (inputs != null && plans?.key != key())
 
     private fun replan() {
+        maxDraft.cancel()
         val k = key()
         val i = k.inputs
-        if (i == null) {
+        if (i == null || recipient == null || i.to != recipient) {
             session.replan(null)
             return
         }
+        val request = maxDraft.begin { units ->
+            setAmount(Money.input(units, asset))
+            isMax = true
+        }
         session.replan {
-            Plans(k, k.amount?.let { TronSendPlan.plan(i, it) }, TronSendPlan.plan(i, null))
+            Plans(request, k, k.amount?.let { TronSendPlan.plan(i, it) }, TronSendPlan.plan(i, null))
         }
     }
 
     private fun current(): Plans? = plans?.takeIf { it.key == key() }
 
     override fun sendPlan(): TronSendPlan? = (current()?.forAmount as? PlanResult.Ok)?.plan
-
-    private fun maxPlan(): TronSendPlan? = (current()?.forMax as? PlanResult.Ok)?.plan
 
     override val planError: String?
         get() {
@@ -174,16 +178,7 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
             return r.refusal.text()
         }
 
-    fun max() {
-        val p = maxPlan()
-        if (p == null) {
-            maxPending = planning && recipient != null
-            return
-        }
-        maxPending = false
-        setAmount(Money.input(p.amount, asset))
-        isMax = true
-    }
+    fun max() = maxAction.click()
 
     override val overBalance: Boolean get() = inputs != null && amount?.let { it > balance } == true
 

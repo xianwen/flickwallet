@@ -7,6 +7,7 @@ import app.flickwallet.observation.RefreshView
 import app.flickwallet.data.live.CheckedStore
 import app.flickwallet.data.diag.Diag
 import app.flickwallet.data.sync.PassRegistration
+import app.flickwallet.data.sync.launchOutstanding
 import app.flickwallet.core.ChainKey
 import app.flickwallet.core.ChainKind
 import app.flickwallet.data.model.AssetId
@@ -56,6 +57,10 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
 
     fun order(kind: ChainKind, id: Long) = (startedOrNull(kind)?.lifecycle as? MailboxChain)?.authority(id)
 
+    fun keysStored(kind: ChainKind, ids: Collection<Long>) {
+        (startedOrNull(kind)?.lifecycle as? MailboxChain)?.keysStored(ids)
+    }
+
     fun startedOrNull(kind: ChainKind): ChainRuntime? = chains[kind]?.takeIf { it.made() }?.runtime?.value
 
     fun setWallets(list: List<SyncWallet>, visible: Long?, build: Boolean = true) =
@@ -90,16 +95,40 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
 
     suspend fun refresh(walletId: Long, manual: Boolean = true) = kotlinx.coroutines.coroutineScope {
         if (Diag.on) Diag.trace("refresh start wallet=$walletId manual=$manual")
-        liveExcept(null).forEach { r ->
-            launch {
-                try {
-                    r.refresh(walletId, manual)
-                } catch (e: Throwable) {
-                    if (Diag.on) Diag.trace("refresh chain=${r.kind} wallet=$walletId result=error ${e.javaClass.simpleName}")
-                }
-            }
-        }
+        liveExcept(null).forEach { r -> launch { refresh(r, walletId, manual) } }
     }.also { if (Diag.on) Diag.trace("refresh end wallet=$walletId") }
+
+    fun launchRefresh(scope: kotlinx.coroutines.CoroutineScope, walletId: Long) {
+        if (Diag.on) Diag.trace("refresh launch wallet=$walletId")
+        liveExcept(null).forEach { r -> launchOn(scope, r) { refresh(r, walletId, manual = true) } }
+    }
+
+    fun launchRefreshRunning(
+        scope: kotlinx.coroutines.CoroutineScope, walletId: Long, manual: Boolean = true,
+        registry: () -> ChainRegistry = { this },
+    ) {
+        if (Diag.on) Diag.trace("refresh launch wallet=$walletId manual=$manual")
+        val running = started()
+        running.forEach { r -> launchOn(scope, r) { refresh(r, walletId, manual) } }
+        val skip = running.mapTo(HashSet()) { it.kind }
+        scope.launch { registry().refreshOthers(skip, walletId, manual) }
+    }
+
+    fun launchRefreshOf(scope: kotlinx.coroutines.CoroutineScope, kind: ChainKind, walletId: Long) {
+        startedOrNull(kind)?.let { r -> launchOn(scope, r) { refresh(r, walletId, manual = true) } }
+    }
+
+    private suspend fun refreshOthers(skip: Set<ChainKind>, walletId: Long, manual: Boolean) = kotlinx.coroutines.coroutineScope {
+        liveExcept(null).filter { it.kind !in skip }.forEach { r -> launch { refresh(r, walletId, manual) } }
+    }
+
+    private suspend fun refresh(r: ChainRuntime, walletId: Long, manual: Boolean) {
+        try {
+            r.refresh(walletId, manual)
+        } catch (e: Throwable) {
+            if (Diag.on) Diag.trace("refresh chain=${r.kind} wallet=$walletId result=error ${e.javaClass.simpleName}")
+        }
+    }
 
     class Registration private constructor(private val result: TapResult<ChainKind>) {
         val walletId get() = result.walletId
@@ -160,15 +189,22 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
     }
 
     suspend fun readAll() = kotlinx.coroutines.coroutineScope {
-        liveExcept(null).forEach { r ->
-            launch {
-                try {
-                    r.lifecycle.runBackgroundOnce(skipRecent = false)
-                } catch (e: Throwable) {
-                    if (Diag.on) Diag.trace("read-all chain=${r.kind} result=error ${e.javaClass.simpleName}")
-                }
-            }
+        liveExcept(null).forEach { r -> launch { readAll(r) } }
+    }
+
+    fun launchReadAll(scope: kotlinx.coroutines.CoroutineScope) =
+        liveExcept(null).forEach { r -> launchOn(scope, r) { readAll(r) } }
+
+    private suspend fun readAll(r: ChainRuntime) {
+        try {
+            r.lifecycle.runBackgroundOnce(skipRecent = false)
+        } catch (e: Throwable) {
+            if (Diag.on) Diag.trace("read-all chain=${r.kind} result=error ${e.javaClass.simpleName}")
         }
+    }
+
+    private fun launchOn(scope: kotlinx.coroutines.CoroutineScope, r: ChainRuntime, block: suspend () -> Unit) {
+        launchOutstanding(scope, listOf(r.lifecycle)) { block() }
     }
 
     fun onNetworkBack() = started().forEach { it.lifecycle.onNetworkBack() }

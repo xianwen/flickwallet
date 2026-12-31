@@ -3,6 +3,7 @@ package app.flickwallet.model
 import java.time.ZoneId
 import app.flickwallet.R
 import app.flickwallet.core.ChainKind
+import app.flickwallet.core.NetworkOrder
 import app.flickwallet.data.health.ChainHealth
 import app.flickwallet.data.health.HostState
 import app.flickwallet.data.health.HostState.State
@@ -56,12 +57,7 @@ object ServerList {
         ChainKind.TRON -> "Tron"
     }
 
-    fun rank(chain: ChainKind): Int = when (chain) {
-        ChainKind.BTC -> 0
-        ChainKind.ETH -> 1
-        ChainKind.TRON -> 2
-        ChainKind.SOLANA -> 3
-    }
+    fun rank(chain: ChainKind): Int = NetworkOrder.rank(chain)
 
     val TRON_ORDER = listOf("tron-rpc.publicnode.com", "api.trongrid.io")
 

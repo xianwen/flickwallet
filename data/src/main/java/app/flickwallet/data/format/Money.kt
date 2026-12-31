@@ -25,7 +25,11 @@ object Money {
 
     private val GAP_BETWEEN_DIGITS = Regex("(?<=[0-9])\u00A0(?=[0-9])")
 
-    private fun btc(units: BigInteger): String = coin(toDecimal(units, AssetId.BTC))
+    private fun btc(units: BigInteger): String = (if (units.signum() < 0) "−" else "") + BtcAmount.exact(units)
+
+    fun list(units: BigInteger, asset: AssetId): String = if (asset == AssetId.BTC) BtcAmount.list(units) else amount(units, asset)
+
+    fun listWithUnit(units: BigInteger, asset: AssetId): String = list(units, asset) + NBSP + asset.symbol
 
     private fun coin(v: BigDecimal): String {
         val s = v.setScale(8, RoundingMode.DOWN).stripTrailingZeros()

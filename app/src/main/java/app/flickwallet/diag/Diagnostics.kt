@@ -1,17 +1,19 @@
 package app.flickwallet.diag
 
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.os.StrictMode
 import android.provider.MediaStore
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import app.flickwallet.BuildConfig
 import app.flickwallet.R
 import app.flickwallet.data.diag.Diag
 import app.flickwallet.data.diag.DiagFile
 import app.flickwallet.model.AppText
-import androidx.compose.ui.unit.dp
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.Gap
 import app.flickwallet.ui.Icons
@@ -26,29 +28,48 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@SuppressLint("StaticFieldLeak")
 object Diagnostics {
     private const val DIR = "diag"
-    private const val EXPORT = "flick-notify-log.txt"
+    private const val EXPORT = "flick-wallet-log.txt"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var ring: DiagFile? = null
+    @Volatile private var app: Context? = null
+    private var crashHooked = false
 
     fun install(context: Context) {
-        if (!BuildConfig.DIAGNOSTIC_LOGS) return
-        val app = context.applicationContext
+        val app = context.applicationContext.also { this.app = it }
         val queue = Channel<String>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         scope.launch {
             val file = DiagFile(File(app.filesDir, DIR)).also { ring = it }
             for (line in queue) runCatching { file.append(line) }
         }
         Diag.install { line -> queue.trySend(line) }
-        Diag.trace("diag installed build=${BuildConfig.BUILD_TYPE}")
+        hookCrashes()
+        Diag.trace("diag installed build=${BuildConfig.BUILD_TYPE} code=${BuildConfig.VERSION_CODE}")
+    }
+
+    @Synchronized
+    private fun hookCrashes() {
+        if (crashHooked) return
+        crashHooked = true
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler(
+            Diag.crashHandler(previous) { text ->
+                val policy = StrictMode.allowThreadDiskWrites()
+                try {
+                    app?.let { DiagFile(File(it.filesDir, DIR)) }?.writeCrash(text)
+                } finally {
+                    StrictMode.setThreadPolicy(policy)
+                }
+            },
+        )
     }
 
     fun export(context: Context) {
-        if (!BuildConfig.DIAGNOSTIC_LOGS) return
-        val file = ring ?: return
         scope.launch {
+            val file = ring ?: DiagFile(File(context.applicationContext.filesDir, DIR))
             val uri = runCatching {
                 val resolver = context.contentResolver
                 val tmp = file.export(File(File(context.cacheDir, DIR), EXPORT))
@@ -75,7 +96,6 @@ object Diagnostics {
 
     @Composable
     fun ExportCard() {
-        if (!BuildConfig.DIAGNOSTIC_LOGS) return
         val context = LocalContext.current
         Gap(16.dp)
         Card(tag = CARD_TAG) {

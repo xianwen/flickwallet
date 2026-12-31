@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,17 +79,24 @@ import java.util.Locale
 enum class AddressTab { USED, UNUSED }
 
 data class AddressRowUi(val index: Int, val address: String, val count: Int?, val current: Boolean, val balanceSat: Long?) {
+    val loading: Boolean get() = count == null && !current
+
     val short: String get() = shortAddress(address)
 
     val spent: Boolean get() = balanceSat == 0L
 }
 
 object BtcAddressList {
-    fun rows(all: List<BtcReceiveAddress>, current: String?, tab: AddressTab): List<AddressRowUi> = when (tab) {
+    fun rows(all: List<BtcReceiveAddress>, current: String?, tab: AddressTab): List<AddressRowUi> = receiveRows(all.filterNot { it.change }, current, tab)
+
+    fun changeRows(all: List<BtcReceiveAddress>): List<AddressRowUi> = all.filter { it.change && it.used }.sortedByDescending { it.index }
+        .map { AddressRowUi(it.index, it.address, it.txCount, current = false, balanceSat = it.balanceSat) }
+
+    private fun receiveRows(all: List<BtcReceiveAddress>, current: String?, tab: AddressTab): List<AddressRowUi> = when (tab) {
         AddressTab.USED -> all.filter { it.used }.sortedByDescending { it.index }
             .map { AddressRowUi(it.index, it.address, it.txCount, current = false, balanceSat = it.balanceSat) }
         AddressTab.UNUSED -> all.filterNot { it.used }.sortedByDescending { it.index }
-            .map { AddressRowUi(it.index, it.address, it.txCount ?: 0, current = it.address == current, balanceSat = null) }
+            .map { AddressRowUi(it.index, it.address, it.txCount, current = it.address == current, balanceSat = null) }
     }
 
     fun sats(n: Long): String = String.format(Locale.ROOT, "%,d", n)
@@ -103,6 +112,8 @@ object BtcAddressTags {
     fun qr(index: Int) = "btc-address-qr-$index"
     fun index(index: Int) = "btc-address-index-$index"
     fun count(index: Int) = "btc-address-count-$index"
+    fun countLoading(index: Int) = "btc-address-count-loading-$index"
+    fun balanceLoading(index: Int) = "btc-address-balance-loading-$index"
     fun balance(index: Int) = "btc-address-balance-$index"
     fun address(index: Int) = "btc-address-text-$index"
 }
@@ -136,7 +147,8 @@ fun BtcAddressesScreen(nav: Nav, model: AppModel) {
     val w = wallet ?: return
     val entry = list.firstOrNull { it.id == w.id }
     val current = receive?.get(w.id)
-    val all by produceState<List<BtcReceiveAddress>?>(null, entry, tip, current) {
+    val reads by model.btc.reads.collectAsStateWithLifecycle()
+    val all by produceState<List<BtcReceiveAddress>?>(null, entry, tip, current, reads) {
         value = entry?.let { model.btc.receiveAddresses(it) }.orEmpty()
     }
     var tab by rememberSaveable { mutableStateOf(AddressTab.USED) }
@@ -198,7 +210,7 @@ internal fun BtcAddressesBody(
             }
             shown.orEmpty().forEachIndexed { i, (r, hits) ->
                 if (i > 0) Box(Modifier.padding(horizontal = RAIL).fillMaxWidth().height(1.dp).background(colors.line))
-                AddressRow(r, if (filtering) hits else null) { onQr(r.address) }
+                AddressRow(r, if (filtering) hits else null, balanceSlot = tab == AddressTab.USED) { onQr(r.address) }
             }
             NavBarSpace()
         }
@@ -229,10 +241,15 @@ private fun AddressTabs(tab: AddressTab, onSelect: (AddressTab) -> Unit) {
 }
 
 @Composable
-private fun AddressRow(r: AddressRowUi, hits: List<IntRange>?, onQr: () -> Unit) {
+private fun CountPlaceholder(modifier: Modifier) {
+    Box(modifier.size(width = 32.dp, height = 10.dp).clip(RoundedCornerShape(5.dp)).background(colors.ink3.copy(alpha = 0.35f)).clearAndSetSemantics {})
+}
+
+@Composable
+private fun AddressRow(r: AddressRowUi, hits: List<IntRange>?, balanceSlot: Boolean, onQr: () -> Unit) {
     val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
-    var copies by remember { mutableStateOf(0) }
+    var copies by remember { mutableIntStateOf(0) }
     LaunchedEffect(copies) { if (copies > 0) { delay(COPIED_MS); copied = false } }
     val clip = stringResource(R.string.send_address_btc)
     val copiedText = stringResource(R.string.receive_copied)
@@ -273,10 +290,14 @@ private fun AddressRow(r: AddressRowUi, hits: List<IntRange>?, onQr: () -> Unit)
                 Box(Modifier.weight(1f)) {
                     if (countText != null) {
                         Txt(countText, if (r.current) ADDRESS_LINE1.copy(fontWeight = FontWeight.Medium) else ADDRESS_LINE1, if (r.current) currentInk() else colors.ink2, Modifier.testTag(BtcAddressTags.count(r.index)).clearAndSetSemantics {}, maxLines = 1)
+                    } else if (r.loading) {
+                        CountPlaceholder(Modifier.testTag(BtcAddressTags.countLoading(r.index)))
                     }
                 }
                 if (balanceText != null) {
                     Txt(balanceText, ADDRESS_LINE1, if (r.spent) spentInk() else colors.ink2, Modifier.padding(start = 8.dp, end = BALANCE_END).testTag(BtcAddressTags.balance(r.index)).clearAndSetSemantics {}, maxLines = 1)
+                } else if (r.loading && balanceSlot) {
+                    CountPlaceholder(Modifier.padding(start = 8.dp, end = BALANCE_END).testTag(BtcAddressTags.balanceLoading(r.index)))
                 }
             }
             Spacer(Modifier.height(2.dp))

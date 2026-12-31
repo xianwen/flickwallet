@@ -26,7 +26,7 @@ object TxFee {
 
     private val FIT_VALUE_TRX: String get() = "999.99${NB}TRX (${UsdText.symbol}999.99)"
 
-    private val FIT_VALUE_BTC: String get() = "0.0000${NB}0000${NB}BTC (${UsdText.symbol}99.99)"
+    private val FIT_VALUE_BTC: String get() = "0.00${NB}000${NB}000${NB}BTC (${UsdText.symbol}99.99)"
 
     fun of(t: TxRow): Shown? {
         if (t.direction != Direction.OUT || t.error == TxRow.NOT_SENDER) return null

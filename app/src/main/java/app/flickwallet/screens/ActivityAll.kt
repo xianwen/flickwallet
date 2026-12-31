@@ -32,6 +32,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -114,6 +116,7 @@ import app.flickwallet.ui.colors
 import app.flickwallet.ui.AddressText
 import app.flickwallet.ui.shortAddress
 import app.flickwallet.model.spokenAmount
+import app.flickwallet.ui.AmountTxt
 
 import app.flickwallet.LocalPull
 import app.flickwallet.model.ActivityItem
@@ -429,8 +432,8 @@ private fun SearchRow(query: String, onQuery: (String) -> Unit, onBack: () -> Un
             onFocused()
         }
     }
-    var fieldW by remember { mutableStateOf(0) }
-    var textW by remember { mutableStateOf(0) }
+    var fieldW by remember { mutableIntStateOf(0) }
+    var textW by remember { mutableIntStateOf(0) }
     val fadePx = with(LocalDensity.current) { 24.dp.toPx() }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 8.dp, end = Shapes.gutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(Icons.Back, AppText(R.string.ui_back), onBack)
@@ -530,7 +533,7 @@ private fun NoMatch(searching: Boolean, onClear: () -> Unit) {
 private fun TopFade(on: Boolean) {
     val c = colors
     val density = LocalDensity.current
-    var top by remember { mutableStateOf(0f) }
+    var top by remember { mutableFloatStateOf(0f) }
     val end = with(density) { Shapes.gradientHeight.toPx() }
     Box(
         Modifier.fillMaxWidth().height(24.dp).onGloballyPositioned { top = it.boundsInRoot().top }
@@ -557,11 +560,12 @@ private fun threeLines(rows: List<RowUi>): Boolean {
     val conf = LocalConfiguration.current
     val resolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-    val widthPx = with(density) { (conf.screenWidthDp.dp - Shapes.gutter * 2 - 52.dp).roundToPx() }
+    val widthPx = with(density) { (windowWidthDp() - Shapes.gutter * 2 - 52.dp).roundToPx() }
     val gap = with(density) { 12.dp.roundToPx() }
     val c = colors
     val key = Triple(widthPx, density.fontScale, density.density)
-    val initial = ThreeLinesMemo.last?.takeIf { it.first == key }?.second ?: (density.fontScale >= 1.3f)
+    val memos = uiMemos()
+    val initial = memos.threeLines?.takeIf { it.first == key }?.second ?: (density.fontScale >= 1.3f)
     val answer by produceState(initial, rows, key) {
         value = withContext(Dispatchers.Default) {
             val measurer = androidx.compose.ui.text.TextMeasurer(resolver, density, layoutDirection, cacheSize = 0)
@@ -574,13 +578,9 @@ private fun threeLines(rows: List<RowUi>): Boolean {
                 top || bottom
             }
         }
-        ThreeLinesMemo.last = key to value
+        memos.threeLines = key to value
     }
     return answer
-}
-
-private object ThreeLinesMemo {
-    @Volatile var last: Pair<Triple<Int, Float, Float>, Boolean>? = null
 }
 
 private fun verbLine(r: RowUi, verbColor: Color, timeColor: Color): AnnotatedString = buildAnnotatedString {
@@ -685,14 +685,14 @@ internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -
             if (three) {
                 BasicText(verb, style = T.body, softWrap = false, maxLines = 1)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Txt(r.amount, T.body, amountColor, Modifier.weight(1f), strike = r.struck, maxLines = 1)
+                    AmountTxt(r.amount, T.body, amountColor, Modifier.weight(1f), strike = r.struck, maxLines = 1)
                     if (r.usd != null) Txt(r.usd, T.meta, c.ink2, Modifier.padding(start = 8.dp), maxLines = 1)
                 }
                 if (hasWho) whoLine(Modifier)
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
                     BasicText(verb, Modifier.weight(1f), style = T.body, softWrap = false, maxLines = 1)
-                    Txt(r.amount, T.body.copy(textAlign = TextAlign.End), amountColor, Modifier.padding(start = 12.dp), strike = r.struck, maxLines = 1)
+                    AmountTxt(r.amount, T.body.copy(textAlign = TextAlign.End), amountColor, Modifier.padding(start = 12.dp), strike = r.struck, maxLines = 1)
                 }
                 if (hasWho || r.usd != null) Row(verticalAlignment = Alignment.Bottom) {
                     if (hasWho) whoLine(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))

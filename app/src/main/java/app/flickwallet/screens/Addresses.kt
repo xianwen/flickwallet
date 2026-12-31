@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,7 +154,7 @@ private val COPIED_WASH = Brush.horizontalGradient(listOf(Color(0x125CC59F), Col
 private fun ReceiveRow(c: ChainAddress, coin: String = c.symbol, ring: Color = colors.page, onQr: () -> Unit) {
     val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
-    var copies by remember { mutableStateOf(0) }
+    var copies by remember { mutableIntStateOf(0) }
     LaunchedEffect(copies) { if (copies > 0) { delay(COPIED_MS); copied = false } }
     val copiedText = stringResource(R.string.receive_copied)
     val copySaid = stringResource(R.string.receive_copy_ending, c.clipLabel, c.address.takeLast(4))
@@ -312,7 +313,7 @@ internal fun AddressesPopover(addresses: Map<ChainKind, String?>, shapeH: Int, o
         )
     }
     Popup(popupPositionProvider = provider, onDismissRequest = onClose, properties = PopupProperties(focusable = true)) {
-        val screenW = LocalConfiguration.current.screenWidthDp.dp - Shapes.gutter * 2
+        val screenW = windowWidthDp() - Shapes.gutter * 2
         val width = if (LocalConfiguration.current.fontScale >= 1.5f) screenW else minOf(MENU_W, screenW)
         val outline = remember(caretX, above, density) { PopoverShape(caretX, with(density) { CARET_W.toPx() }, with(density) { CARET_H.toPx() }, with(density) { MENU_R.toPx() }, above) }
         Column(

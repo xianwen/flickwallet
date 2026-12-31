@@ -4,7 +4,7 @@ This page describes what the Flick Wallet code does to protect keys and data, wh
 contacts, and what it does not protect against. It covers the official release build
 (`app.flickwallet`). Every statement links to the source that implements it.
 
-Related: [OWASP MASVS self-assessment](owasp-masvs.md), [security policy](../../SECURITY.md).
+Related: [secure design and cryptography](security-design.md) (design principles, every algorithm and key length, weak algorithms), [OWASP MASVS self-assessment](owasp-masvs.md), [security policy](../../SECURITY.md).
 
 ## Overview
 
@@ -20,6 +20,20 @@ Related: [OWASP MASVS self-assessment](owasp-masvs.md), [security policy](../../
 - The app has no analytics, crash reporting or advertising SDK. Dependencies are checked against
   an allow-list at build time ([app/build.gradle.kts](../../app/build.gradle.kts), `checkDependencies`).
 - Release builds remove `android.util.Log` calls with R8 ([app/proguard-rules.pro](../../app/proguard-rules.pro)).
+- Every build keeps a diagnostic log in the app's private storage, which is excluded from backup:
+  sync and notification events and the last crash, at most 1 MiB of lines plus 32,000 characters
+  of crash text ([Diag.kt](../../data/src/main/java/app/flickwallet/data/diag/Diag.kt),
+  [Diagnostics.kt](../../app/src/main/java/app/flickwallet/diag/Diagnostics.kt)). The app never
+  sends it. Export logs in Settings copies it to Downloads/flick-wallet-log.txt, where it stays
+  until deleted, and opens the share sheet. Lines name wallets by number, shorten transaction
+  hashes to their first 6 and last 4 characters and name an error by its exception class only,
+  never its message. No call writes a key, phrase, PIN, address or amount. The last crash is the
+  exception's full stack trace, messages included. Each line also passes a pattern filter before it is written. The filter removes the
+  value after a sensitive name (`pin=`, `seed=`, `key=`, `balance=` and similar), runs of 6 or more
+  words of 3 to 8 letters, runs of 25 or more letters and digits, 16 or more hex digits, derivation
+  paths, 12 or more digits, decimal numbers and numbers with a coin unit. The crash stack trace
+  passes it as one text, so a value split across its lines is still caught. It cannot recognize a short number written without a label, such as a PIN or a
+  small amount in base units.
 
 ## Keys
 
@@ -114,8 +128,8 @@ the PIN.
 
 ## Permissions
 
-The merged manifest of the release APK declares 6 Android permissions and 1 permission it
-defines itself. Verified with `aapt2 dump xmltree` on the official v0.6.26 APK and on a release
+The merged manifest of the release APK declares 7 Android permissions and 1 permission it
+defines itself (`CAMERA` from FEAT-3; the rest as listed below). Verified with `aapt2 dump xmltree` on the official v0.6.26 APK and on a release
 build of v0.6.27; both lists are the same.
 
 | Permission | Declared by | Why |
@@ -125,11 +139,12 @@ build of v0.6.27; both lists are the same.
 | `USE_BIOMETRIC` | app | Fingerprint unlock |
 | `POST_NOTIFICATIONS` | app | Incoming transaction notifications; asked when turned on |
 | `HIDE_OVERLAY_WINDOWS` | app | Hide other apps' overlays on PIN pads |
+| `CAMERA` | app | Scan a recipient's QR code on Send; asked on the scan tap. Frames are decoded on the phone by ZXing and never stored or sent |
 | `RECEIVE_BOOT_COMPLETED` | app's `data` module ([data AndroidManifest.xml](../../data/src/main/AndroidManifest.xml)) | Keep a pending-send check scheduled across a reboot |
 | `app.flickwallet.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (defined, `signature`) | AndroidX Core library | Protects the app's own runtime broadcast receivers; only apps signed with the same key can hold it |
 
-No permission has a `maxSdkVersion`. The app asks for no location, contacts, camera, storage or
-phone permission.
+No permission has a `maxSdkVersion`. The app asks for no location, contacts, storage or phone
+permission. The camera is optional (`uses-feature android:required="false"`).
 
 Components in the merged manifest:
 
@@ -267,7 +282,7 @@ Electrum plain TCP follows the same private-address rule
 | Swapped or poisoned recipient address | Review shows the full recipient address. It warns, and needs a second tap, when an address has the same first 4 and last 4 characters as one of your own addresses, or as an address the sending account sent to before, but a different middle ([ReviewLookAlike.kt](../../app/src/main/java/app/flickwallet/screens/ReviewLookAlike.kt)). |
 | A malicious or faulty public server | Transactions are built and signed locally. A server can hide or misreport balances and history, or refuse to broadcast. It cannot sign or change a signed transaction. |
 | Network eavesdropping | Built-in servers use TLS with the system trust store. Plain HTTP only to private or loopback addresses. |
-| Leaking secrets through logs | Release builds strip `android.util.Log` calls; the Rust core does not log. |
+| Leaking secrets through logs | Release builds strip `android.util.Log` calls; the Rust core does not log. The on-device diagnostic log's lines get no keys, phrases, PINs, addresses or amounts from the code, and its last crash keeps exception messages. A pattern filter removes text shaped like those from both before anything is written; it cannot catch a short number without a label. The log leaves the phone only through Export logs, and the exported copy stays in Downloads until deleted ([Overview](#overview)). |
 
 ### What Flick does not defend against
 

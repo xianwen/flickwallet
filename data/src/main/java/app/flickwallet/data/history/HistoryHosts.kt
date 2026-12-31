@@ -4,7 +4,6 @@ import app.flickwallet.data.health.HostState
 import app.flickwallet.data.net.HostCaps
 import app.flickwallet.data.net.HostLimiter
 import app.flickwallet.data.rpc.Clock
-import app.flickwallet.data.rpc.Http
 import okhttp3.OkHttpClient
 import app.flickwallet.data.protocol.EthProfile
 
@@ -37,7 +36,7 @@ class HistoryHosts(val all: List<HistoryHost>) {
     fun hostStates(): List<HostState> = all.map { it.state() }
 
     companion object {
-        fun of(configs: List<HistoryHostConfig>, clock: Clock = Clock.System, http: OkHttpClient = Http.client) = HistoryHosts(
+        fun of(configs: List<HistoryHostConfig>, clock: Clock = Clock.System, http: OkHttpClient? = null) = HistoryHosts(
             configs.map { c -> HistoryHost(c.id, HistoryClient(c.url, http, clock = clock, gate = HostGate(clock, c.caps)), c.api) },
         )
 

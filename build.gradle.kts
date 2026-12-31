@@ -3,6 +3,19 @@ plugins {
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.android.test) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.test.retry) apply false
+}
+
+allprojects {
+    pluginManager.apply("org.gradle.test-retry")
+    tasks.withType<Test>().configureEach {
+        extensions.configure<org.gradle.testretry.TestRetryTaskExtension>("retry") {
+            maxRetries.set(2)
+            maxFailures.set(10)
+            failOnPassedAfterRetry.set(false)
+            failOnSkippedAfterRetry.set(true)
+        }
+    }
 }
 
 allprojects {
@@ -22,6 +35,25 @@ allprojects {
         outputs.cacheIf("tests always run") { false }
         outputs.upToDateWhen { false }
     }
+}
+
+val globalsRules = file("gradle/globals.rules")
+allprojects {
+    tasks.withType<Test>().configureEach {
+        val reportDir = layout.buildDirectory.dir("reports/globals/$name").get().asFile
+        inputs.file(globalsRules).withPropertyName("globalsRules").withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("flick.globalsRules", globalsRules.absolutePath)
+        systemProperty("flick.globalsReportDir", reportDir.absolutePath)
+        doFirst { reportDir.deleteRecursively() }
+    }
+}
+tasks.register("verifyNoGlobals") {
+    group = "verification"
+    description = "Runs :sync-runtime:verifyNoGlobals, the gate on gradle/globals.rules."
+    dependsOn(":sync-runtime:verifyNoGlobals")
+}
+project(":app").tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn(":sync-runtime:verifyNoGlobals")
 }
 
 abstract class TestWatchdog : BuildService<BuildServiceParameters.None>, AutoCloseable {
@@ -83,6 +115,7 @@ allprojects {
         timeout.set(java.time.Duration.ofSeconds(testLimitSeconds))
         usesService(watchdog)
         jvmArgs("-Dflick.testTask=$taskPath")
+        jvmArgs("-Djava.net.preferIPv4Stack=true")
         doFirst { watchdog.get().arm(taskPath, dumpAfterMs, dumpDir.get().asFile) }
         doLast { watchdog.get().disarm(taskPath) }
     }

@@ -1,6 +1,7 @@
 package app.flickwallet.sync
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -40,10 +41,11 @@ abstract class SessionDrain(
         suspend fun await() = finished.await()
     }
 
+    private val operations = CoroutineScope(io.coroutineContext + parent)
+
     suspend fun <T> operation(name: String, block: suspend () -> T): T {
-        val caller = currentCoroutineContext()
-        caller.ensureActive()
-        val task = CoroutineScope(caller + parent + kotlinx.coroutines.CoroutineName(name)).async {
+        currentCoroutineContext().ensureActive()
+        val task = operations.async(CoroutineName(name)) {
             lease(name, block)
         }
         return try { task.await() } finally { task.cancel() }

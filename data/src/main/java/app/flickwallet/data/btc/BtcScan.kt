@@ -1,6 +1,5 @@
 package app.flickwallet.data.btc
 
-
 data class BtcScanState(
     val version: Int = VERSION,
     val usedReceive: Set<Int> = emptySet(),
@@ -39,17 +38,30 @@ data class BtcScanState(
     }
 }
 
-data class BtcScanProgress(val chain: Int, val next: Int, val gap: Int, val usedReceive: Set<Int>, val usedChange: Set<Int>) {
-    fun encode(): String = "1;$chain;$next;$gap;${usedReceive.sorted().joinToString(",")};${usedChange.sorted().joinToString(",")}"
+data class BtcScanProgress(
+    val chain: Int,
+    val next: Int,
+    val gap: Int,
+    val usedReceive: Set<Int>,
+    val usedChange: Set<Int>,
+    val found: Map<Pair<Int, Int>, BtcAddressBalance> = emptyMap(),
+) {
+    fun encode(): String = "1;$chain;$next;$gap;${usedReceive.sorted().joinToString(",")};${usedChange.sorted().joinToString(",")}" +
+        if (found.isEmpty()) "" else ";" + found.entries.sortedWith(compareBy({ it.key.first }, { it.key.second }))
+            .joinToString(",") { (at, b) -> "${at.first}.${at.second}.${b.confirmedSat}.${b.mempoolSat}" }
 
     companion object {
         val START = BtcScanProgress(0, 0, 0, emptySet(), emptySet())
 
         fun decode(s: String?): BtcScanProgress? {
             val p = s?.split(";") ?: return null
-            if (p.size != 6 || p[0] != "1") return null
+            if ((p.size != 6 && p.size != 7) || p[0] != "1") return null
             fun set(x: String) = x.split(",").filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }.toSet()
-            return runCatching { BtcScanProgress(p[1].toInt(), p[2].toInt(), p[3].toInt(), set(p[4]), set(p[5])) }.getOrNull()
+            fun found(x: String) = x.split(",").filter { it.isNotEmpty() }.mapNotNull { e ->
+                val f = e.split(".")
+                if (f.size != 4) null else runCatching { (f[0].toInt() to f[1].toInt()) to BtcAddressBalance(f[2].toLong(), f[3].toLong()) }.getOrNull()
+            }.toMap()
+            return runCatching { BtcScanProgress(p[1].toInt(), p[2].toInt(), p[3].toInt(), set(p[4]), set(p[5]), if (p.size == 7) found(p[6]) else emptyMap()) }.getOrNull()
         }
     }
 }
@@ -60,13 +72,22 @@ fun interface BtcAddresses {
 
 class BtcScanner(private val indexer: BtcIndexer, private val addresses: BtcAddresses) {
 
-    private suspend fun walk(from: Int, used: MutableSet<Int>, change: Int = 1, gap0: Int = 0, step: (suspend (next: Int, gap: Int) -> Unit)? = null): Int {
+    private suspend fun walk(
+        from: Int,
+        used: MutableSet<Int>,
+        change: Int = 1,
+        gap0: Int = 0,
+        found: MutableMap<Pair<Int, Int>, BtcAddressBalance>? = null,
+        step: (suspend (next: Int, gap: Int) -> Unit)? = null,
+    ): Int {
         var gap = gap0
         var n = from
         while (gap < BtcScanState.GAP_LIMIT) {
-            if (indexer.txCount(addresses.at(change, n)) > 0) {
+            val s = indexer.scanStats(addresses.at(change, n))
+            if (s.txCount > 0) {
                 used += n
                 gap = 0
+                s.balance?.let { found?.put(change to n, it) }
             } else {
                 gap++
             }
@@ -78,14 +99,15 @@ class BtcScanner(private val indexer: BtcIndexer, private val addresses: BtcAddr
 
     suspend fun fullScan(nowMs: Long, from: BtcScanProgress = BtcScanProgress.START, save: (suspend (BtcScanProgress) -> Unit)? = null): BtcScanState {
         val receive = HashSet(from.usedReceive)
+        val found = HashMap(from.found)
         var p = from
         if (p.chain == 0) {
-            walk(p.next, receive, change = 0, gap0 = p.gap) { n, g -> save?.invoke(BtcScanProgress(0, n, g, receive.toSet(), emptySet())) }
-            p = BtcScanProgress(1, 0, 0, receive.toSet(), emptySet())
+            walk(p.next, receive, change = 0, gap0 = p.gap, found = found) { n, g -> save?.invoke(BtcScanProgress(0, n, g, receive.toSet(), emptySet(), found.toMap())) }
+            p = BtcScanProgress(1, 0, 0, receive.toSet(), emptySet(), found.toMap())
             save?.invoke(p)
         }
         val used = HashSet(p.usedChange)
-        walk(p.next, used, gap0 = p.gap) { n, g -> save?.invoke(BtcScanProgress(1, n, g, receive.toSet(), used.toSet())) }
+        walk(p.next, used, gap0 = p.gap, found = found) { n, g -> save?.invoke(BtcScanProgress(1, n, g, receive.toSet(), used.toSet(), found.toMap())) }
         val next = (used.maxOrNull() ?: -1) + 1
         return BtcScanState(BtcScanState.VERSION, receive, used, next, nowMs)
     }

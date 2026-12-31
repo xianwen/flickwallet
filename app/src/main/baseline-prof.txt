@@ -50055,7 +50055,7 @@ PLapp/flickwallet/data/store/WalletEntry;->getAccountIndex()Ljava/lang/Integer;
 PLapp/flickwallet/data/store/WalletEntry;->getAddress()Ljava/lang/String;
 PLapp/flickwallet/data/store/WalletEntry;->getId()J
 PLapp/flickwallet/data/store/WalletEntry;->getName()Ljava/lang/String;
-PLapp/flickwallet/data/store/WalletEntry;->getPhraseId()Ljava/lang/String;
+PLapp/flickwallet/data/store/WalletEntry;->getGroupAddress()Ljava/lang/String;
 PLapp/flickwallet/data/store/WalletRepository;-><clinit>()V
 PLapp/flickwallet/data/store/WalletRepository;-><init>(Lapp/flickwallet/data/store/Store;J)V
 PLapp/flickwallet/data/store/WalletRepository;->access$getPER_WALLET$cp()Ljava/util/Set;
@@ -50688,7 +50688,7 @@ PLapp/flickwallet/model/WalletInfo;->equals(Ljava/lang/Object;)Z
 PLapp/flickwallet/model/WalletInfo;->getAddress()Ljava/lang/String;
 PLapp/flickwallet/model/WalletInfo;->getId()J
 PLapp/flickwallet/model/WalletInfo;->getName()Ljava/lang/String;
-PLapp/flickwallet/model/WalletInfo;->getPhraseId()Ljava/lang/String;
+PLapp/flickwallet/model/WalletInfo;->getGroupAddress()Ljava/lang/String;
 Lapp/flickwallet/model/WalletSheet;
 HSPLapp/flickwallet/model/WalletSheet;-><clinit>()V
 HSPLapp/flickwallet/model/WalletSheet;-><init>()V

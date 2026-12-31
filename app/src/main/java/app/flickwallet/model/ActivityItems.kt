@@ -35,7 +35,7 @@ data class ActivityList(val rows: List<RowUi>, val hidden: List<RowUi>, val item
 object ActivityItems {
     val LIKELY_SPAM: String get() = AppText(R.string.activity_likely_spam)
 
-    fun label(count: Int) = AppText(R.string.activity_hidden_count, count)
+    fun label(count: Int) = if (count == 1) AppText(R.string.activity_hidden_one) else AppText(R.string.activity_hidden_count, count)
     fun said(count: Int) = if (count == 1) AppText(R.string.activity_hidden_one_said) else AppText(R.string.activity_hidden_many_said, count)
 
     fun hiddenRow(r: RowUi): RowUi = r.copy(who = LIKELY_SPAM, whoSaid = LIKELY_SPAM, address = null, ownName = null, received = false, spam = true)

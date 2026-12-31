@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="chip_count_spoken">%1$s. Showing saved amounts</string>
     <string name="chip_networks_spoken">%1$s. Showing saved %2$s amounts</string>
     <string name="chip_trying_again">%1$s. Trying again</string>
-    <string name="chip_networks_count">%1$d networks offline</string>
+    <string name="chip_networks_count" tools:ignore="PluralsCandidate">%1$d networks offline</string>
     <string name="chip_refreshing">Refreshing</string>
     <string name="chip_checked">Checked</string>
     <string name="chip_refresh">Refresh</string>
@@ -32,7 +32,7 @@
     <string name="history_empty">No activity yet.</string>
     <string name="home_pane">Home</string>
     <string name="home_found_one">1 more account found</string>
-    <string name="home_found_many">%1$d more accounts found</string>
+    <string name="home_found_many" tools:ignore="PluralsCandidate">%1$d more accounts found</string>
     <string name="home_removed">Removed %1$s</string>
     <string name="home_show">Show</string>
     <string name="home_enter_phrase">Enter phrase</string>
@@ -61,9 +61,10 @@
     <string name="time_12m">12 months</string>
     <string name="activity_title">Activity</string>
     <string name="activity_likely_spam">Likely spam</string>
-    <string name="activity_hidden_count">%1$d hidden</string>
+    <string name="activity_hidden_count" tools:ignore="PluralsCandidate">%1$d hidden</string>
+    <string name="activity_hidden_one">1 hidden</string>
     <string name="activity_hidden_one_said">1 hidden transaction</string>
-    <string name="activity_hidden_many_said">%1$d hidden transactions</string>
+    <string name="activity_hidden_many_said" tools:ignore="PluralsCandidate">%1$d hidden transactions</string>
     <string name="activity_all_assets">All assets</string>
     <string name="activity_asset">Asset</string>
     <string name="activity_time">Time</string>
@@ -99,9 +100,11 @@
     <string name="row_out_of_gas_fee">Out of gas. Fee charged.</string>
     <string name="row_final_in">Final in ~%1$d min</string>
     <string name="row_btc_conf_one">1 conf</string>
-    <string name="row_btc_confs">%1$d confs</string>
+    <string name="row_btc_confs" tools:ignore="PluralsCandidate">%1$d confs</string>
+    <string name="detail_sat_one">1 sat</string>
+    <string name="detail_sats">%1$s sats</string>
     <string name="row_data_output">Data output</string>
-    <string name="row_many_addresses">%1$d addresses</string>
+    <string name="row_many_addresses" tools:ignore="PluralsCandidate">%1$d addresses</string>
     <string name="status_final">Final</string>
     <string name="status_confirmed">Confirmed</string>
     <string name="detail_date">Date</string>
@@ -137,7 +140,7 @@
     <string name="detail_from_many">From %1$s addresses</string>
     <string name="detail_rejected_short">Rejected. Nothing sent.</string>
     <string name="detail_expired_short">Expired. Nothing sent.</string>
-    <string name="detail_failed_in_fee">Failed in %1$s. Fee charged.</string>
+    <string name="detail_failed_in_fee">Failed in block %1$s. Fee charged.</string>
     <string name="detail_failed_fee">Failed. Fee charged.</string>
     <string name="ui_address_ending">%1$s ending %2$s</string>
     <string name="auth_step_of">%1$d of %2$d</string>
@@ -170,7 +173,7 @@
     <string name="notmoved_row_superseded">Your newer send took its place</string>
     <string name="pin_update_failed">Couldn\'t update. Try again.</string>
     <string name="phrase_not_on_phone">This phrase is not for a wallet on this phone.</string>
-    <string name="pin_wrong_tries">%1$d wrong PIN tries</string>
+    <string name="pin_wrong_tries" tools:ignore="PluralsCandidate">%1$d wrong PIN tries</string>
     <string name="fee_not_known">Not known yet</string>
     <string name="fee_not_known_spoken">%1$s, not known yet</string>
     <string name="pending_no_answer">%1$s no answer yet</string>
@@ -188,4 +191,5 @@
     <string name="explorer_button">View on %1$s, opens your browser</string>
     <string name="ui_less_than">less than</string>
     <string name="row_since">since %1$s</string>
+    <string name="detail_address_clip">%1$s address</string>
 </resources>

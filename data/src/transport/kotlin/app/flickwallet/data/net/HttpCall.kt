@@ -53,7 +53,11 @@ class Reply internal constructor(val status: Int, val headers: Headers, val retr
     fun text(): String = body.readBytes().toString(Charsets.UTF_8)
 }
 
-class HttpCall(private val client: OkHttpClient = Http.client, private val now: () -> Long = Clock.System::nowMs) {
+class HttpCall(
+    private val client: OkHttpClient? = null,
+    private val now: () -> Long = Clock.System::nowMs,
+) {
+
     suspend fun <T> exchange(
         request: Request,
         timeoutMs: Long,
@@ -62,7 +66,7 @@ class HttpCall(private val client: OkHttpClient = Http.client, private val now: 
         retryFallbackMs: (Headers) -> Long? = { null },
         read: (Reply) -> T,
     ): T = suspendCancellableCoroutine { cont ->
-        val call = client.newCall(request)
+        val call = (client ?: Http.client).newCall(request)
         call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {

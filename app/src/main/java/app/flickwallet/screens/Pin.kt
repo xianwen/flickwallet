@@ -1,5 +1,7 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openImport
+import app.flickwallet.screens.secret.SecretProbe
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
 import app.flickwallet.model.AppText
@@ -66,6 +68,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -265,6 +268,7 @@ internal fun StepDots(step: Int, of: Int = 2) {
     }
 }
 
+@android.annotation.SuppressLint("ModifierParameter")
 @Composable
 private fun KeyCell(
     size: PadSize,
@@ -477,9 +481,10 @@ private fun rememberPadSize(): PadSize {
     val density = LocalDensity.current
     val top = WindowInsets.statusBars.getTop(density)
     val bottom = WindowInsets.navigationBars.getBottom(density)
+    val containerPx = LocalWindowInfo.current.containerSize.height
     val windowPx = remember(config) {
         runCatching { context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.height() }
-            .getOrNull()?.takeIf { it > 0 } ?: with(density) { config.screenHeightDp.dp.roundToPx() }
+            .getOrNull()?.takeIf { it > 0 } ?: containerPx
     }
     val available = (windowPx - top - bottom) / density.density
     return PadSize.of(available, config.fontScale)
@@ -781,13 +786,17 @@ internal fun PhraseEntry(
     onBack: () -> Unit,
     onSubmit: suspend (String) -> String?,
     link: Pair<String, () -> Unit>? = null,
+    secrets: app.flickwallet.nav.SecretScope = remember { app.flickwallet.nav.SecretScope() },
+    notice: String? = null,
 ) {
-    var field by remember { mutableStateOf(TextFieldValue("")) }
+    val field = secrets.draft
     var focused by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf(notice) }
     var busy by remember { mutableStateOf(false) }
+    DisposableEffect(secrets) { onDispose { secrets.clear() } }
     var pasted by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    SecretProbe.Live(field.text.isNotEmpty())
     val n = field.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
     val phraseLabel = stringResource(R.string.recovery_phrase)
     val counter = stringResource(if (n <= 12) R.string.phrase_count_of_12 else if (n <= 24) R.string.phrase_count_of_24 else R.string.phrase_count, n)
@@ -815,13 +824,14 @@ internal fun PhraseEntry(
             Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).fieldBox(focused, error != null, colors).padding(16.dp)) {
                 FlickTextField(
                     field,
-                    { field = it; error = null },
+                    { secrets.draft = it; error = null },
                     Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics {
                         contentDescription = phraseLabel
                         error?.let { error(it) }
                     },
                     textStyle = T.body.copy(color = colors.ink),
-                    visualTransformation = phraseMaskTransformation(),
+                    visualTransformation = if (busy) MaskAll else phraseMaskTransformation(),
+                    readOnly = busy,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
                         keyboardType = KeyboardType.Password, imeAction = ImeAction.Done,
@@ -834,7 +844,7 @@ internal fun PhraseEntry(
                 SecondaryButton(stringResource(R.string.action_paste), {
                     val cm = activity.getSystemService(ClipboardManager::class.java)
                     val text = cm.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString() ?: ""
-                    field = TextFieldValue(text, TextRange(text.length))
+                    secrets.draft = TextFieldValue(text, TextRange(text.length))
                     pasted = text
                 }, icon = Icons.Paste)
             }
@@ -894,7 +904,7 @@ internal fun SetPinRoute(nav: Nav, model: AppModel, purpose: Route.SetPinPurpose
             onDone = { pin ->
                 model.holdPin(pin)
                 PinHaptics.confirm(view)
-                nav.replaceTop(Route.Import())
+                nav.openImport(replace = true)
                 null
             },
         )
@@ -985,14 +995,17 @@ internal fun UpdateScreen(model: AppModel, activity: Activity) {
 
 @Composable
 internal fun RekeyScreen(nav: Nav, model: AppModel, activity: Activity) {
-    val scope = rememberCoroutineScope()
+    val secrets = nav.secrets ?: return
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val stranded by model.stranded.collectAsStateWithLifecycle()
+    val notice by model.importNotice.collectAsStateWithLifecycle()
     PhraseEntry(
         heading = wallet?.name?.let { stringResource(R.string.phrase_enter_named, it) } ?: PinText.PHRASE,
         activity = activity,
-        onBack = { nav.back() },
-        onSubmit = { text -> model.rekey(activity, text).also { if (it == null) nav.back() } },
-        link = if (stranded) PinText.USE_OLD to { scope.launch { if (model.useOldPin() == null) nav.back() }; Unit } else null,
+        onBack = { model.consumeImportNotice(); nav.back() },
+        onSubmit = { text -> model.submitRekey(nav, activity, text) },
+        link = if (stranded) PinText.USE_OLD to { model.useOldPinFromRekey(nav); Unit } else null,
+        secrets = secrets,
+        notice = notice,
     )
 }

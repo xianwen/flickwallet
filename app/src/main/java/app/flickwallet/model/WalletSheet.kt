@@ -1,5 +1,6 @@
 package app.flickwallet.model
 
+import androidx.core.content.edit
 import app.flickwallet.R
 import android.content.SharedPreferences
 import java.math.BigInteger
@@ -23,9 +24,10 @@ object ActiveWallet {
     fun previous(p: SharedPreferences): Long? = p.getLong(PREVIOUS, 0L).takeIf { it > 0 }
 
     fun write(p: SharedPreferences, active: Long, previous: Long?) {
-        p.edit().putLong(ACTIVE, active).apply {
+        p.edit {
+            putLong(ACTIVE, active)
             if (previous != null) putLong(PREVIOUS, previous) else remove(PREVIOUS)
-        }.apply()
+        }
     }
 }
 

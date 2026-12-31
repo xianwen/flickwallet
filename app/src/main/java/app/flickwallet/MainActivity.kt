@@ -1,5 +1,6 @@
 package app.flickwallet
 
+import app.flickwallet.nav.openImport
 import app.flickwallet.core.security.SecretWipe
 import android.os.Build
 import android.os.Bundle
@@ -54,7 +55,6 @@ import app.flickwallet.model.UnsentText
 import app.flickwallet.nav.NavHost
 import app.flickwallet.nav.rememberLast
 import app.flickwallet.nav.secureFlag
-import app.flickwallet.notify.TxNotifier
 import app.flickwallet.screens.ActivityScreen
 import app.flickwallet.screens.AssetScreen
 import app.flickwallet.screens.AssetsScreen
@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app.republishNames()
         window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
         val startup = app.startup(50)
         run {
             val old = StrictMode.allowThreadDiskReads()
@@ -109,7 +109,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         nav.onChange = { runOnUiThread { applySecure(nav, idle = false) } }
-        model.gate.beforePad = { applySecure(nav, idle = false, padComing = true) }
+        model.gate.beforePad = {
+            nav.guardOverlay()
+            applySecure(nav, idle = false, padComing = true)
+        }
         applySecure(nav, idle = nav.idle)
         setContent {
             FlickTheme {
@@ -118,7 +121,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) TxNotifier.tapOf(intent, this)?.let(model::openTap)
+        if (savedInstanceState == null) model.openTapIntent(intent)
         val view = window.decorView
         view.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
             var done = false
@@ -137,9 +140,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        val tap = TxNotifier.tapOf(intent, this)
-        if (BuildConfig.DEBUG) android.util.Log.d("FlickNotif", "onNewIntent action=${intent.action} tap=$tap")
-        tap?.let(model::openTap)
+        if (BuildConfig.DEBUG) android.util.Log.d("FlickNotif", "onNewIntent action=${intent.action}")
+        model.openTapIntent(intent)
     }
 
     override fun onResume() {
@@ -154,7 +156,7 @@ class MainActivity : ComponentActivity() {
 
     private fun applySecure(nav: Nav, idle: Boolean, padComing: Boolean = false) {
         val pinScreen = padComing || model.gate.pad.value != null || model.migrating.value || model.locked.value || nav.top is Route.SetPin
-        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(pinScreen)
+        window.setHideOverlayWindows(pinScreen)
         requestedOrientation = if (pinScreen) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (Build.VERSION.SDK_INT >= 34) window.decorView.setAccessibilityDataSensitive(if (pinScreen) android.view.View.ACCESSIBILITY_DATA_SENSITIVE_YES else android.view.View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
         when (secureFlag(nav, model.locked.value || padComing || model.gate.pad.value != null || model.migrating.value, DebugEndpoints.allowScreenshots, idle)) {
@@ -163,6 +165,31 @@ class MainActivity : ComponentActivity() {
             null -> Unit
         }
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(model.lockTimeout == LockTimeout.OFF)
+    }
+}
+
+internal fun followImport(nav: Nav, model: AppModel, step: app.flickwallet.model.WalletOnboarding.ImportStep?) {
+    val working = (nav.top as? Route.Work)?.kind == Route.WorkKind.IMPORT
+    when (step) {
+        app.flickwallet.model.WalletOnboarding.ImportStep.Confirm -> {
+            model.clearImportPastedClip()
+            if (working) nav.replaceTop(Route.ImportConfirm)
+        }
+        is app.flickwallet.model.WalletOnboarding.ImportStep.Opened -> if (model.takeImportOpened() != null) {
+            model.clearImportPastedClip()
+            nav.reset(Route.Home)
+        }
+        is app.flickwallet.model.WalletOnboarding.ImportStep.Failed -> if (working) {
+            model.consumeImportStep(step)
+            model.noteImportNotice(step.message)
+            nav.openImport(replace = true)
+        }
+        app.flickwallet.model.WalletOnboarding.ImportStep.Refused -> if (working) {
+            model.consumeImportStep(step)
+            model.noteImportNotice(app.flickwallet.model.AppText(R.string.import_refused))
+            nav.openImport(replace = true)
+        }
+        else -> Unit
     }
 }
 
@@ -181,13 +208,7 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
             onLockChange()
         }
         val importStep by model.importStep.collectAsStateWithLifecycle()
-        val importTop = (nav.top as? Route.Import)?.rekey == false
-        LaunchedEffect(importStep, importTop) {
-            if (!importTop && importStep is app.flickwallet.model.WalletOnboarding.ImportStep.Opened && model.takeImportOpened() != null) {
-                model.clearImportPastedClip()
-                nav.reset(Route.Home)
-            }
-        }
+        LaunchedEffect(importStep) { followImport(nav, model, importStep) }
         BackHandler(enabled = !locked && nav.stack.size > 1) { nav.back() }
         val migrating by model.migrating.collectAsStateWithLifecycle()
         if (migrating) {
@@ -208,6 +229,7 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 if (pad != null) androidx.compose.ui.Modifier.clearAndSetSemantics {} else androidx.compose.ui.Modifier,
             ),
         ) {
+        if (pad != null && nav.top.secrecy == app.flickwallet.nav.Secrecy.PHRASE_ENTRY) return@Box
         NavHost(nav, onIdle) { top ->
             val leaving = LocalLeaving.current
             when (top) {
@@ -215,8 +237,9 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 is Route.SetPin -> SetPinRoute(nav, model, top.purpose, this@MainActivity)
                 is Route.Backup -> BackupScreen(nav, model, top.end)
                 is Route.CheckPhrase -> CheckPhraseScreen(nav, model, top.end)
-                is Route.Import if top.rekey -> RekeyScreen(nav, model, this@MainActivity)
-                is Route.Import -> ImportScreen(nav, model, this@MainActivity)
+                Route.Rekey -> RekeyScreen(nav, model, this@MainActivity)
+                Route.Import -> ImportScreen(nav, model, this@MainActivity)
+                is Route.Work -> app.flickwallet.screens.WorkScreen(nav, model, top.kind)
                 Route.ImportConfirm -> ImportConfirmScreen(nav, model)
                 Route.Home -> HomeScreen(nav, model, startup?.snapshot, this@MainActivity)
                 Route.Receive if !model.keysMatch(model.activeId) -> KeysDifferScreen(nav, app.flickwallet.model.AppText(R.string.receive))

@@ -27,7 +27,7 @@ data class WalletInfo(
     val address: String,
     val id: Long = 1,
     val name: String = "Wallet 1",
-    val phraseId: String? = null,
+    val groupAddress: String? = null,
     val gen: Long = 0,
 )
 

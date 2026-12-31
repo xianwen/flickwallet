@@ -52,6 +52,7 @@ object RecipientText {
             t.any { it.code !in 0x21..0x7e } -> AppText(R.string.recipient_eth_hidden)
             !t.startsWith("0x") -> AppText(R.string.recipient_eth_not)
             hex.any { it !in '0'..'9' && it.lowercaseChar() !in 'a'..'f' } -> AppText(R.string.recipient_eth_hex)
+            hex.length == 1 -> AppText(R.string.recipient_eth_length_one)
             hex.length != 40 -> AppText(R.string.recipient_eth_length, hex.length)
             hex.all { it == '0' } -> AppText(R.string.recipient_eth_zero)
             reason == "invalid address" -> AppText(R.string.recipient_eth_unusable)

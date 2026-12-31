@@ -2,7 +2,7 @@ name: cargo-audit
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/v*', '!release/v*-*']
   pull_request:
   schedule:
     - cron: '41 5 * * *'

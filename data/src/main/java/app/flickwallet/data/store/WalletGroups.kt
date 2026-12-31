@@ -12,7 +12,7 @@ import app.flickwallet.data.btc.BtcScanState
 data class WalletGroup(
     val id: Long,
     val name: String,
-    val phraseId: String?,
+    val groupAddress: String?,
     val position: Long,
     val kind: String = KIND_PHRASE,
     val backupOwed: Boolean = false,
@@ -70,7 +70,7 @@ class WalletGroups(private val store: Store) {
         return store.write(setOf(Table.WALLET, Table.WALLET_GROUP)) { db -> group(db, hasVaultFile, numbers) }
     }
 
-    private class Row(val id: Long, val phraseId: String?, val groupId: Long?, val position: Long)
+    private class Row(val id: Long, val groupAddress: String?, val groupId: Long?, val position: Long)
 
     private fun group(db: SQLiteDatabase, hasVaultFile: (Long) -> Boolean, numbers: Map<Long, Int>): Boolean {
         val rows = db.rawQuery(
@@ -78,24 +78,24 @@ class WalletGroups(private val store: Store) {
             null,
         ).use { c -> buildList { while (c.moveToNext()) add(Row(c.getLong(0), if (c.isNull(1)) null else c.getString(1), if (c.isNull(2)) null else c.getLong(2), c.getLong(3))) } }
         val groups = readGroups(db).associateBy { it.id }.toMutableMap()
-        fun byPhrase(phraseId: String, except: Long? = null) = groups.values.firstOrNull { it.id != except && it.phraseId.equals(phraseId, ignoreCase = true) }
+        fun byPhrase(groupAddress: String, except: Long? = null) = groups.values.firstOrNull { it.id != except && it.groupAddress.equals(groupAddress, ignoreCase = true) }
         var changed = false
         val now = Clock.System.nowMs()
         for (r in rows) {
             val current = r.groupId?.let { groups[it] }
             if (current != null) {
-                if (current.phraseId != null || r.phraseId == null) continue
-                val target = byPhrase(r.phraseId, except = current.id)
+                if (current.groupAddress != null || r.groupAddress == null) continue
+                val target = byPhrase(r.groupAddress, except = current.id)
                 if (target == null) {
-                    db.update("wallet_group", ContentValues().apply { put("phrase_id", r.phraseId) }, "id = ${current.id}", null)
-                    groups[current.id] = current.copy(phraseId = r.phraseId)
+                    db.update("wallet_group", ContentValues().apply { put("phrase_id", r.groupAddress) }, "id = ${current.id}", null)
+                    groups[current.id] = current.copy(groupAddress = r.groupAddress)
                 } else {
                     moveAccount(db, r.id, current.id, target.id)
                 }
                 changed = true
                 continue
             }
-            val target = r.phraseId?.let { byPhrase(it) } ?: run {
+            val target = r.groupAddress?.let { byPhrase(it) } ?: run {
                 val stored = groups.values.map { it.stored }
                 val n = numbers[r.id]?.takeIf { WalletRules.isFree(WalletRules.NameKind.WALLET, it, stored) } ?: WalletRules.nextWalletN(stored)
                 val name = WalletRules.generatedText(WalletRules.NameKind.WALLET, n)
@@ -106,12 +106,12 @@ class WalletGroups(private val store: Store) {
                         put("kind", WalletGroup.KIND_PHRASE)
                         put("name", name)
                         put("name_n", n)
-                        if (r.phraseId != null) put("phrase_id", r.phraseId) else putNull("phrase_id")
+                        if (r.groupAddress != null) put("phrase_id", r.groupAddress) else putNull("phrase_id")
                         put("position", position)
                         put("created_at", now)
                     },
                 )
-                WalletGroup(id, name, r.phraseId, position, nameN = n).also { groups[id] = it }
+                WalletGroup(id, name, r.groupAddress, position, nameN = n).also { groups[id] = it }
             }
             db.update("wallets", ContentValues().apply { put("group_id", target.id) }, "id = ${r.id}", null)
             if (hasVaultFile(r.id)) db.insertWithOnConflict("vault", null, ContentValues().apply { put("id", r.id); put("group_id", target.id) }, SQLiteDatabase.CONFLICT_IGNORE)
@@ -401,7 +401,7 @@ class WalletGroups(private val store: Store) {
             val siblings = accounts.map { it.stored }
             val typed = name?.trim()?.takeIf { nameN == null && WalletRules.checkName(it, WalletRules.taken(WalletRules.NameKind.ACCOUNT, siblings)) == WalletRules.NameCheck.Ok }
             val n = if (typed != null) null else nameN?.takeIf { WalletRules.isFree(WalletRules.NameKind.ACCOUNT, it, siblings) } ?: WalletRules.poolAccountN(chosen, siblings)
-            val accountName = typed ?: WalletRules.generatedText(WalletRules.NameKind.ACCOUNT, n!!)
+            val rowName = typed ?: WalletRules.generatedText(WalletRules.NameKind.ACCOUNT, n!!)
             val position = atPosition ?: gapPosition(db, accounts, chosen)
                 ?: (db.rawQuery("SELECT MAX(COALESCE(position, id)) FROM wallets", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L } + 1)
                     .coerceAtLeast(newId)
@@ -412,9 +412,9 @@ class WalletGroups(private val store: Store) {
                     put("account_index", chosen)
                     putAll(cacheColumns(k.values))
                     put("created_at", nowMs)
-                    put("name", accountName)
+                    put("name", rowName)
                     if (n != null) put("name_n", n)
-                    if (group.phraseId != null) put("phrase_id", group.phraseId)
+                    if (group.groupAddress != null) put("phrase_id", group.groupAddress)
                     put("position", position)
                     put("group_id", groupId)
                 },
@@ -439,7 +439,7 @@ class WalletGroups(private val store: Store) {
                 SQLiteDatabase.CONFLICT_REPLACE,
             )
             val btc = k.getValue(ChainKind.BTC)
-            return WalletEntry(newId, accountName, address, chosen, group.phraseId, position, btc.pub, btc.address, groupId, nameN = n, gen = store.generation)
+            return WalletEntry(newId, rowName, address, chosen, group.groupAddress, position, btc.pub, btc.address, groupId, nameN = n, gen = store.generation)
     }
 
     private fun gapPosition(db: SQLiteDatabase, accounts: List<WalletEntry>, chosen: Int): Long? {
@@ -577,10 +577,10 @@ class WalletGroups(private val store: Store) {
                 while (c.moveToNext()) add(
                     WalletEntry(
                         id = c.getLong(0),
-                        name = if (c.isNull(1)) WalletRules.defaultAccountName(if (c.isNull(3)) null else c.getInt(3)) else c.getString(1),
+                        name = if (c.isNull(1)) WalletRules.defaultNumberedName(if (c.isNull(3)) null else c.getInt(3)) else c.getString(1),
                         address = if (c.isNull(2)) null else c.getString(2),
                         accountIndex = if (c.isNull(3)) null else c.getInt(3),
-                        phraseId = if (c.isNull(4)) null else c.getString(4),
+                        groupAddress = if (c.isNull(4)) null else c.getString(4),
                         position = if (c.isNull(5)) c.getLong(0) else c.getLong(5),
                         btcXpub = if (c.isNull(6)) null else c.getString(6),
                         btcAddress = if (c.isNull(7)) null else c.getString(7),
@@ -595,9 +595,9 @@ class WalletGroups(private val store: Store) {
         }
 
     private fun fundedOf(db: SQLiteDatabase, groupId: Long): Set<Int> {
-        val phraseId = db.rawQuery("SELECT phrase_id FROM wallet_group WHERE id = $groupId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+        val groupAddress = db.rawQuery("SELECT phrase_id FROM wallet_group WHERE id = $groupId", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
             ?: return emptySet()
-        return db.rawQuery("SELECT idx FROM phrase_scan WHERE phrase_id = ? COLLATE NOCASE", arrayOf(phraseId)).use { c -> buildSet { while (c.moveToNext()) add(c.getInt(0)) } }
+        return db.rawQuery("SELECT idx FROM phrase_scan WHERE phrase_id = ? COLLATE NOCASE", arrayOf(groupAddress)).use { c -> buildSet { while (c.moveToNext()) add(c.getInt(0)) } }
     }
 
     internal companion object {

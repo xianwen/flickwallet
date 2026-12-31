@@ -119,7 +119,7 @@ internal class ImportScan(
             }
             val missing = wanted.filter { it !in h && it !in a }
             if (missing.isEmpty()) {
-                g.phraseId?.let { p -> accounts.wallets.saveScan(p, funded) }
+                g.groupAddress?.let { p -> accounts.wallets.saveScan(p, funded) }
                 accounts.groups.markScanned(g.id)
                 notStored.remove(g.id)
             } else {

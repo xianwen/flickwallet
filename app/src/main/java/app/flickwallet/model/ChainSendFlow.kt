@@ -206,8 +206,8 @@ sealed class ChainSendFlow<P : SendPlan>(
                 Phase.Failed(SendText.failure(e))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                Phase.Failed(e.message ?: AppText(R.string.outcome_not_sent_dot))
+            } catch (_: Exception) {
+                Phase.Failed(SendText.STILL_SENDING)
             }
             refreshAfterSend()
         }

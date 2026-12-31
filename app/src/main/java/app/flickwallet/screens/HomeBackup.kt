@@ -1,5 +1,6 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openBackup
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
 import android.app.Activity
@@ -71,7 +72,7 @@ internal fun ReceiveReminderSheet(onBackUp: () -> Unit, onReceive: () -> Unit, o
 
 internal suspend fun beginBackup(nav: Nav, model: AppModel, activity: Activity, groupId: Long, end: Route.BackupEnd) {
     when (val r = model.startBackup(activity, groupId)) {
-        is PhraseReveal.Words -> nav.push(Route.Backup(end))
+        is PhraseReveal.Words -> nav.openBackup(end, r.words)
         is PhraseReveal.KeyChanged -> openKeyChanged(nav, model, r.walletId)
         else -> Unit
     }

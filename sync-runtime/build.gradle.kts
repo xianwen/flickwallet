@@ -152,3 +152,30 @@ tasks.test {
         systemProperty("role.${role.name}", role.output.classesDirs.asPath)
     }
 }
+
+val noGlobalsMain = files(
+    listOf(sourceSets.main.get(), proof, addressPolicy, transport, assembly, observation, input, handlers, installer, due, jobs, facts, time, values, protocol)
+        .map { it.output.classesDirs },
+    listOf(":app", ":data", ":core", ":ui").map { module ->
+        project(module).tasks.matching { it.name == "compileDebugKotlin" || it.name == "compileDebugJavaWithJavac" }
+    },
+)
+val noGlobalsKnown = files(project(":app").tasks.matching { it.name == "compileDebugUnitTestKotlin" })
+tasks.register<Test>("verifyNoGlobals") {
+    group = "verification"
+    description = "Fails on a mutable global of main code with no line in gradle/globals.rules, and on a stale line."
+    useJUnit()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter { includeTestsMatching("app.flickwallet.sync.NoGlobalsGateTest") }
+    inputs.files(noGlobalsMain).withPropertyName("noGlobalsMain").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(noGlobalsKnown).withPropertyName("noGlobalsKnown").withPathSensitivity(PathSensitivity.RELATIVE)
+    val mainDirs = noGlobalsMain
+    val knownDirs = noGlobalsKnown
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Dflick.noGlobals.main=${mainDirs.asPath}", "-Dflick.noGlobals.known=${knownDirs.asPath}")
+    })
+}
+tasks.test {
+    filter { excludeTestsMatching("app.flickwallet.sync.NoGlobalsGateTest") }
+}

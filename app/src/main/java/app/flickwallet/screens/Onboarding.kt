@@ -1,5 +1,8 @@
 package app.flickwallet.screens
 
+import app.flickwallet.nav.openImport
+import app.flickwallet.nav.openCheckPhrase
+import app.flickwallet.screens.secret.SecretProbe
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.model.AppText
 import android.app.Activity
@@ -85,7 +88,7 @@ fun WelcomeScreen(nav: Nav, model: AppModel, activity: Activity) {
                 }
             }, Modifier.fillMaxWidth())
             Gap(12.dp)
-            SecondaryButton(stringResource(R.string.welcome_import_existing), { nav.push(if (skipPin()) Route.Import() else Route.SetPin(Route.SetPinPurpose.IMPORT)) }, Modifier.fillMaxWidth())
+            SecondaryButton(stringResource(R.string.welcome_import_existing), { if (skipPin()) nav.openImport() else nav.push(Route.SetPin(Route.SetPinPurpose.IMPORT)) }, Modifier.fillMaxWidth())
         },
     ) {
         Spacer(Modifier.weight(1f))
@@ -102,6 +105,7 @@ fun WelcomeScreen(nav: Nav, model: AppModel, activity: Activity) {
 
 @Composable
 fun WordGrid(words: List<String>) {
+    SecretProbe.Live(words.isNotEmpty())
     val shown = PhraseMask.words(words)
     val oneColumn = LocalConfiguration.current.fontScale >= 1.5f
     val perRow = if (oneColumn) 1 else 2
@@ -125,8 +129,8 @@ fun WordGrid(words: List<String>) {
 
 @Composable
 fun BackupScreen(nav: Nav, model: AppModel, end: Route.BackupEnd) {
-    val b = model.backup
-    if (b == null) {
+    val words = nav.secrets?.words.orEmpty()
+    if (words.isEmpty()) {
         LaunchedEffect(Unit) { nav.popTo { it == Route.Home } }
         return
     }
@@ -136,14 +140,14 @@ fun BackupScreen(nav: Nav, model: AppModel, end: Route.BackupEnd) {
             model.dropBackup()
             nav.back()
         },
-        bottom = { PrimaryButton(stringResource(R.string.backup_wrote_it_down), { nav.push(Route.CheckPhrase(end)) }, Modifier.fillMaxWidth()) },
+        bottom = { PrimaryButton(stringResource(R.string.backup_wrote_it_down), { nav.openCheckPhrase(end) }, Modifier.fillMaxWidth()) },
     ) {
         Section {
             Heading(stringResource(R.string.recovery_phrase))
             Gap(12.dp)
             Txt(stringResource(R.string.backup_never_share), T.body, colors.ink2)
             Gap(20.dp)
-            WordGrid(b.words)
+            WordGrid(words)
         }
     }
 }
@@ -162,12 +166,12 @@ object PhraseTags {
 
 @Composable
 fun CheckPhraseScreen(nav: Nav, model: AppModel, end: Route.BackupEnd) {
-    val b = model.backup
-    if (b == null) {
+    val words = nav.secrets?.words.orEmpty()
+    if (words.isEmpty()) {
         LaunchedEffect(Unit) { nav.popTo { it == Route.Home } }
         return
     }
-    val words = b.words
+    SecretProbe.Live(words.isNotEmpty())
     val shown = PhraseMask.words(words)
     val positions = remember { PhraseCheck.positions(words.size) }
     var step by remember { mutableIntStateOf(0) }
@@ -175,7 +179,6 @@ fun CheckPhraseScreen(nav: Nav, model: AppModel, end: Route.BackupEnd) {
     val choices = remember(step) { PhraseCheck.choices(words, asked) }
     var wrong by remember(step) { mutableStateOf<Int?>(null) }
     var done by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     fun tap(idx: Int) {
         if (done) return
@@ -189,11 +192,9 @@ fun CheckPhraseScreen(nav: Nav, model: AppModel, end: Route.BackupEnd) {
             return
         }
         done = true
-        scope.launch {
-            model.finishBackup()
-            nav.popTo { it == Route.Home }
-            if (end == Route.BackupEnd.RECEIVE) nav.push(Route.Receive)
-        }
+        nav.popTo { it == Route.Home }
+        if (end == Route.BackupEnd.RECEIVE) nav.push(Route.Receive)
+        model.finishBackupAfterLeaving()
     }
 
     val wordN = stringResource(R.string.check_word, asked + 1)
@@ -246,7 +247,7 @@ fun CheckPhraseScreen(nav: Nav, model: AppModel, end: Route.BackupEnd) {
 internal fun phraseMaskTransformation(): androidx.compose.ui.text.input.VisualTransformation =
     if (!PhraseMask.active) androidx.compose.ui.text.input.VisualTransformation.None else MaskAll
 
-private object MaskAll : androidx.compose.ui.text.input.VisualTransformation {
+internal object MaskAll : androidx.compose.ui.text.input.VisualTransformation {
     override fun filter(text: androidx.compose.ui.text.AnnotatedString) = androidx.compose.ui.text.input.TransformedText(
         androidx.compose.ui.text.AnnotatedString(PhraseMask.bullets(text.text)),
         androidx.compose.ui.text.input.OffsetMapping.Identity,

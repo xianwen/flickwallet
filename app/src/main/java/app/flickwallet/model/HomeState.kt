@@ -1,6 +1,7 @@
 package app.flickwallet.model
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -231,7 +232,7 @@ internal class HomeState(
         prefs.getString(key, null)?.let { return it }
         val old = AssetDisplay.legacyKey(a) ?: return null
         val v = prefs.getString(old, null) ?: return null
-        prefs.edit().putString(key, v).remove(old).apply()
+        prefs.edit { putString(key, v); remove(old) }
         return v
     }
 
@@ -239,7 +240,7 @@ internal class HomeState(
         val token = asset.token
         _display.value = _display.value + (token to d)
         val key = AssetDisplay.key(token)
-        prefs.edit().putString(key, d.encode()).apply()
+        prefs.edit { putString(key, d.encode()) }
         scope.launch { runCatching { accounts.repo.putMeta(key, d.encode()) } }
     }
 

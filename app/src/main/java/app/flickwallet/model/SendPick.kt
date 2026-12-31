@@ -153,7 +153,7 @@ object SendPick {
 }
 
 class SendPicker(
-    private val network: Network,
+    val network: Network,
     val fixed: AssetId?,
     initialAsset: AssetId?,
     initialTo: String?,
@@ -200,6 +200,12 @@ class SendPicker(
         linkAmount = SendPick.linkAmount(t)
         apply(SendPick.linkAddress(t))
         trimmed = t != raw
+    }
+
+    fun scanned(address: String) {
+        trimmed = false
+        linkAmount = null
+        apply(address)
     }
 
     private fun apply(text: String, focus: Boolean = true) {

@@ -1,6 +1,7 @@
 package app.flickwallet.model
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import app.flickwallet.data.update.UpdateRules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -68,7 +69,7 @@ internal class UpdateCheck(
                     throw e
                 } catch (e: Exception) {
                     android.util.Log.w(TAG, "update: automatic check failed (${e.javaClass.simpleName})")
-                    prefs.edit().putLong(TRIED_AT, t).apply()
+                    prefs.edit { putLong(TRIED_AT, t) }
                     return@launch
                 }
                 answered(version, t)
@@ -105,13 +106,13 @@ internal class UpdateCheck(
     }
 
     private fun answered(version: String, at: Long) {
-        prefs.edit().putLong(CHECKED_AT, at).putString(LATEST, version).remove(TRIED_AT).apply()
+        prefs.edit { putLong(CHECKED_AT, at); putString(LATEST, version); remove(TRIED_AT) }
         publish()
     }
 
     fun dismiss() {
         val v = _state.value.banner ?: return
-        prefs.edit().putString(DISMISSED, v).apply()
+        prefs.edit { putString(DISMISSED, v) }
         _state.update { it.copy(banner = null) }
     }
 

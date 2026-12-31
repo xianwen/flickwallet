@@ -62,6 +62,7 @@
     <string name="activity_title">Atividade</string>
     <string name="activity_likely_spam">Provável spam</string>
     <string name="activity_hidden_count">%1$d ocultas</string>
+    <string name="activity_hidden_one">1 oculta</string>
     <string name="activity_hidden_one_said">1 transação oculta</string>
     <string name="activity_hidden_many_said">%1$d transações ocultas</string>
     <string name="activity_all_assets">Todos os ativos</string>
@@ -100,6 +101,8 @@
     <string name="row_final_in">Final em ~%1$d min</string>
     <string name="row_btc_conf_one">1 conf</string>
     <string name="row_btc_confs">%1$d confs</string>
+    <string name="detail_sat_one">1 sat</string>
+    <string name="detail_sats">%1$s sats</string>
     <string name="row_data_output">Saída de dados</string>
     <string name="row_many_addresses">%1$d endereços</string>
     <string name="status_final">Final</string>
@@ -137,7 +140,7 @@
     <string name="detail_from_many">De %1$s endereços</string>
     <string name="detail_rejected_short">Recusado. Nada foi enviado.</string>
     <string name="detail_expired_short">Expirado. Nada foi enviado.</string>
-    <string name="detail_failed_in_fee">Falhou em %1$s. Taxa cobrada.</string>
+    <string name="detail_failed_in_fee">Falhou no bloco %1$s. Taxa cobrada.</string>
     <string name="detail_failed_fee">Falhou. Taxa cobrada.</string>
     <string name="ui_address_ending">%1$s terminado em %2$s</string>
     <string name="auth_step_of">%1$d de %2$d</string>
@@ -188,4 +191,5 @@
     <string name="explorer_button">Ver no %1$s, abre seu navegador</string>
     <string name="ui_less_than">menos de</string>
     <string name="row_since">desde %1$s</string>
+    <string name="detail_address_clip">Endereço %1$s</string>
 </resources>

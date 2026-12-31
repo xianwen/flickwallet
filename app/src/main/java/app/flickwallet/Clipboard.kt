@@ -10,6 +10,7 @@ import app.flickwallet.data.format.Money
 object Clipboard {
     fun publicClip(label: String, value: String): ClipData = ClipData.newPlainText(label, value)
 
+    @android.annotation.SuppressLint("InlinedApi")
     fun secretClip(label: String, value: String): ClipData = ClipData.newPlainText(label, value).apply {
         description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
     }

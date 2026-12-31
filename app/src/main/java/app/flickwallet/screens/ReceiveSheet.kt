@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -217,7 +218,7 @@ private fun SheetActions(c: ChainAddress) {
     val view = LocalView.current
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
-    var copies by remember { mutableStateOf(0) }
+    var copies by remember { mutableIntStateOf(0) }
     val copiedText = stringResource(R.string.receive_copied)
     val copyText = stringResource(R.string.receive_copy_address)
     LaunchedEffect(copies) { if (copies > 0) { delay(COPIED_MS); copied = false } }

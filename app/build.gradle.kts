@@ -40,7 +40,6 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("boolean", "MAINNET", "true")
-        buildConfigField("boolean", "DIAGNOSTIC_LOGS", "false")
         testInstrumentationRunner = "app.flickwallet.FlickTestRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
         ndk { abiFilters += "arm64-v8a" }
@@ -78,7 +77,6 @@ android {
                 buildConfigField("boolean", "MAINNET", "false")
             }
             buildConfigField("boolean", "ALLOW_CLEARTEXT_ENDPOINTS", "true")
-            buildConfigField("boolean", "DIAGNOSTIC_LOGS", "true")
         }
         release {
             isMinifyEnabled = true
@@ -97,7 +95,6 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".internal"
             manifestPlaceholders["appLabel"] = "Flick Internal"
-            buildConfigField("boolean", "DIAGNOSTIC_LOGS", "true")
             signingConfig = signingConfigs.getByName(if (internalKeystore != null) "internal" else "debug")
             matchingFallbacks += "release"
         }
@@ -169,6 +166,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.zxing.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
@@ -196,7 +194,7 @@ dependencies {
 
 val hostLibDir = project(":core-rust").layout.buildDirectory.dir("rust/host")
 val appTestForks: Int = providers.gradleProperty("flick.appTestForks").orNull.let { raw ->
-    if (raw == null) 2 else raw.trim().toIntOrNull()?.takeIf { it > 0 }
+    if (raw == null) 6 else raw.trim().toIntOrNull()?.takeIf { it > 0 }
         ?: throw GradleException("-Pflick.appTestForks must be a positive integer, got '$raw'")
 }
 tasks.withType<Test>().configureEach {
@@ -207,6 +205,9 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Djna.library.path=${dir.get()}") })
     maxHeapSize = "2g"
     maxParallelForks = appTestForks
+    val tmp = layout.buildDirectory.dir("tmp/$name-jvm")
+    doFirst { tmp.get().asFile.mkdirs() }
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Djava.io.tmpdir=${tmp.get().asFile.absolutePath}") })
 }
 
 val dependencyAllowList = listOf(
@@ -224,6 +225,7 @@ val dependencyAllowList = listOf(
     "androidx.profileinstaller:profileinstaller",
     "com.squareup.okhttp3:okhttp(-android)?", "com.squareup.okio:okio(-jvm)?",
     "net.java.dev.jna:jna",
+    "com.google.zxing:core",
 )
 
 abstract class CheckDependencies : DefaultTask() {

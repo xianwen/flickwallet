@@ -33,6 +33,7 @@ import app.flickwallet.data.btc.BtcScanState
 import app.flickwallet.data.eth.ScannedAccount
 import app.flickwallet.data.store.WalletEntry
 import app.flickwallet.data.store.WalletRepository
+import app.flickwallet.data.store.ReplaceWatch
 internal class WalletOnboarding(
     private val accounts: AccountSession,
     private val auth: AuthGate,
@@ -51,6 +52,7 @@ internal class WalletOnboarding(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val activateImported: suspend (id: Long, gen: Long) -> Unit = activateNew,
     private val wipeAll: suspend (ownServers: Boolean) -> AppModel.RemoveResult = { AppModel.RemoveResult.NotRemoved },
+    private val retireReplaced: suspend (Long) -> Unit = {},
 ) {
 
     private val sync: SyncEngine get() = syncOf()
@@ -125,14 +127,19 @@ internal class WalletOnboarding(
         words
     }
 
+    @Volatile private var replaceWatch: Long? = null
+
     fun discardPending() {
+        replaceWatch = null
         pending.discard()
         importGen.incrementAndGet()
         _importPlan.value = null
         savedHalfId = null
     }
 
-    suspend fun importPhrase(phrase: String): AppModel.ImportResult = saveLock.withLock { importLocked(phrase) }
+    suspend fun importPhrase(phrase: String, replace: Long? = null): AppModel.ImportResult = saveLock.withLock {
+        importLocked(phrase).also { if (it == AppModel.ImportResult.Ok) replaceWatch = replace }
+    }
 
     private suspend fun importLocked(phrase: String): AppModel.ImportResult = withContext(Dispatchers.Default) {
         discardPending()
@@ -157,6 +164,7 @@ internal class WalletOnboarding(
     private fun duplicateOf(secret: WalletSecret): WalletEntry? {
         val id0 = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address
         return accounts._walletList.value.firstOrNull { e ->
+            if (e.watch) return@firstOrNull false
             e.groupAddress?.equals(id0, ignoreCase = true)
                 ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(secret, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
         }
@@ -168,7 +176,14 @@ internal class WalletOnboarding(
         } catch (_: CoreFailure) {
             return@withContext AppModel.PhraseState.Invalid
         }
-        secret.use { s -> duplicateOf(s)?.let { AppModel.PhraseState.Duplicate(it) } ?: AppModel.PhraseState.Valid }
+        secret.use { s -> duplicateOf(s)?.let { AppModel.PhraseState.Duplicate(it) } ?: watchedBy(s) ?: AppModel.PhraseState.Valid }
+    }
+
+    private fun watchedBy(secret: WalletSecret): AppModel.PhraseState.Watched? {
+        val id0 = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address
+        val e = accounts._walletList.value.firstOrNull { it.watch && it.target?.let { t -> t.chain == app.flickwallet.core.ChainKind.ETH && t.value.equals(id0, ignoreCase = true) } == true }
+            ?: return null
+        return AppModel.PhraseState.Watched(e, id0)
     }
 
     internal val holdsPendingPhrase: Boolean get() = pending.holds
@@ -186,6 +201,8 @@ internal class WalletOnboarding(
         pendingPin = pin.copyOf()
     }
 
+    fun pinForFirstSave(): ByteArray? = pendingPin?.copyOf() ?: if (DebugEndpoints.noAuthVault) KeyGate.TEST_PIN.toByteArray() else null
+
     fun dropPin() {
         pendingPin?.fill(0)
         pendingPin = null
@@ -193,7 +210,7 @@ internal class WalletOnboarding(
 
     private fun firstWallet(rows: List<WalletEntry>): Boolean {
         val view = accounts.wipe.view()
-        if (rows.any { it.address != null } || view.v1Ids().isNotEmpty()) return false
+        if (rows.any { it.saved } || view.v1Ids().isNotEmpty()) return false
         val pin = view.hasPin()
         val seeds = view.seedIds()
         if (!pin) seeds.filter { id -> rows.none { it.id == id } }.forEach(::discardSeed)
@@ -265,7 +282,7 @@ internal class WalletOnboarding(
                 savedHalfId = id
                 accounts.groupNames[id] = pendingN
                 pendingText?.let { accounts.groupTexts[id] = it } ?: accounts.groupTexts.remove(id)
-                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis(), name = firstName)
+                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis(), name = firstName, nameAuto = firstName != null)
                 AppModel.SaveResult.Ok
             }.also { r ->
                 if (r == AppModel.SaveResult.Ok && first) {
@@ -435,7 +452,7 @@ internal class WalletOnboarding(
     private enum class Check { CONFIRM, DIRECT, STALE }
 
     private suspend fun chainKeysOf(indexes: List<Int>): Map<Int, List<app.flickwallet.core.ChainKey>> = try {
-        pending.use { secret, _ -> FlickCore.chainKeys(secret, coreNetwork, indexes, app.flickwallet.core.NetworkOrder.DISPLAY) }?.groupBy { it.index }.orEmpty()
+        pending.use { secret, _ -> FlickCore.chainKeys(secret, coreNetwork, indexes, app.flickwallet.core.NetworkOrder.supported(coreNetwork)) }?.groupBy { it.index }.orEmpty()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -650,7 +667,7 @@ internal class WalletOnboarding(
             for (id in marked) {
                 if (id == keep || id == saving) continue
                 val row = all.firstOrNull { it.id == id }
-                if (id in recovered || row?.address != null) {
+                if (id in recovered || row?.saved == true) {
                     clearHalf(id)
                     continue
                 }
@@ -686,7 +703,8 @@ internal class WalletOnboarding(
 
     private suspend fun heldElsewhere(plan: ImportPlan): Boolean = withContext(Dispatchers.IO) {
         val mine = plan.accounts.map { it.address.lowercase() }.toSet()
-        accounts.wallets.all().any { w -> w.id != pendingId && w.address?.let { it.lowercase() in mine } == true }
+        val replaced = replaceWatch
+        accounts.wallets.all().any { w -> w.id != pendingId && w.id != replaced && w.address?.let { it.lowercase() in mine } == true }
     }
 
     private sealed interface Rest {
@@ -745,9 +763,13 @@ internal class WalletOnboarding(
         var failedSave = false
         val saved = pending.use { secret, _ ->
             val r = accounts.repoFor(pendingId)
-            try {
+            val watchId = replaceWatch
+            val replaced = try {
                 val a = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single()
-                r.saveWallet(0, a.address, null, System.currentTimeMillis(), groupAddress = a.address)
+                val now = System.currentTimeMillis()
+                val replaced = watchId?.let { w -> replaceStore(w, a.address, now) }
+                if (replaced == null || replaced == ReplaceWatch.Gone) r.saveWallet(0, a.address, null, now, groupAddress = a.address)
+                replaced
             } catch (_: android.database.sqlite.SQLiteConstraintException) {
                 cancelImport()
                 return@use false
@@ -758,6 +780,10 @@ internal class WalletOnboarding(
                 cancelImport()
                 failedSave = true
                 return@use null
+            }
+            if (replaced is ReplaceWatch.Replaced && watchId != null) {
+                runCatching { replaceHook?.invoke("stored") }
+                runCatching { retireReplaced(watchId) }
             }
             clearHalf(pendingId)
             keyFill.fillNew(pendingId, secret)
@@ -779,6 +805,11 @@ internal class WalletOnboarding(
             else -> First.STORED
         }
     }
+
+    private suspend fun replaceStore(watchId: Long, address: String, nowMs: Long): ReplaceWatch =
+        accounts.groups.replaceWatch(watchId, pendingId, address, nowMs) { app.flickwallet.core.security.KeyVault.exists(accounts.noBackupDir, it) }
+
+    @Volatile internal var replaceHook: (suspend (String) -> Unit)? = null
 
     @Volatile internal var limitDispatcher: CoroutineDispatcher? = null
 
@@ -823,7 +854,7 @@ internal class WalletOnboarding(
             true
         }
         if (accounts._walletList.value.isNotEmpty() || otherFiles || otherRows) {
-            val half = accounts.wallets.all().firstOrNull { it.id == pendingId && it.address == null }
+            val half = accounts.wallets.all().firstOrNull { it.id == pendingId && !it.saved }
             if (half != null && accounts.discardUnsaved(half.id, marked = true)) clearHalf(half.id)
             pendingId = 0
             return@withContext

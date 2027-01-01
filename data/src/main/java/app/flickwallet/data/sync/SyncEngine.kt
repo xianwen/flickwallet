@@ -397,7 +397,7 @@ class SyncEngine(
         }
         val fork = n + 1
         repo.dropHeadsAfter(n)
-        repo.revertFrom(fork, clock.nowMs())
+        repo.revertFrom(app.flickwallet.core.ChainKind.ETH, fork, clock.nowMs())
         riseHeld = true
         logBlocks += scanner.scan(wallets, head.number, logLane()).newLogs.map { b -> b + 1 }
         return true
@@ -592,7 +592,7 @@ class SyncEngine(
 
     fun stopPolling() = lifetime.stopPolling()
 
-    private suspend fun anyInFlight(): Boolean = wallets.any { w -> repoFor(w.id).watched().any { it.status.inFlight } }
+    private suspend fun anyInFlight(): Boolean = wallets.any { w -> repoFor(w.id).watched(app.flickwallet.core.ChainKind.ETH).any { it.status.inFlight } }
 
     suspend fun pollOnce() {
         if (wallets.isEmpty()) return

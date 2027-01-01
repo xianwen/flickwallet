@@ -28,6 +28,10 @@ object HistoryText {
 
     val LOADING: String get() = AppText(R.string.history_loading)
     val EMPTY: String get() = AppText(R.string.history_empty)
+    val LIMITED: String get() = AppText(R.string.bnb_partial)
+
+    fun mixedSlot(hasRows: Boolean?, chains: List<ChainVerdict>?): Slot =
+        slot(hasRows, chains?.filterNot { it.chain == app.flickwallet.core.ChainKind.BNB })
     val UNAVAILABLE: String get() = AppText(R.string.history_unavailable)
     val TRY_AGAIN: String get() = AppText(R.string.action_try_again)
 

@@ -93,7 +93,7 @@ object WalletTags {
 internal data class WalletBarPages(val name: Int, val indicator: Int)
 
 internal fun walletBarPages(position: Float, count: Int): WalletBarPages {
-    val displayed = kotlin.math.floor(position + 0.5f).toInt().coerceIn(0, count - 1)
+    val displayed = shownPage(position, count)
     return WalletBarPages(name = displayed, indicator = displayed)
 }
 
@@ -210,31 +210,6 @@ fun WalletBar(
         }
     }
 }
-
-@Composable
-internal fun WalletAccountName(wallet: String, account: String, walletStyle: androidx.compose.ui.text.TextStyle, accountStyle: androidx.compose.ui.text.TextStyle, big: Boolean, modifier: Modifier) {
-    androidx.compose.ui.layout.Layout(
-        contents = listOf(
-            { Txt(wallet, walletStyle, colors.ink2, maxLines = if (big) 2 else 1) },
-            { Txt(account, accountStyle, maxLines = if (big) 2 else 1) },
-        ),
-        modifier = modifier,
-    ) { (wm, am), c ->
-        val gap = 8.dp.roundToPx()
-        val avail = c.maxWidth
-        val loose = c.copy(minWidth = 0, minHeight = 0)
-        val reserve = minOf(wm.first().maxIntrinsicWidth(c.maxHeight), WALLET_NAME_RESERVE.roundToPx())
-        val a = am.first().measure(loose.copy(maxWidth = (avail - gap - reserve).coerceAtLeast(0)))
-        val w = wm.first().measure(loose.copy(maxWidth = (avail - gap - a.width).coerceAtLeast(0)))
-        val h = maxOf(a.height, w.height)
-        layout((w.width + gap + a.width).coerceAtMost(avail), h) {
-            w.place(0, (h - w.height) / 2)
-            a.place(w.width + gap, (h - a.height) / 2)
-        }
-    }
-}
-
-internal val WALLET_NAME_RESERVE = 56.dp
 
 internal val WALLET_NAME_MIN = 96.dp
 

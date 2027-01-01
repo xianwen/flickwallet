@@ -78,6 +78,8 @@ object HomeFormat {
     const val OLD_PRICE_MS = 2L * 3600 * 1000
 
     fun name(a: AssetId) = when (a) {
+        AssetId.BNB -> app.flickwallet.core.ChainKind.BNB_NAME
+        AssetId.BINANCE_PEG_USDT, AssetId.BINANCE_PEG_USDC -> a.symbol
         AssetId.ETH -> "Ethereum"
         AssetId.BTC -> "Bitcoin"
         AssetId.SOL, AssetId.USDC_SOL, AssetId.USDT_SOL, AssetId.TRX, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON -> a.symbol
@@ -87,7 +89,8 @@ object HomeFormat {
         AssetId.USDC_ETH, AssetId.USDT_ETH -> "Ethereum"
         AssetId.USDC_SOL, AssetId.USDT_SOL -> "Solana"
         AssetId.USDT_TRON -> "Tron"
-        AssetId.BTC, AssetId.ETH, AssetId.TRX, AssetId.SOL -> null
+        AssetId.BINANCE_PEG_USDT, AssetId.BINANCE_PEG_USDC -> app.flickwallet.core.ChainKind.BNB_NAME
+        AssetId.BNB, AssetId.BTC, AssetId.ETH, AssetId.TRX, AssetId.SOL -> null
     }
 
     fun fullName(a: AssetId, words: FormatWords = FormatWords.EN): String =
@@ -148,7 +151,7 @@ object HomeFormat {
             val allUnread = read.isEmpty()
             val usdValue = if (allUnread) null else Money.usdValue(spendable, a, answers)
             return AssetLine(
-                a, name(a), Money.amountWithUnit(spendable, a), pending { Money.amount(it, a) }, if (showUsd && usdValue != null) Money.usd(usdValue, usdSymbol) else "", spendable,
+                a, name(a), Money.amount(spendable, a) + Money.NBSP + a.ticker, pending { Money.amount(it, a) }, if (showUsd && usdValue != null) Money.usd(usdValue, usdSymbol) else "", spendable,
                 pending { Money.detailWithUnit(it, a) },
                 unread = allUnread, priced = showUsd, readFailed = members.any { it in readFailed }, usdValue = usdValue.takeIf { showUsd },
                 busy = sending.signum() > 0 || unseen.signum() > 0 || incoming.signum() > 0, sending = sending.signum() > 0 || unseen.signum() > 0,
@@ -162,10 +165,10 @@ object HomeFormat {
         }
         val values = rows.map { it.usdValue }
         val loading = balances.isEmpty()
-        val eth = rows.first { it.asset == AssetId.ETH }
+        val eth = rows.firstOrNull { it.asset == AssetId.ETH }
         return HomeView(
-            total = if (showUsd) Money.usdTotal(values, usdSymbol) else eth.amount,
-            totalLabel = if (showUsd) words.total else words.ether,
+            total = if (showUsd) Money.usdTotal(values, usdSymbol) else (eth ?: rows.first()).amount,
+            totalLabel = if (showUsd || eth == null) words.total else words.ether,
             rows = rows,
             loading = loading,
             allZero = !loading && rows.all { it.spendable.signum() == 0 } && flight.isEmpty(),

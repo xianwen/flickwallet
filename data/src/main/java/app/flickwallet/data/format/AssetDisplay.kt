@@ -23,10 +23,10 @@ data class AssetDisplay(val show: Show, val dollarMain: Boolean = true) {
 
     fun detail(line: AssetLine, usdSymbol: String = Money.USD): Value {
         val usd = if (line.usd.isEmpty()) line.usd else when (line.asset) {
-            AssetId.SOL, AssetId.ETH, AssetId.TRX -> line.usd
-            AssetId.BTC, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.USDT_SOL, AssetId.USDC_SOL -> line.usdValue?.let { Money.usdDetail(it, stable(line.asset), usdSymbol) } ?: line.usd
+            AssetId.SOL, AssetId.BNB, AssetId.ETH, AssetId.TRX -> line.usd
+            AssetId.BTC, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.USDT_SOL, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL -> line.usdValue?.let { Money.usdDetail(it, stable(line.asset), usdSymbol) } ?: line.usd
         }
-        return value(line.copy(amount = Money.detailWithUnit(line.spendable, line.asset), usd = usd))
+        return value(line.copy(amount = Money.detail(line.spendable, line.asset) + Money.NBSP + line.asset.ticker, usd = usd))
     }
 
     fun next(): AssetDisplay = CYCLE[(CYCLE.indexOf(this) + 1) % CYCLE.size]

@@ -62,10 +62,8 @@ import app.flickwallet.data.store.AssetSort
 import app.flickwallet.ui.CoinIcon
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
-import app.flickwallet.ui.LocalCoinRing
 import app.flickwallet.ui.LocalInCard
 import app.flickwallet.ui.homeCard
-import app.flickwallet.ui.homeCardSolid
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
@@ -95,10 +93,10 @@ object AssetTags {
 }
 
 @Composable
-fun AssetsHeader(showZero: Boolean? = null, onToggle: () -> Unit = {}) {
+fun AssetsHeader(showZero: Boolean? = null, title: String? = AppText(R.string.settings_assets), onToggle: () -> Unit = {}) {
     Box(Modifier.fillMaxWidth().height(SECTION_SLOT).padding(horizontal = Shapes.homeAxis).testTag(AssetTags.HEADER)) {
-        Txt(
-            AppText(R.string.settings_assets), T.group, colors.ink2,
+        if (title != null) Txt(
+            title, T.group, colors.ink2,
             Modifier.layout { m, c ->
                 val p = m.measure(androidx.compose.ui.unit.Constraints(minWidth = c.maxWidth, maxWidth = c.maxWidth))
                 val base = p[androidx.compose.ui.layout.FirstBaseline].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: p.height
@@ -157,7 +155,7 @@ internal val HOME_CARD_PAD_V = 4.dp
 
 @Composable
 internal fun HomeCard(tag: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(LocalInCard provides true, LocalCoinRing provides colors.homeCardSolid) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalInCard provides true) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Shapes.homeCardInset).testTag(tag)
                 .clip(RoundedCornerShape(Shapes.card)).background(colors.homeCard).padding(vertical = HOME_CARD_PAD_V),
@@ -218,22 +216,30 @@ internal fun SortDropdown(mode: AssetSort.Mode, onPick: (AssetSort.Mode) -> Unit
 }
 
 enum class RowFace {
-    ASSET, TOKEN, NETWORK;
+    ASSET, TOKEN, NETWORK, SYMBOL, CHAIN;
 
     fun coin(a: AssetId): String = if (this == TOKEN) HomeFormat.token(a) else HomeFormat.coin(a)
 
     fun name(a: AssetId): String = when (this) {
         NETWORK -> HomeFormat.network(a) ?: HomeFormat.name(a)
-        ASSET, TOKEN -> HomeFormat.name(a)
+        SYMBOL -> a.symbol
+        ASSET, TOKEN, CHAIN -> HomeFormat.name(a)
     }
 
     fun network(a: AssetId): String? = if (this == ASSET) HomeFormat.network(a) else null
 
     fun said(a: AssetId): String = if (this == TOKEN) HomeFormat.name(a) else HomeFormat.fullName(a, app.flickwallet.model.AppFormatWords.current)
+
+    companion object {
+        fun home(watch: Boolean) = if (watch) CHAIN else TOKEN
+
+        fun own(a: AssetId, chain: app.flickwallet.core.ChainKind?): AssetId =
+            chain?.let { c -> AssetId.entries.firstOrNull { it.token == a.token && it.chain == c } } ?: a
+    }
 }
 
 @Composable
-fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASSET, enabled: Boolean = true, onClick: (() -> Unit)?) {
+fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASSET, enabled: Boolean = true, sub: String? = null, onClick: (() -> Unit)?) {
     val stack = LocalConfiguration.current.fontScale >= 1.5f
     val v = display.value(line)
     val note = line.inFlight.removePrefix(", ")
@@ -241,6 +247,7 @@ fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASS
     val network = face.network(line.asset)
     val said = buildString {
         append(face.said(line.asset)).append(", ")
+        sub?.let { append(it).append(", ") }
         append(spokenValue(v))
         if (note.isNotEmpty()) append(". ").append(spokenAmount(note))
     }
@@ -261,6 +268,7 @@ fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASS
         if (stack) {
             Column(Modifier.weight(1f)) {
                 AssetName(name, network)
+                sub?.let { Txt(it, T.uiRegular, colors.ink2) }
                 if (note.isNotEmpty()) Txt(note, T.meta, colors.warn)
                 Value(v, TextAlign.Start, home = true)
             }
@@ -270,6 +278,7 @@ fun AssetRow(line: AssetLine, display: AssetDisplay, face: RowFace = RowFace.ASS
                 name = {
                     Column {
                         AssetName(name, network)
+                        sub?.let { Txt(it, T.uiRegular, colors.ink2) }
                         if (note.isNotEmpty()) Txt(note, T.meta, colors.warn)
                     }
                 },
@@ -327,8 +336,8 @@ internal fun Value(v: AssetDisplay.Value, align: TextAlign, dim: Boolean = false
         val quiet = home && (v.mainMuted || zeroAmount(v.main))
         val mainInk = when { disabled -> colors.ink3; v.mainMuted || dim || quiet -> colors.ink2; else -> colors.ink }
         val mainStyle = if (home && !quiet) T.bodyMedium else T.body
-        Txt(v.main, mainStyle.copy(textAlign = align), mainInk, modifier = m, maxLines = 1)
-        v.sub?.let { Txt(it, T.meta.copy(textAlign = align), if (disabled) colors.ink3 else colors.ink2, modifier = m, maxLines = 1) }
+        Txt(v.main, mainStyle.copy(textAlign = align, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr), mainInk, modifier = m, maxLines = 1)
+        v.sub?.let { Txt(it, T.meta.copy(textAlign = align, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr), if (disabled) colors.ink3 else colors.ink2, modifier = m, maxLines = 1) }
     }
 }
 

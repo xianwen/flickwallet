@@ -44,14 +44,12 @@ import app.flickwallet.model.RowUi
 import app.flickwallet.ui.AddressForm
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
-import app.flickwallet.ui.LocalCoinRing
 import app.flickwallet.ui.LocalInCard
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.homeCard
-import app.flickwallet.ui.homeCardSolid
 
 internal object AssetCards {
     sealed interface Piece {
@@ -133,7 +131,7 @@ fun LazyListScope.assetActivityItems(
 internal fun CardRow(top: Boolean, bottom: Boolean, content: @Composable () -> Unit) {
     val r = Shapes.card
     val shape = RoundedCornerShape(topStart = if (top) r else 0.dp, topEnd = if (top) r else 0.dp, bottomStart = if (bottom) r else 0.dp, bottomEnd = if (bottom) r else 0.dp)
-    CompositionLocalProvider(LocalInCard provides true, LocalCoinRing provides colors.homeCardSolid) {
+    CompositionLocalProvider(LocalInCard provides true) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Shapes.homeCardInset).testTag(AssetHistoryTags.CARD)
                 .clip(shape).background(colors.homeCard)

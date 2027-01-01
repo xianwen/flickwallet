@@ -35,6 +35,8 @@ import app.flickwallet.FlickApp
 import app.flickwallet.Startup
 import app.flickwallet.auth.Auth
 import app.flickwallet.core.FlickCore
+import app.flickwallet.core.WalletNaming
+import app.flickwallet.data.store.WatchAdd
 import app.flickwallet.core.Network
 import app.flickwallet.core.WalletSecret
 import app.flickwallet.core.security.KeyVault
@@ -85,6 +87,8 @@ import app.flickwallet.data.store.WalletEntry
 import app.flickwallet.data.store.WalletGroup
 import app.flickwallet.data.store.WalletGroups
 import app.flickwallet.data.store.Wallets
+import app.flickwallet.data.sync.BnbChainSync
+import app.flickwallet.data.sync.BnbSession
 import app.flickwallet.data.sync.BtcChainSync
 import app.flickwallet.data.sync.SyncJobs
 import app.flickwallet.installation.ScreenInput
@@ -133,7 +137,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         TxNotifier(
             app,
             store = { store },
-            walletName = { id -> accounts._walletList.value.firstOrNull { it.id == id }?.name },
+            walletName = { id -> namesNow().of(id) },
             screen = ::noticeScreen,
             onConfirmed = ::confirmedArrived,
             progressHead = { chain -> when (chain) {
@@ -205,6 +209,16 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         auth.gateOf = { g }
         accounts.wipeKeys = { g.destroyAll() }
     }
+    private val bnbSession = lazy {
+        BnbSession(coreNetwork, accounts::repoFor, engineClock, DebugEndpoints.bnbEndpoints(BnbSession.defaults))
+    }
+    internal val bnb by bnbSession
+    private val bnbMade = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val bnbSyncLazy = lazy {
+        BnbChainSync(bnb, { accounts.wallets.list() }, scope, engineClock, ReadSeat.of(database.value))
+    }
+    private val bnbSync get() = bnbSyncLazy.value
+    private val bnbReads by lazy { readsWhenMade(bnbMade, scope) { bnbSync.reads } }
     internal val solw = SolanaWiring(scope, database, accounts, coreNetwork, { engineClock })
     val solanaAddresses get() = solw.addresses
     private val tronw: TronWiring = TronWiring(scope, database, accounts, coreNetwork, { engineClock })
@@ -283,13 +297,18 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
                     made = { solw.syncStarted },
                     wanted = { solw.hasKeys },
                 ),
-            ),
+            ).apply {
+                if (coreNetwork == Network.MAINNET) put(ChainKind.BNB, ChainRegistry.Entry(lazy {
+                    val sync = bnbSync.also { bnbMade.value = true }
+                    ChainRuntime(ChainKind.BNB, sync, keys(ChainKind.BNB))
+                }))
+            },
         )
     }
     private val pool: AccountPool = AccountPool(accounts, auth, { liveSync.sync }, hist, { id, gen -> activateNew(id, gen) }, keyFill)
     private val keys: WalletKeys = WalletKeys(scope, accounts, auth, pool, coreNetwork)
     private val hostHealth = HostHealthHub(scope, engineClock, { registry.value.kinds }, ::serverGroup, ::probe, device._foreground, device._online)
-    private val homeState: HomeState = HomeState(scope, net, { prefs }, { store }, accounts, checked, market, liveSync, hist, device, btcw, tronw, solw, keys, hostHealth)
+    private val homeState: HomeState = HomeState(scope, net, { prefs }, { store }, accounts, checked, market, liveSync, hist, device, btcw, tronw, solw, keys, hostHealth, bnbReads)
     private val rows: ActivityRows = ActivityRows(scope, net, accounts, checked, market, liveSync, btcw, tronw, solw, homeState)
     private val sends: SendSessions = SendSessions(this, scope, accounts, liveSync)
     private val onboarding: WalletOnboarding = WalletOnboarding(
@@ -299,6 +318,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         scope = scope,
         activateImported = { id, gen -> activateNew(id, gen, unlock = false) },
         wipeAll = { ownServers -> removal.wipeEverything(ownServers) },
+        retireReplaced = { id -> removal.forgetReplaced(id) },
     )
     private val removal: AccountRemoval = AccountRemoval(app, { prefs }, { store }, accounts, liveSync, btcw, { registry.value }, hist, homeState, rows, checked, sends, { notifier }, { endpoints }, {}, { e, previous -> setActive(e, previous) }, { g -> importScan.noteRemoval(g) })
 
@@ -461,7 +481,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
             val list = kotlinx.coroutines.withTimeoutOrNull(10_000) {
                 accounts._walletList.first { l: List<WalletEntry> -> l.isNotEmpty() }.also { accounts._wallet.first { it != null } }
             } ?: return@launch log("no wallet list in 10 s")
-            if (list.none { it.id == tap.walletId && it.address != null }) return@launch log("wallet gone")
+            if (list.none { it.id == tap.walletId && it.saved }) return@launch log("wallet gone")
             val rowThere = tap.rowId >= 0 && store.hasTransaction(tap.walletId, tap.rowId)
             withContext(Dispatchers.Main) {
                 runCatching { if (tap.rowId >= 0) notifier.opened(tap.walletId, tap.notificationId) else notifier.clearWallet(tap.walletId) }
@@ -551,7 +571,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     private suspend fun startReadFoundNoWallet(): Boolean = withContext(Dispatchers.IO) {
         try {
-            accounts.wallets.all().none { it.address != null }
+            accounts.wallets.all().none { it.saved }
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (e: Exception) {
@@ -674,7 +694,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     val refreshEnds: StateFlow<RefreshStates.End?> get() = liveSync.refreshEnds
     val wsEndpoint: StateFlow<String?> get() = liveSync.wsEndpoint
     internal fun sendService(account: WalletInfo) =
-        liveSync.sync.sendService(repoFor(account.id, account.address), account.address)
+        liveSync.sync.sendService(repoFor(account.id, account.address), checkNotNull(account.address) { "no Ethereum address" })
     internal fun replaceEthEndpoints(list: List<EndpointConfig>) =
         liveSync.sync.replaceEndpoints(list)
     private val gestures = object : ScreenInput() {
@@ -691,7 +711,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         val selected = wallet.collectAsStateWithLifecycle().value
         val hidden = locked.collectAsStateWithLifecycle().value
         val action = androidx.compose.runtime.remember(this, selected?.id, selected?.address, hidden) {
-            if (hidden || selected == null) null else gestures.bind(selected.id, selected.address)
+            if (hidden || selected == null) null else gestures.bind(selected.id, selected.address.orEmpty())
         }
         androidx.compose.runtime.DisposableEffect(action) { onDispose { action?.dispose() } }
         androidx.compose.runtime.CompositionLocalProvider(LocalPull provides (action ?: {})) {
@@ -715,7 +735,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     fun readListedWallets() {
         if (!liveSync.liveStarted) return
-        val ids = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && !it.hidden }.map { it.id }
+        val ids = accounts._walletList.value.filter { it.saved && it.id !in accounts.removedIds && !it.hidden }.map { it.id }
         scope.launch {
             for (id in ids) {
                 runCatching { chains.refresh(id, manual = false) }
@@ -728,7 +748,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     suspend fun pendingCheck(): Boolean = drain.operation("pending") { liveSync.pendingCheck() }
     suspend fun syncRound() = drain.operation("sync") { liveSync.syncRound() }
-    suspend fun finalityEvidence(id: Long, address: String) = drain.operation("finality") { liveSync.finalityEvidence(id, address) }
+    suspend fun finalityEvidence(id: Long, address: String?) = drain.operation("finality") { address?.let { liveSync.finalityEvidence(id, it) } }
     val head: StateFlow<Long?> get() = liveSync.head
 
     val history: StateFlow<HistoryBackfill.State?> get() = hist.history
@@ -747,7 +767,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     val activeSnapshot: StateFlow<UiSnapshot?> get() = homeState.activeSnapshot
     val home: StateFlow<HomeUi?> get() = homeState.home
-    fun homeOf(id: Long, address: String, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> = homeState.homeOf(id, address, gen)
+    fun homeOf(id: Long, address: String?, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> = homeState.homeOf(id, address, gen)
     fun cachedHome(id: Long, gen: Long): HomeUi? = homeState.cachedHome(id, gen)
     internal fun snapshotOf(h: HomeUi): UiSnapshot = homeState.snapshotOf(h)
     val display: StateFlow<Map<AssetId, AssetDisplay>> get() = homeState.display
@@ -764,9 +784,14 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     val groupsNow: StateFlow<List<WalletGroup>> get() = homeState.groupsNow
 
-    fun accountLabel(id: Long): String? = accounts._walletList.value.firstOrNull { it.id == id }?.let { WalletLabels.withWallet(it, homeState.groupsNow.value) }
+    val accountNames: StateFlow<AccountNames.Names> by lazy {
+        kotlinx.coroutines.flow.combine(accounts.walletList, accounts.walletGroups) { l, g -> AccountNames.Names(l, g) }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, namesNow())
+    }
 
-    fun recentOf(id: Long, address: String): kotlinx.coroutines.flow.Flow<List<RowUi>> = rows.recentOf(id, address)
+    fun namesNow(): AccountNames.Names = AccountNames.Names(accounts._walletList.value, accounts.walletGroups.value)
+
+    fun recentOf(id: Long, address: String?): kotlinx.coroutines.flow.Flow<List<RowUi>> = rows.recentOf(id, address)
     val amountUsd: StateFlow<AmountUsd.Inputs> get() = rows.amountUsd
     val rowPrices: kotlinx.coroutines.flow.Flow<AmountUsd.Inputs> get() = rows.rowUsd
     val savedPrices: StateFlow<AmountUsd.Inputs?> get() = rows.savedUsd
@@ -851,6 +876,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         when (kind) {
             ChainKind.BTC -> probeBtcServers()
             ChainKind.ETH -> probeEthServers()
+            ChainKind.BNB -> drain.operation("bnb-probe") { bnb.probe() }
             ChainKind.TRON -> probeTronServers(solana = false)
             ChainKind.SOLANA -> probeTronServers(tron = false)
         }
@@ -896,6 +922,8 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
             }
             ServerList.ChainGroup(kind, btcw.publicBtcHosts().map { h -> btcStatus[h] ?: HostState(h) }, own = btcOwn, ownEntry = true, ownExclusive = true)
         }
+        ChainKind.BNB -> ServerList.ChainGroup(kind, if (bnbSession.isInitialized()) bnb.hosts()
+            else BnbSession.defaults.map { HostState(it.host) })
         ChainKind.ETH -> rpcGroup(kind, ownRpc(kind)!!, history = hist.hostStates())
         ChainKind.SOLANA -> ServerList.ChainGroup(
             kind,
@@ -981,6 +1009,10 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     internal var saveHook: (suspend (String) -> Unit)?
         get() = onboarding.saveHook
         set(v) { onboarding.saveHook = v }
+
+    internal var importReplaceHook: (suspend (String) -> Unit)?
+        get() = onboarding.replaceHook
+        set(v) { onboarding.replaceHook = v }
 
     internal var importLimitDispatcher: kotlinx.coroutines.CoroutineDispatcher?
         get() = onboarding.limitDispatcher
@@ -1174,7 +1206,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         }
         val id0 = FlickCore.deriveAccounts(secret, coreNetwork, listOf(0)).single().address
         val hits = accounts._walletList.value.filter { e ->
-            e.address != null && (
+            e.address != null && !e.watch && (
                 e.groupAddress?.equals(id0, ignoreCase = true)
                     ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(secret, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
                 )
@@ -1245,7 +1277,91 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         data class WrongCount(val count: Int) : ImportResult
     }
 
-    suspend fun importPhrase(phrase: String): ImportResult = onboarding.importPhrase(phrase)
+    suspend fun importPhrase(phrase: String, replace: Long? = null): ImportResult = onboarding.importPhrase(phrase, replace)
+
+    val watchDraft = MutableStateFlow<app.flickwallet.data.store.WatchTarget?>(null)
+
+    suspend fun checkWatch(text: String): WatchCheck = withContext(Dispatchers.Default) {
+        when (val c = WatchChecks.parse(coreNetwork, text)) {
+            is WatchCheck.Ok -> {
+                val conflict = runCatching { groups.watchConflict(c.target) }.getOrNull()
+                conflict?.let { k -> WatchChecks.conflictLine(k, runCatching { groups.groups() }.getOrDefault(emptyList())) }
+                    ?.let { WatchCheck.Refused(it) } ?: c
+            }
+            else -> c
+        }
+    }
+
+    suspend fun watchIsFirst(): Boolean = withContext(Dispatchers.IO) { !gate.hasPin() && wallets.all().none { it.saved } }
+
+    private suspend fun openWatchHistory(id: Long, address: String) {
+        runCatching { liveSync.sync.openHistory(repoFor(id, address), imported = true) }
+    }
+
+    suspend fun addWatchNow(target: app.flickwallet.data.store.WatchTarget, name: String): SaveResult {
+        val typed = when (val c = WalletNaming.check(name, takenWalletNames())) {
+            is WalletNaming.Check.Ok -> c.name
+            WalletNaming.Check.Blank -> null
+            is WalletNaming.Check.Taken -> return SaveResult.Failed(AppText(R.string.naming_taken))
+            is WalletNaming.Check.TooLong -> return SaveResult.Failed(AppText(R.string.naming_too_long, WalletRules.MAX_NAME))
+        }
+        val first = try { watchIsFirst() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {
+            return SaveResult.Failed(AppText(R.string.rekey_not_saved_retry))
+        }
+        val pin = if (first) onboarding.pinForFirstSave() ?: return SaveResult.Failed(AppText(R.string.save_pin_first)) else null
+        var key: VaultKey? = null
+        var offered = false
+        try {
+            val btcAddress = if (target.chain == ChainKind.BTC && target.accountKey) FlickCore.btcAddress(coreNetwork, target.value, 0, 0) else null
+            val id = accounts.newWalletId()
+            val gen = wallets.generation
+            if (pin != null) {
+                key = VaultKey.generate()
+                gate.setPin(pin, key)
+            }
+            val added = try {
+                withContext(Dispatchers.IO) { groups.addWatch(target, id, wallTime(), typed, btcAddress) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("FlickWatch", "watch: not saved (${e.javaClass.simpleName})")
+                null
+            }
+            val line = when (added) {
+                is WatchAdd.Added -> null
+                null -> AppText(R.string.rekey_not_saved_retry)
+                else -> WatchChecks.conflictLine(added, runCatching { groups.groups() }.getOrDefault(emptyList()))
+            }
+            if (line != null) {
+                if (first) runCatching { withContext(Dispatchers.IO) { gate.destroyAll() } }
+                return SaveResult.Failed(line)
+            }
+            if (first) {
+                onboarding.dropPin()
+                if (!DebugEndpoints.noAuthVault && gate.biometricReady()) key?.let { gate.offerOnHome(it); offered = true }
+            }
+            when (target.chain) {
+                ChainKind.TRON -> tronw.keysStored()
+                ChainKind.SOLANA -> solw.keysStored()
+                else -> {}
+            }
+            if (target.chain == ChainKind.ETH) {
+                hist.markImported(id)
+                scope.launch(Dispatchers.IO) { openWatchHistory(id, target.value) }
+            }
+            activateNew(id, gen)
+            return SaveResult.Ok
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("FlickWatch", "watch: not saved (${e.javaClass.simpleName})")
+            if (first) runCatching { withContext(Dispatchers.IO) { gate.destroyAll() } }
+            return SaveResult.Failed(AppText(R.string.rekey_not_saved_retry))
+        } finally {
+            pin?.fill(0)
+            if (!offered) key?.close()
+        }
+    }
 
     sealed interface SaveResult {
         data object Ok : SaveResult
@@ -1259,6 +1375,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         data object Valid : PhraseState
         data object Invalid : PhraseState
         data class Duplicate(val wallet: WalletEntry) : PhraseState
+        data class Watched(val wallet: WalletEntry, val address: String) : PhraseState
     }
 
     suspend fun checkPhrase(words: List<String>): PhraseState = onboarding.checkPhrase(words)
@@ -1348,12 +1465,12 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         if (nav.top is Route.Work) nav.openImport(replace = true)
     }
 
-    internal fun submitImport(nav: Nav, activity: Activity, name: String? = null) {
+    internal fun submitImport(nav: Nav, activity: Activity, name: String? = null, replace: Long? = null) {
         val text = nav.commit(Route.Work(Route.WorkKind.IMPORT)) ?: return
         val phrase = ImportPhrase.parse(text, FlickCore.wordlist.toHashSet()).counted.joinToString(" ")
         _importNotice.value = null
         scope.launch(Dispatchers.Main) {
-            if (importPhrase(phrase) != ImportResult.Ok) return@launch backToImport(nav, AppText(R.string.import_invalid))
+            if (importPhrase(phrase, replace) != ImportResult.Ok) return@launch backToImport(nav, AppText(R.string.import_invalid))
             when (val s = savePending(activity, name)) {
                 SaveResult.Ok -> startImport()
                 SaveResult.Cancelled -> { discardPending(); backToImport(nav, null) }
@@ -1508,7 +1625,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     fun switchTo(id: Long) {
         if (id == accounts._wallet.value?.id) return
-        val e = accounts._walletList.value.firstOrNull { it.id == id && it.address != null } ?: return
+        val e = accounts._walletList.value.firstOrNull { it.id == id && it.saved } ?: return
         setActive(e, accounts._wallet.value?.id)
         runCatching { notifier.clearWallet(id) }
         launchRefresh(id, manual = false)
@@ -1561,7 +1678,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         else "switch work $switching, refreshing $refreshing, engine jobs $jobs, eth tickets $tickets"
     }
 
-    suspend fun allCounterparties(): List<Counterparty> = accounts.allCounterparties()
+    suspend fun allCounterparties(chain: ChainKind = ChainKind.ETH): List<Counterparty> = accounts.allCounterparties(chain)
 
     val walletGroups: StateFlow<List<WalletGroup>> get() = accounts.walletGroups
     val pooledCounts: kotlinx.coroutines.flow.Flow<Map<Long, Int>> get() = accounts.pooledCounts
@@ -1610,7 +1727,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         return accounts.hideAccount(id)
     }
 
-    data class RemovedAccount(val id: Long, val groupId: Long, val index: Int, val name: String, val position: Long, val wasActive: Boolean, val nameN: Int? = null)
+    data class RemovedAccount(val id: Long, val groupId: Long, val index: Int, val name: String, val position: Long, val wasActive: Boolean, val nameN: Int? = null, val nameAuto: Boolean = false)
 
     sealed interface AccountRemove {
         data class Removed(val account: RemovedAccount) : AccountRemove
@@ -1641,6 +1758,10 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
     suspend fun renameWallet(groupId: Long, name: String): WalletRules.NameCheck = accounts.renameWallet(groupId, name)
     suspend fun reorderWallets(ids: List<Long>): Boolean = accounts.reorderWallets(ids)
     fun keysMatch(id: Long): Boolean = accounts.keysMatch(id)
+
+    fun watchOnly(id: Long): Boolean = gate.watchOnly(id)
+
+    fun watchGroup(groupId: Long): Boolean = accounts._walletList.value.any { it.groupId == groupId && it.watch }
     suspend fun rename(name: String): WalletRules.NameCheck = accounts.rename(name)
 
     fun republishNames() = accounts.republish()

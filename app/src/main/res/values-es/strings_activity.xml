@@ -78,6 +78,8 @@
     <string name="activity_clear_time">Borrar filtro de período</string>
     <string name="activity_network">Red</string>
     <string name="activity_all_networks">Todas las redes</string>
+    <string name="asset_page_networks">Redes</string>
+    <string name="asset_page_not_loaded">%1$s sin cargar</string>
     <string name="activity_clear_network">Borrar filtro de red</string>
     <string name="activity_pending">Pendiente</string>
     <string name="day_today">Hoy</string>

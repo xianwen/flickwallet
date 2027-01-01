@@ -77,7 +77,7 @@ internal class AccountRemoval(
             val others = othersKnown { accounts.otherPhrasesStored(except = 0L) } ?: return AppModel.RemoveResult.NotRemoved
             return if (others) AppModel.RemoveResult.OtherWalletPending else AppModel.RemoveResult.AlreadyGone
         }
-        val rest = accounts._walletList.value.filter { it.id != w.id && it.address != null }
+        val rest = accounts._walletList.value.filter { it.id != w.id && it.saved }
         if (rest.isEmpty()) {
             val others = othersKnown { accounts.otherPhrasesStored(except = w.id) } ?: return AppModel.RemoveResult.NotRemoved
             if (others) return AppModel.RemoveResult.OtherWalletPending
@@ -87,6 +87,7 @@ internal class AccountRemoval(
         val next = rest.firstOrNull { it.id == prev } ?: rest.first()
         val records = recordVaults(listOf(w.id)) ?: return AppModel.RemoveResult.NotRemoved
         val before = accounts._walletList.value
+        val shown = AccountNames.Names(before, accounts.walletGroups.value).of(w.id) ?: w.name
         accounts.markRemoved(listOf(w.id))
         sends.endSend()
         withContext(Dispatchers.Main) { setActive(next, null) }
@@ -115,15 +116,15 @@ internal class AccountRemoval(
             accounts.reloadList()
             true
         }.let { removed -> if (!removed) return AppModel.RemoveResult.NotRemoved }
-        removed.value = Removed(w.name, removedSeq.incrementAndGet())
-        return AppModel.RemoveResult.Removed(w.name)
+        removed.value = Removed(shown, removedSeq.incrementAndGet())
+        return AppModel.RemoveResult.Removed(shown)
     }
 
     private val removeOne = kotlinx.coroutines.sync.Mutex()
 
     suspend fun removeAccount(id: Long): AppModel.AccountRemove = removeOne.withLock {
         val list = accounts._walletList.value
-        val e = list.firstOrNull { it.id == id && it.address != null } ?: return AppModel.AccountRemove.NotFound
+        val e = list.firstOrNull { it.id == id && it.saved } ?: return AppModel.AccountRemove.NotFound
         val groupId = e.groupId ?: return AppModel.AccountRemove.NotRemovable
         val index = e.accountIndex ?: return AppModel.AccountRemove.NotRemovable
         if (e.hidden || WalletSheet.order(list).count { it.groupId == groupId } <= 1) return AppModel.AccountRemove.NotRemovable
@@ -174,7 +175,7 @@ internal class AccountRemoval(
             accounts.regroup()
             accounts.reloadList()
         }
-        AppModel.AccountRemove.Removed(AppModel.RemovedAccount(id, groupId, index, e.name, e.position, wasActive, e.nameN))
+        AppModel.AccountRemove.Removed(AppModel.RemovedAccount(id, groupId, index, e.name, e.position, wasActive, e.nameN, e.nameAuto))
     }
 
     suspend fun removeWalletGroup(groupId: Long): AppModel.RemoveResult {
@@ -183,11 +184,11 @@ internal class AccountRemoval(
         val activeBefore = accounts._wallet.value?.id
         val activeGone = activeBefore.let { it == null || it in ids }
         val name = accounts.groups.groups().firstOrNull { it.id == groupId }?.let { GeneratedNames.of(it).name } ?: members.first().name
-        val rest = accounts._walletList.value.filter { it.id !in ids && it.address != null }
+        val rest = accounts._walletList.value.filter { it.id !in ids && it.saved }
         if (rest.isEmpty()) {
             val others = othersKnown {
                 val recovered = accounts.wallets.recoveredIds()
-                accounts.wallets.all().any { it.id !in ids && (it.address != null || it.id in recovered) }
+                accounts.wallets.all().any { it.id !in ids && (it.saved || it.id in recovered) }
             } ?: return AppModel.RemoveResult.NotRemoved
             if (others) return AppModel.RemoveResult.OtherWalletPending
             return removeWallet()
@@ -344,6 +345,26 @@ internal class AccountRemoval(
             android.util.Log.w("FlickWipe", "remove: not recorded (${e.javaClass.simpleName})")
             out.forEach(wipe::drop)
             null
+        }
+    }
+
+    suspend fun forgetReplaced(id: Long) = withContext(Dispatchers.IO) {
+        accounts.markRemoved(listOf(id))
+        hist.dropBackfill(id)
+        homeState.forgetHome(id)
+        rows.forget(id)
+        checked.forget(id)
+        liveSync.forget(id)
+        homeState.forgetSnapshot(id)
+        runCatching { notifier.clearWallet(id) }
+        accounts.dropRepo(id)
+        accounts.deleteSnapshot(id)
+        try {
+            accounts.wallets.removeRows(id)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            android.util.Log.w("FlickImport", "replace: leftover rows not removed (${e.javaClass.simpleName})")
         }
     }
 

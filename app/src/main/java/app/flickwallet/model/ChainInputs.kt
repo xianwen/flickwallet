@@ -33,7 +33,7 @@ data class ChainInputs(
     fun rowUi(t: TxRow, btcTip: Long?, now: Long, nameOf: (String) -> String?, usd: AmountUsd.Inputs): RowUi = when (chain) {
         ChainKind.BTC -> RowUi.ofBtc(t, btcTip, now, nameOf, usd)
         ChainKind.SOLANA, ChainKind.TRON -> RowUi.ofTron(t, now, nameOf, usd)
-        ChainKind.ETH -> error("Ethereum's rows are built from the wallet's own repository")
+        ChainKind.ETH, ChainKind.BNB -> error("Ethereum's rows are built from the wallet's own repository")
     }
 
     companion object {

@@ -13,6 +13,7 @@ object DetailRows {
     val CONFIRMATIONS: String get() = AppText(R.string.detail_confirmations)
 
     fun network(chain: ChainKind, network: Network): String = when (chain) {
+        ChainKind.BNB -> ChainKind.BNB_NAME
         ChainKind.ETH -> if (network == Network.MAINNET) "Ethereum" else "Ethereum Sepolia testnet"
         ChainKind.BTC -> if (network == Network.MAINNET) "Bitcoin" else "Bitcoin testnet"
         ChainKind.SOLANA -> if (network == Network.MAINNET) "Solana" else "Solana devnet"

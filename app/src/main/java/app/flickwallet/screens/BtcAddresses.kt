@@ -164,6 +164,7 @@ fun BtcAddressesScreen(nav: Nav, model: AppModel) {
     val tip by model.btcTip.collectAsStateWithLifecycle()
     val receive by model.btcReceive.collectAsStateWithLifecycle()
     val w = wallet ?: return
+    val wName = model.shownName(w.id, w.name)
     val entry = list.firstOrNull { it.id == w.id }
     val current = receive?.get(w.id)
     val reads by model.btc.reads.collectAsStateWithLifecycle()
@@ -186,7 +187,7 @@ fun BtcAddressesScreen(nav: Nav, model: AppModel) {
         BtcAddressesBody(all, current, query = query, onQuery = { query = it }, onFieldFocus = { fieldFocused = it }) { sheet = it to (it == current) }
     }
     sheet?.let { (a, isCurrent) ->
-        chainAddresses(mapOf(ChainKind.BTC to a)).firstOrNull()?.let { c -> ReceiveQrSheet(w.name, c, testnet, rotates = isCurrent) { sheet = null } }
+        chainAddresses(mapOf(ChainKind.BTC to a)).firstOrNull()?.let { c -> ReceiveQrSheet(wName, c, testnet, rotates = isCurrent) { sheet = null } }
     }
 }
 
@@ -202,6 +203,7 @@ internal fun BtcAddressesBody(
     val pager = rememberPagerState { AddressTab.entries.size }
     val scope = rememberCoroutineScope()
     val tab = AddressTab.entries[pager.settledPage]
+    val shown by pager.rememberShownPage()
     val filtering = BtcAddressSearch.filtering(query)
     val pages = remember(all, current, query) {
         fun matches(rows: List<AddressRowUi>) = rows.mapNotNull { row ->
@@ -214,7 +216,7 @@ internal fun BtcAddressesBody(
         }
     }
     Column(Modifier.fillMaxSize()) {
-        AddressTabs(tab) { target -> scope.launch { pager.scrollToPage(target.ordinal) } }
+        AddressTabs(tab, AddressTab.entries[shown]) { target -> scope.launch { pager.scrollToPage(target.ordinal) } }
         val tabWord = stringResource(if (tab == AddressTab.USED) R.string.addresses_used else R.string.addresses_unused)
         val count = pages[tab.ordinal].run { receive?.let { it.size + change.size } }
         val counted = if (filtering && count != null) {
@@ -289,7 +291,7 @@ private fun AddressGroup(
 }
 
 @Composable
-private fun AddressTabs(tab: AddressTab, onSelect: (AddressTab) -> Unit) {
+private fun AddressTabs(tab: AddressTab, shown: AddressTab, onSelect: (AddressTab) -> Unit) {
     val label = stringResource(R.string.addresses_btc)
     Row(
         Modifier.padding(horizontal = RAIL).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(colors.sunk)
@@ -299,10 +301,10 @@ private fun AddressTabs(tab: AddressTab, onSelect: (AddressTab) -> Unit) {
             Triple(AddressTab.USED, stringResource(R.string.addresses_used), BtcAddressTags.USED),
             Triple(AddressTab.UNUSED, stringResource(R.string.addresses_unused), BtcAddressTags.UNUSED),
         )) {
-            val on = t == tab
+            val on = t == shown
             Box(
                 Modifier.weight(1f).heightIn(min = 42.dp).clip(CircleShape).then(if (on) Modifier.background(colors.mutedBg) else Modifier)
-                    .testTag(tag).selectable(on, role = Role.Tab) { onSelect(t) },
+                    .testTag(tag).selectable(t == tab, role = Role.Tab) { onSelect(t) },
                 contentAlignment = Alignment.Center,
             ) {
                 Txt(word, if (on) T.ui.copy(fontWeight = FontWeight.SemiBold) else T.uiRegular, if (on) currentInk() else colors.ink2, maxLines = 1)

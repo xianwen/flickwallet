@@ -70,9 +70,11 @@ internal fun ColumnScope.RecentPanel(
     fresh: Boolean = false,
     nowMs: Long = System.currentTimeMillis(),
 ) {
-    val slot = HistoryText.slot(rows?.let { it.isNotEmpty() }, status?.chains)
+    val slot = HistoryText.mixedSlot(rows?.let { it.isNotEmpty() }, status?.chains)
     val spinner = spinnerShown(walletId, if (slot == HistoryText.Slot.BLANK) null else slot == HistoryText.Slot.LOADING, mem)
-    val v = HistoryText.recent(slot, spinner)
+    val recent = HistoryText.recent(slot, spinner)
+    val v = if (recent.slot == HistoryText.Slot.EMPTY && status?.of(app.flickwallet.core.ChainKind.BNB) != null)
+        recent.copy(spoken = HistoryText.LIMITED) else recent
     SectionSlot(
         Modifier.fillMaxWidth().testTag(RecentTags.HEADER),
         title = {
@@ -92,7 +94,7 @@ internal fun ColumnScope.RecentPanel(
         HistoryText.Slot.NONE -> Unit
         HistoryText.Slot.BLANK -> SlotLine { Txt(" ", T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
         HistoryText.Slot.LOADING -> SlotLine(center = true) { LoadingArc() }
-        HistoryText.Slot.EMPTY -> SlotLine { Txt(HistoryText.EMPTY, T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
+        HistoryText.Slot.EMPTY -> SlotLine { Txt(v.spoken, T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
         HistoryText.Slot.UNAVAILABLE -> SlotLine { UnavailableLine(onRetry, Modifier.clearAndSetSemantics { }, online = status?.online != false) }
     }
     val list = rows.orEmpty()

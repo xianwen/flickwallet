@@ -517,7 +517,7 @@ class ReadMailbox private constructor(
         val session = scope.coroutineContext[Job]
         val ticket = synchronized(this) {
             check(!stopped && scope.isActive)
-            val slot = slots[entry.id]?.takeIf { it.address == entry.address } ?: Slot(entry.address)
+            val slot = slots[entry.id]?.takeIf { it.address.orEmpty() == entry.address.orEmpty() } ?: Slot(entry.address)
             Ticket(entry.id, slot, ticks.incrementAndGet(), Priority.USER, null).also {
                 it.owner = caller
                 it.started = true

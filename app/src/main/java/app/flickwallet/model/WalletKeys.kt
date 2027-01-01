@@ -40,7 +40,7 @@ internal class WalletKeys(
         if (!auth.gate.hasPin()) return@withContext
         if (!keyLock.tryLock()) return@withContext
         try {
-            val byVault = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds }.groupBy { accounts.vaultIds[it.id] ?: it.id }
+            val byVault = accounts._walletList.value.filter { it.address != null && !it.watch && it.id !in accounts.removedIds }.groupBy { accounts.vaultIds[it.id] ?: it.id }
             for ((vaultId, members) in byVault) {
                 val gone = auth.gate.needsPhrase(members.first().id)
                 if (gone) goneVaults += vaultId else goneVaults -= vaultId
@@ -73,6 +73,7 @@ internal class WalletKeys(
 
     private suspend fun rekeyLocked(activity: Activity, phrase: String, onMatched: suspend () -> Unit): String? {
         val w = accounts._wallet.value ?: return AppText(R.string.rekey_no_wallet)
+        if (w.watch) return AppText(R.string.watch_only_no_phrase)
         val secret = try {
             withOwned(WalletSecret::close, Dispatchers.Default) { FlickCore.importPhrase(phrase) }
         } catch (_: CoreFailure) {
@@ -91,7 +92,7 @@ internal class WalletKeys(
             if (w.groupAddress == null) accounts.wallets.setGroupAddress(w.id, groupAddress)
             val others = withContext(Dispatchers.Default) {
                 accounts._walletList.value.filter { e ->
-                    e.id != w.id && e.address != null && (
+                    e.id != w.id && e.address != null && !e.watch && (
                         e.groupAddress?.equals(groupAddress, ignoreCase = true)
                             ?: (e.accountIndex?.let { i -> FlickCore.deriveAccounts(s, coreNetwork, listOf(i)).single().address.equals(e.address, ignoreCase = true) } == true)
                         )
@@ -141,8 +142,8 @@ internal class WalletKeys(
 
     private fun phraseAccount(groupId: Long?): WalletInfo? {
         val active = accounts._wallet.value
-        if (groupId == null) return active
-        val members = accounts.walletAccounts(groupId).filter { it.address != null }
+        if (groupId == null) return active?.takeIf { !it.watch }
+        val members = accounts.walletAccounts(groupId).filter { it.address != null && !it.watch }
         return if (active != null && members.any { it.id == active.id }) active else members.firstOrNull()?.let(accounts::infoOf)
     }
 
@@ -168,7 +169,7 @@ internal class WalletKeys(
         } catch (_: VaultException) {
             val vaultId = accounts.vaultIds[id] ?: id
             goneVaults += vaultId
-            accounts._walletList.value.filter { it.address != null && (accounts.vaultIds[it.id] ?: it.id) == vaultId }
+            accounts._walletList.value.filter { it.address != null && !it.watch && (accounts.vaultIds[it.id] ?: it.id) == vaultId }
                 .forEach { e -> runCatching { accounts.repoFor(e.id, e.address).putMeta(WalletRepository.META_KEY_INVALIDATED, "1") } }
             loadKeyFlag()
             val hidden = w != null && accounts._walletList.value.firstOrNull { it.id == w.id }?.hidden == true

@@ -108,6 +108,8 @@ object ImportTags {
     const val PASTE = "import-paste"
     const val ADD_ACCOUNT = "import-add-account"
     const val IMPORT = "import-import"
+    const val REPLACE = "import-replace"
+    const val REPLACE_EXPLAIN = "import-replace-explain"
     const val SCROLL = "import-scroll"
 
     fun chip(i: Int) = "${PhraseTags.PREFIX}import-chip:$i"
@@ -138,13 +140,16 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
     }
     val state = checked?.takeIf { parsed.ready && it.first == parsed.counted }?.second
     val duplicate = (state as? AppModel.PhraseState.Duplicate)?.wallet
+    val watched = state as? AppModel.PhraseState.Watched
+    val importNames = model.observedNames()
 
     val flag = parsed.firstFlag
     val invalid = state == AppModel.PhraseState.Invalid
     val message: Pair<String, Boolean>? = when {
         flag != null -> stringResource(R.string.import_check_word, flag + 1) to true
         invalid -> stringResource(R.string.import_invalid) to true
-        duplicate != null -> stringResource(R.string.import_already_added, groups.firstOrNull { it.id == duplicate.groupId }?.name ?: duplicate.name) to false
+        watched != null -> stringResource(R.string.import_already_watched, groups.firstOrNull { it.id == watched.wallet.groupId }?.let { app.flickwallet.model.GeneratedNames.of(it).name } ?: importNames.of(watched.wallet)) to false
+        duplicate != null -> stringResource(R.string.import_already_added, groups.firstOrNull { it.id == duplicate.groupId }?.let { app.flickwallet.model.GeneratedNames.of(it).name } ?: importNames.of(duplicate)) to false
         else -> notice?.let { it to true }
     }
     fun back() {
@@ -197,6 +202,10 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = minH),
             )
         }
+        if (watched != null) Section {
+            Gap(8.dp)
+            Txt(stringResource(R.string.import_replace_explain, watched.address), T.uiRegular, colors.ink2, Modifier.testTag(ImportTags.REPLACE_EXPLAIN))
+        }
         Box(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = if (focused) 8.dp else 16.dp)) {
             val bm = Modifier.fillMaxWidth()
             when {
@@ -207,6 +216,7 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
                     secrets.draft = v
                     model.notePastedPhrase(v.text)
                 }, bm.testTag(ImportTags.PASTE), icon = Icons.Paste)
+                watched != null -> PrimaryButton(stringResource(R.string.import_replace), { model.submitImport(nav, activity, replace = watched.wallet.id) }, bm.testTag(ImportTags.REPLACE))
                 duplicate?.groupId != null -> PrimaryButton(stringResource(R.string.import_add_account), { model.submitAddAccount(nav, activity, duplicate.groupId!!) }, bm.testTag(ImportTags.ADD_ACCOUNT))
                 else -> PrimaryButton(stringResource(R.string.action_continue), { if (state == AppModel.PhraseState.Valid) naming = true }, bm.testTag(ImportTags.IMPORT), enabled = state == AppModel.PhraseState.Valid)
             }

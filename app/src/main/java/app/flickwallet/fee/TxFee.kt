@@ -38,12 +38,13 @@ object TxFee {
     }
 
     private fun waiting(t: TxRow): BigInteger? = when (t.asset.chain) {
-        ChainKind.ETH -> t.pendingFeeEstimate
+        ChainKind.ETH, ChainKind.BNB -> t.pendingFeeEstimate
         ChainKind.SOLANA, ChainKind.TRON, ChainKind.BTC -> t.fee
     }
 
     fun fit(fee: FeeAsset): Pair<String, String> = when (fee) {
         FeeAsset.BTC -> FIT_LABEL to FIT_VALUE_BTC
+        FeeAsset.BNB -> FIT_LABEL to FIT_VALUE_ETH.replace("ETH", "BNB")
         FeeAsset.ETH -> FIT_LABEL to FIT_VALUE_ETH
         FeeAsset.TRX -> FIT_LABEL to FIT_VALUE_TRX
         FeeAsset.SOL -> FIT_LABEL to "0.000006${NB}SOL (${UsdText.symbol}0.01)"

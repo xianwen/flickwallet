@@ -114,7 +114,7 @@ pub enum SaveDecision {
 
 fn folds(chain: ChainId, display: &str) -> bool {
     match chain {
-        ChainId::Eth => true,
+        ChainId::Eth | ChainId::Bnb => true,
         ChainId::Btc => bech32(display),
         ChainId::Tron | ChainId::Solana => false,
     }
@@ -127,7 +127,7 @@ fn bech32(a: &str) -> bool {
 
 fn skip(chain: ChainId, display: &str) -> usize {
     match chain {
-        ChainId::Eth => 2,
+        ChainId::Eth | ChainId::Bnb => 2,
         ChainId::Tron => 1,
         ChainId::Solana => 0,
         ChainId::Btc => {

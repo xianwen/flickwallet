@@ -69,14 +69,18 @@ data class Reviewed(
 
 class SendFlow(private val model: AppModel, private val scope: CoroutineScope, initial: AssetId?) : OpenSend {
     internal val appModel: AppModel get() = model
-    private val account = model.wallet.value!!
+    private val account = model.wallet.value!!.also { require(!it.watch) { "watch-only wallet" } }
 
-    override val chain: ChainKind get() = ChainKind.ETH
+    private val initialAsset = initial ?: model.lastAsset?.takeIf { it.chain == ChainKind.ETH } ?: AssetId.ETH
+    override val chain = initialAsset.chain
+    val native = if (chain == ChainKind.BNB) AssetId.BNB else AssetId.ETH
+    private val pricePair = if (chain == ChainKind.BNB) PricePair.BNB_USD else PricePair.ETH_USD
+    init { require(chain == ChainKind.ETH || chain == ChainKind.BNB && model.coreNetwork == Network.MAINNET) }
     override val walletId: Long get() = account.id
     override val signed: Boolean get() = phase != null
 
     private val repo = model.repoFor(account.id, account.address)
-    private val service = model.sendService(account)
+    private val service = if (chain == ChainKind.BNB) model.bnb.wallet(account.id, checkNotNull(account.address) { "a watch-only wallet never sends" }).sends() else model.sendService(account)
 
     val from: WalletInfo get() = account
 
@@ -84,18 +88,18 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     val fromWallet: WalletInfo? = account
 
-    val assets: List<AssetId> = listOf(AssetId.ETH) + model.net.tokens
+    val assets: List<AssetId> = if (chain == ChainKind.BNB) AssetId.entries.filter { it.chain == chain } else listOf(AssetId.ETH) + model.net.tokens
 
-    val networkName: String = DetailRows.network(ChainKind.ETH, model.coreNetwork)
+    val networkName: String = DetailRows.network(chain, model.coreNetwork)
 
     val manyWallets: Boolean get() = model.walletList.value.size >= 2
 
-    val fromWalletName: String? get() = WalletLabels.walletOf(model.walletList.value.firstOrNull { it.id == account.id }, model.groupsNow.value)
+    fun fromName(names: AccountNames.Names): String = names.of(account.id) ?: account.name
 
-    val sentStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sent_eth) else AppText(R.string.step_sent_on, model.net.displayName)
+    val sentStep: String = if (chain == ChainKind.ETH && model.coreNetwork == Network.MAINNET) AppText(R.string.step_sent_eth) else AppText(R.string.step_sent_on, networkName)
 
-    val sendingStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sending_eth) else AppText(R.string.step_sending_on, model.net.displayName)
-    var asset by ReviewInput(initial ?: model.lastAsset ?: AssetId.ETH) { reviewActions.retirePlan() }
+    val sendingStep: String = if (chain == ChainKind.ETH && model.coreNetwork == Network.MAINNET) AppText(R.string.step_sending_eth) else AppText(R.string.step_sending_on, networkName)
+    var asset by ReviewInput(initialAsset) { reviewActions.retirePlan() }
         private set
     var toText by mutableStateOf("")
         private set
@@ -109,6 +113,9 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     override val readFailed: Boolean get() = quote is QuoteResult.Unavailable
     var quoting by mutableStateOf(false)
         private set
+    private var quoteToken: Any? = null
+
+    override val checking: Boolean get() = quoting
     var speed by ReviewInput(Speed.NORMAL) { reviewActions.retirePlan() }
     var speedMovedFrom by mutableStateOf<Speed?>(null)
     internal val reviewActions: ReviewActions<Reviewed> = ReviewActions<Reviewed>({ phase == Phase.SIGNING }) { plan, warning ->
@@ -179,10 +186,10 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     fun load() {
         watchPrice()
         launch {
-            model.resolveSendersSoon()
+            if (chain == ChainKind.ETH) model.resolveSendersSoon()
             balances = repo.balances().mapValues { it.value.units }
-            activity = repo.activity()
-            counterparties = model.allCounterparties()
+            activity = repo.activity().filter { it.asset.chain == chain }
+            counterparties = model.allCounterparties(chain)
             loaded = true
         }
     }
@@ -193,7 +200,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     private fun watchPrice() {
         priceWatch?.cancel()
         priceWatch = launch {
-            model.prices.observe(PricePair.ETH_USD).collect { row ->
+            model.prices.observe(pricePair).collect { row ->
                 price = row
                 if (model.send !== this@SendFlow) priceWatch?.cancel()
             }
@@ -208,6 +215,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     }
 
     fun selectAsset(a: AssetId) {
+        require(a in assets)
         if (a == asset) return
         asset = a
         maxDraft.cancel()
@@ -242,7 +250,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         trimmedOnPaste = t != raw
     }
 
-    val recipientError: String? get() = RecipientText.error(toText, check)
+    val recipientError: String? get() = RecipientText.of(chain, toText, check)
 
     fun setAmount(text: String) {
         amountText = text
@@ -253,7 +261,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     val recipient: String? get() = (check as? AddressCheck.Valid)?.normalized
 
     val recipientIsTokenContract: AssetId?
-        get() = recipient?.let { r -> model.net.tokens.firstOrNull { model.net.tokenContract(it).equals(r, ignoreCase = true) } }
+        get() = recipient?.let { r -> assets.firstOrNull { it != native && service.net.tokenContract(it).equals(r, ignoreCase = true) } }
 
     val ownWallet: WalletEntry? get() = ownWalletAt(recipient)
 
@@ -263,7 +271,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     val spendable: BigInteger get() = FeeMath.spendableForSend(asset, balances[asset] ?: BigInteger.ZERO, activity)
 
-    val ethSpendable: BigInteger get() = FeeMath.spendableForSend(AssetId.ETH, balances[AssetId.ETH] ?: BigInteger.ZERO, activity)
+    val ethSpendable: BigInteger get() = FeeMath.spendableForSend(native, balances[native] ?: BigInteger.ZERO, activity)
 
     val parsed: Money.Parsed get() = Money.parse(amountText, asset)
 
@@ -275,16 +283,16 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     val overBalance: Boolean get() = amount?.let { it > spendable } ?: false
 
-    val noEthForFee: Boolean get() = option?.let { ethSpendable < it.maxCost + (if (asset == AssetId.ETH) amount ?: BigInteger.ZERO else BigInteger.ZERO) } ?: false
+    val noEthForFee: Boolean get() = option?.let { ethSpendable < it.maxCost + (if (asset == native) amount ?: BigInteger.ZERO else BigInteger.ZERO) } ?: false
 
-    val showsNoEthForFee: Boolean get() = noEthForFee && !(overBalance && asset == AssetId.ETH)
+    val showsNoEthForFee: Boolean get() = noEthForFee && !(overBalance && asset == native)
 
     val lookAlike: String?
         get() = recipient?.let { r ->
-            LookAlike.match(r, LookAlike.trusted(counterparties, model.walletList.value.mapNotNull { it.address } + account.address), ChainKind.ETH)
+            LookAlike.match(r, LookAlike.trusted(counterparties, model.walletList.value.mapNotNull { it.address } + listOfNotNull(account.address)), chain)
         }
 
-    fun ownWalletName(address: String): String? = model.walletList.value.firstOrNull { it.address.equals(address, ignoreCase = true) }?.name
+    fun ownWalletName(address: String, names: AccountNames.Names): String? = model.walletList.value.firstOrNull { it.address.equals(address, ignoreCase = true) }?.let(names::of)
 
     fun known(address: String): Counterparty? = counterparties.firstOrNull { it.address.equals(address, ignoreCase = true) }
 
@@ -296,12 +304,12 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     internal val maxAction: ButtonAction
         get() {
-            if (asset == AssetId.ETH) {
+            if (asset == native) {
                 val picked = model.sendPicker?.takeIf { it.toText == toText && toText == toText.trim() }
                 val valid = (picked?.addr as? AddressClass.Valid)?.takeIf { it.kind == AddressKind.ETHEREUM }
                 val to = recipient ?: valid?.normalized?.takeIf { check == null }
-                    ?: return ButtonAction.Disabled(recipientError ?: AppText(R.string.send_needs_eth, asset.symbol))
-                val token = model.net.tokens.firstOrNull { model.net.tokenContract(it).equals(to, ignoreCase = true) }
+                    ?: return ButtonAction.Disabled(recipientError ?: AppText(AddressKind.of(chain).needs, asset.symbol))
+                val token = assets.firstOrNull { it != native && service.net.tokenContract(it).equals(to, ignoreCase = true) }
                 if (token != null) return ButtonAction.Disabled(AppText(R.string.send_token_contract, token.symbol))
                 if (quote is QuoteResult.FeeOverLimit) return ButtonAction.Disabled(SendText.FEE_OVER_LIMIT)
                 if (quote is QuoteResult.WouldFail) return ButtonAction.Disabled(AppText(R.string.send_would_fail))
@@ -314,7 +322,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     private fun applyMax(request: DraftMax.Request) {
         if (!request.current || !request.requested) return
-        val units = if (asset == AssetId.ETH) {
+        val units = if (asset == native) {
             val fast = okQuote?.options?.last() ?: return
             FeeMath.ethMax(ethSpendable, fast)
         } else spendable
@@ -346,9 +354,9 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     val priceAnswer: BigInteger? get() = HomeFormat.usableAnswer(price, System.currentTimeMillis())
 
     fun usd(units: BigInteger, a: AssetId): BigDecimal? = if (!model.net.showUsd) null else
-        UsdPrices.forSend(stable, a, PricePair.ETH_USD, priceAnswer)?.let { Money.usdValue(units, a, it) }
+        UsdPrices.forSend(stable, a, pricePair, priceAnswer)?.let { Money.usdValue(units, a, it) }
 
-    fun feeUsd(o: FeeOption): BigDecimal? = usd(o.expectedCost, AssetId.ETH)
+    fun feeUsd(o: FeeOption): BigDecimal? = usd(o.expectedCost, native)
 
     fun feeLine(o: FeeOption): String {
         val usd = feeUsd(o)
@@ -358,6 +366,8 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     fun requote() {
         quoteJob?.cancel()
+        quoteToken = null
+        quoting = false
         val to = recipient ?: run {
             quote = null
             return
@@ -367,8 +377,21 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
         val forAsset = asset
         val draft = maxDraft.request
         val speeding = speedUpOf
+        val token = Any()
+        quoteToken = token
         quoteJob = launch {
             quoting = true
+            try { quoteOnce(to, amt, forAsset, draft, speeding) } finally {
+                if (quoteToken === token) {
+                    quoteToken = null
+                    quoting = false
+                }
+            }
+        }
+    }
+
+    private suspend fun quoteOnce(to: String, amt: BigInteger, forAsset: AssetId, draft: DraftMax.Request, speeding: TxRow?) {
+        run {
             if (speeding != null) {
                 val r = try {
                     reviewQuote()
@@ -385,23 +408,21 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
                 }
                 quotedFor = to to forAsset
                 quotedAtMs = System.currentTimeMillis()
-                quoting = false
                 retryAfterLimit()
                 retryUnavailable(quote)
-                return@launch
+                return@run
             }
             val r = try {
-                withContext(Dispatchers.IO) { service.quote(account.address, forAsset, to, if (amt > spendable && spendable.signum() > 0) spendable else amt) }
+                withContext(Dispatchers.IO) { service.quote(checkNotNull(account.address), forAsset, to, if (amt > spendable && spendable.signum() > 0) spendable else amt) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 QuoteResult.Unavailable(null)
             }
-            if (!draft.current) return@launch
+            if (!draft.current) return@run
             quote = r
             quotedFor = to to forAsset
             quotedAtMs = System.currentTimeMillis()
-            quoting = false
             if (okQuote != null) applyMax(draft)
             else if (r is QuoteResult.FeeOverLimit || r is QuoteResult.WouldFail) maxDraft.cancel()
             retryAfterLimit()
@@ -474,7 +495,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
     }
 
     private fun planOf(r: Reviewed): EthSendPlan =
-        EthSendPlan.of(service.net, account.id, r.from.index, account.address, r.to, r.asset, r.amount, r.network, r.quote, r.option)
+        EthSendPlan.of(service.net, account.id, r.from.index, checkNotNull(account.address), r.to, r.asset, r.amount, r.network, r.quote, r.option)
 
     private fun pipeline(r: Reviewed): SendPipeline<EthSendPlan> = model.sendPipeline(
         EthSendAdapter(service), account.id, { SendText.target(r.amount, r.asset, r.to) }, { keyInvalidated = true },

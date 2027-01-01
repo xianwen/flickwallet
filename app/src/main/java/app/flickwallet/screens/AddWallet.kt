@@ -50,6 +50,10 @@ fun AddWalletScreen(nav: Nav, model: AppModel, activity: Activity?) {
         ActionCard(AppText(R.string.add_wallet_create), Icons.Plus, create, AddWalletTags.CREATE)
         Gap(12.dp)
         ActionCard(AppText(R.string.add_wallet_import), Icons.Import, { nav.openImport() }, AddWalletTags.IMPORT)
+        Gap(12.dp)
+        ActionCard(AppText(R.string.watch_only_wallet), Icons.Eye, {
+            if (nav.top == Route.AddWallet) { model.watchDraft.value = null; nav.push(Route.AddWatch(first = false)) }
+        }, WatchTags.ADD_CARD)
     }
 }
 

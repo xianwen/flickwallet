@@ -59,6 +59,7 @@ object StatusChips {
 
     fun name(c: ChainKind): String = when (c) {
         ChainKind.BTC -> "Bitcoin"
+        ChainKind.BNB -> ChainKind.BNB_NAME
         ChainKind.ETH -> "Ethereum"
         ChainKind.SOLANA -> "Solana"
         ChainKind.TRON -> "Tron"

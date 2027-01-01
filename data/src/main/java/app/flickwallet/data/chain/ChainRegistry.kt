@@ -65,7 +65,7 @@ class ChainRegistry(private val chains: Map<ChainKind, Entry>) {
 
     fun setWallets(list: List<SyncWallet>, visible: Long?, build: Boolean = true) =
         kinds.filter { chains.getValue(it).let { e -> if (build) live(e) else e.made() } }.forEach { k ->
-        get(k).lifecycle.setWallets(list)
+        get(k).lifecycle.setWallets(list.filter { it.watched == null || it.watched == k.name })
         get(k).lifecycle.setVisible(visible)
     }
 

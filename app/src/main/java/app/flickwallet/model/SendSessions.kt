@@ -51,7 +51,11 @@ internal class SendSessions(
 
     suspend fun sendNow(row: TxRow): String? = withContext(Dispatchers.IO) {
         try {
-            liveSync.sync.sendService(accounts.repo, accounts._wallet.value!!.address).rebroadcast(row, System.currentTimeMillis())
+            val account = checkNotNull(accounts._wallet.value)
+            val address = checkNotNull(account.address)
+            val service = if (row.asset.chain == ChainKind.BNB) model.bnb.wallet(account.id, address).sends()
+                else liveSync.sync.sendService(accounts.repo, address)
+            service.rebroadcast(row, System.currentTimeMillis())
             null
         } catch (e: CoreFailure) {
             SendText.failure(e)
@@ -65,7 +69,7 @@ internal class SendSessions(
     private var pendingCheck: Review? = null
 
     private inner class Review(val wallet: WalletInfo, val row: TxRow) {
-        private val service = model.sendService(wallet)
+        private val service = if (row.asset.chain == ChainKind.BNB) model.bnb.wallet(wallet.id, checkNotNull(wallet.address) { "a watch-only wallet never sends" }).sends() else model.sendService(wallet)
 
         suspend fun quote(): SpeedUpQuote {
             val answer = withContext(Dispatchers.IO) { service.speedUpQuote(row) }
@@ -73,7 +77,7 @@ internal class SendSessions(
                 checking[row.hash] = model.sendCheckTime()
                 if (pendingCheck === this) {
                     pendingCheck = null
-                    liveSync.checkSend(wallet)
+                    if (row.asset.chain == ChainKind.BNB) model.bnb.wallet(wallet.id, checkNotNull(wallet.address)).refreshPending() else liveSync.checkSend(wallet)
                 }
             }
             return answer
@@ -120,18 +124,18 @@ internal class SendSessions(
         val fixedAsset = asset?.takeIf { fixed }
         val signed = chainSend?.signed == true
         picker?.takeIf {
-            !signed && it.walletId == activeId && it.fixed == fixedAsset && it.scope == route.token && to == null && amount == null &&
+            !signed && it.walletId == activeId && it.fixed == fixedAsset && it.scope == route.token && it.chain == route.chain && to == null && amount == null &&
                 (hasFlowFor(it.asset) || pendingTronEntry === route.entry)
         }?.let { return it }
         if (!signed) chainSend = null
         pendingTronEntry = route.entry.takeIf { asset?.chain == ChainKind.TRON && to != null }
-        return SendPicker(model.coreNetwork, fixedAsset, asset, to, activeId, route.token).also { picker = it }
+        return SendPicker(model.coreNetwork, fixedAsset, asset, to, activeId, route.token, route.chain).also { picker = it }
     }
 
     private fun hasFlowFor(asset: AssetId?): Boolean = asset == null || chainSend?.chain == asset.chain
 
     fun ethSendFor(asset: AssetId): SendFlow {
-        send?.takeIf { !it.isSpeedUp && it.phase == null && it.from == accounts._wallet.value }?.let { it.selectAsset(asset); return it }
+        send?.takeIf { it.chain == asset.chain && !it.isSpeedUp && it.phase == null && it.from == accounts._wallet.value }?.let { it.selectAsset(asset); return it }
         chainSend = null
         return startSend(asset)
     }

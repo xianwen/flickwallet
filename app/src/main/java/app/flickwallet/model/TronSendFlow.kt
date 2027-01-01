@@ -39,7 +39,7 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
         val order = model.tronOrder(entry.id)
         suspend fun read() = withContext(Dispatchers.IO) {
             try {
-                tron.repository(entry.id, from).counterparties().filter { it.sentTo }.map { it.address }.toSet()
+                tron.repository(entry.id, from).counterparties(ChainKind.TRON).filter { it.sentTo }.map { it.address }.toSet()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -113,7 +113,7 @@ class TronSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry, v
         loadJob = launch {
             loadError = null
             loadFailure = null
-            val result = withContext(Dispatchers.IO) { runCatching { fee.load(token, to) { model.online.value } } }
+            val result = networkCheck { withContext(Dispatchers.IO) { runCatching { fee.load(token, to) { model.online.value } } } }
             result
                 .onSuccess { if (recipient == to && asset == a) inputs = it }
                 .onFailure { e ->

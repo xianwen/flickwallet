@@ -1,7 +1,6 @@
 package app.flickwallet.screens
 
 import app.flickwallet.model.UsdText
-import app.flickwallet.model.WalletLabels
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
 import app.flickwallet.model.AppText
@@ -12,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import app.flickwallet.ui.Shapes
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -86,13 +88,13 @@ fun ChainReviewScreen(nav: Nav, f: ChainSendFlow<*>, model: AppModel) {
 @Composable
 private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: AppModel, spec: ReviewSpec) {
     val walletList by model.walletList.collectAsStateWithLifecycle()
-    val groupsNow by model.groupsNow.collectAsStateWithLifecycle()
+    val names by model.accountNames.collectAsStateWithLifecycle()
     val to = f.recipient ?: return
     val amt = spec.amount
     val phase = f.phase
     val reviewed = f.sendPlan()
     val label = stringResource(R.string.review_send_amount, f.amountLabel(amt))
-    val la = f.lookAlike?.let { m -> ReviewLookAlike(to, m, f.ownAddress, f.sentTo, f.chain) { a -> f.walletAt(a)?.name } }
+    val la = f.lookAlike?.let { m -> ReviewLookAlike(to, m, f.ownAddress, f.sentTo, f.chain) { a -> f.walletAt(a)?.let(names::of) } }
     DisposableEffect(f) { onDispose { f.reviewActions.invalidate() } }
     val leave = {
         model.endSend()
@@ -109,6 +111,8 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
         sendError = f.sendError,
         keyInvalidated = f.keyInvalidated,
         reviewLines = phase == null || phase is ChainSendFlow.Phase.Signing,
+        checking = f.checking && phase == null,
+        showFailure = phase == null,
         buttons = {
             val send = reviewed?.let { f.reviewActions.command(it, la != null) { plan -> f.send(plan) } }
             when (phase) {
@@ -116,12 +120,14 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
                     (phase as? ChainSendFlow.Phase.Failed)?.let { Txt(it.message, T.uiRegular, colors.danger); Gap(8.dp) }
                     ButtonPair(stringResource(R.string.outcome_view_activity), { leave(); model.openActivity(nav) }, stringResource(R.string.action_done), { leave() })
                 }
-                else -> if (status.unavailable != null) {
+                else -> if (f.checking && phase == null && la == null) {
+                    PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, disabledReason = stringResource(R.string.review_checking_network), round = true)
+                } else if (status.unavailable != null) {
                     PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, round = true, unavailable = status.unavailable, onUnavailable = status.blocked)
                 } else if (la != null) {
                     LookAlikeButtons(
                         f.amountLabel(amt), send, signing = phase is ChainSendFlow.Phase.Signing,
-                        canSend = phase == null && send != null && nav.idle, onEdit = exit,
+                        canSend = phase == null && !f.checking && send != null && nav.idle, onEdit = exit,
                     )
                 } else {
                     PrimaryButton(label, send?.run ?: app.flickwallet.ui.NoAction, Modifier.fillMaxWidth(), enabled = phase == null && send != null && nav.idle, round = true)
@@ -141,15 +147,23 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
             if (!spec.usdFirst) usd()
             Gap(24.dp)
             LookAlikeNote(la)
-            ReviewToLabel(stringResource(R.string.review_to_address, spec.chainName), if (la == null && !f.isOwnAddress) f.ownWallet?.name else null)
-            Gap(8.dp)
-            AddressBlock(to, bright = la == null, highlight = la?.groups.orEmpty().toSet())
-            ReviewToNotes(la, f.isOwnAddress, known = to in f.sentTo || f.ownWallet != null, saved = model.addressBook.pickedFor(f.chain, to))
         }
-        Gap(16.dp)
-        Card(rowPad = 16.dp) {
-            if (walletList.size >= 2) LabelValue(stringResource(R.string.label_from), WalletLabels.withWallet(f.entry, groupsNow), centered = true)
-            LabelValue(stringResource(R.string.label_network), DetailRows.network(f.chain, model.coreNetwork), centered = true)
+        ReviewRoute(
+            from = if (walletList.size >= 2) names.of(f.entry) else null,
+            network = DetailRows.network(f.chain, model.coreNetwork),
+        ) {
+            Column(Modifier.padding(end = Shapes.rail)) {
+                ReviewToLabel(stringResource(R.string.review_to_address, spec.chainName), if (la == null && !f.isOwnAddress) f.ownWallet?.let(names::of) else null)
+                Gap(8.dp)
+                AddressBlock(to, bright = la == null, highlight = la?.groups.orEmpty().toSet())
+                LookAlikeCompare(la)
+            }
+        }
+        Section {
+            ReviewToNotes(la, f.isOwnAddress, known = to in f.sentTo || f.ownWallet != null, saved = model.addressBook.pickedFor(f.chain, to), compare = false)
+        }
+        if (spec.cardRows.isNotEmpty()) Gap(16.dp)
+        if (spec.cardRows.isNotEmpty()) Card(rowPad = 16.dp) {
             spec.cardRows.forEach { r ->
                 if (r.value == null) LabelValue(r.label, AmountUsd.DASH, centered = true)
                 else LabelValue(r.label, r.value, valueSuffix = r.suffix, suffixSpoken = r.suffixSpoken, spoken = r.spoken, live = true, centered = true,

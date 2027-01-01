@@ -35,7 +35,11 @@ class BackfillLane internal constructor(private val pool: EndpointPool) {
     internal suspend fun call(call: RpcCall) = pool.call(call)
 }
 
-internal class RegisteredRpc(private val pool: EndpointPool) {
+internal sealed interface FinalityRpc {
+    suspend fun <T : Any> confirm(call: RpcCall, decode: (String, Result<RpcResult>) -> T?): T?
+}
+
+internal class RegisteredRpc(private val pool: EndpointPool) : FinalityRpc {
     private val routes = pool.routes
     val history = BackfillLane(pool)
     val budget get() = routes.ranked().firstOrNull()?.bucket
@@ -83,7 +87,7 @@ internal class RegisteredRpc(private val pool: EndpointPool) {
 
     val logs = LogLane { target(routes.primary()) }
 
-    suspend fun <T : Any> confirm(call: RpcCall, decode: (String, Result<RpcResult>) -> T?) = routes.confirm(call, decode)
+    override suspend fun <T : Any> confirm(call: RpcCall, decode: (String, Result<RpcResult>) -> T?) = routes.confirm(call, decode)
 
     class Plan(val round: Round, pending: List<Pair<PendingPlan, Part?>>, val window: BatchHistory.Window?,
         members: List<SyncWallet>, val withBlock: Boolean, val known: Long?,

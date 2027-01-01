@@ -28,7 +28,7 @@ object Unsent {
 
     fun of(row: TxRow, rows: List<TxRow>): State? {
         if (!own(row)) return null
-        val siblings = if (row.nonce == null) emptyList() else rows.filter { own(it) && it.hash != row.hash && it.nonce == row.nonce }
+        val siblings = if (row.nonce == null) emptyList() else rows.filter { own(it) && it.hash != row.hash && it.asset.chain == row.asset.chain && it.nonce == row.nonce }
         fun state(kind: Kind, link: TxRow?, at: Long = row.updatedAt) =
             State(kind, link, at, link != null && VisibleRows.samePayment(row, link))
         return when (row.status) {

@@ -24,11 +24,12 @@ enum class LockTimeout(@androidx.annotation.StringRes private val labelRes: Int,
 
 data class WalletInfo(
     val index: Int,
-    val address: String,
+    val address: String?,
     val id: Long = 1,
     val name: String = "Wallet 1",
     val groupAddress: String? = null,
     val gen: Long = 0,
+    val watch: Boolean = false,
 )
 
 data class HistoryNotice(val walletId: Long, val text: String, val episode: Long)

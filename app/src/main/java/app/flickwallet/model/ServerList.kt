@@ -52,6 +52,7 @@ object ServerList {
 
     fun label(chain: ChainKind): String = when (chain) {
         ChainKind.BTC -> "Bitcoin"
+        ChainKind.BNB -> ChainKind.BNB_NAME
         ChainKind.ETH -> "Ethereum"
         ChainKind.SOLANA -> "Solana"
         ChainKind.TRON -> "Tron"

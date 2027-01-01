@@ -91,11 +91,11 @@ every push to a release branch (`release/vX.Y.Z`):
 - `tests.yml`: the Rust unit tests, `cargo clippy` with warnings denied, and an unsigned
   release APK build with the build checks
 - `semgrep.yml`: static analysis
-- `android-lint.yml`: Android Lint, reported to code scanning
+- `static-analysis.yml`: three parallel jobs: Android Lint (reported to code scanning), a secret
+  scan of every commit in the repository's history with gitleaks' default rules, and actionlint
+  and zizmor on `.github/`
 - `cargo-audit.yml` and `cargo-deny.yml`: known vulnerabilities, licenses and sources of the
   Rust dependencies
-- `gitleaks.yml`: a secret scan of every commit in the repository's history, with gitleaks'
-  default rules
 - `dynamic.yml`: the generated-input tests with a new seed for each run (taken from the run's
   id and attempt) and scale 100, within a 20-minute limit. The run summary shows the seed and
   the command that repeats the run. A manual run can set the seed and the scale.

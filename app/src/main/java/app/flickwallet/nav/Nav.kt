@@ -22,7 +22,7 @@ sealed interface Route {
     data object Welcome : Route
     data class SetPin(val purpose: SetPinPurpose) : Route { override val secrecy = Secrecy.SECURE }
 
-    enum class SetPinPurpose { CREATE, IMPORT, MIGRATE, CHANGE }
+    enum class SetPinPurpose { CREATE, IMPORT, MIGRATE, CHANGE, WATCH }
 
     enum class BackupEnd { HOME, RECEIVE }
 
@@ -40,7 +40,7 @@ sealed interface Route {
     data class TxDetail(val id: Long) : Route
     data object Receive : Route
     data object BtcAddresses : Route
-    data class Send(val asset: AssetId? = null, val to: String? = null, val amount: String? = null, val fixed: Boolean = false, val token: AssetId? = null) : Route {
+    data class Send(val asset: AssetId? = null, val to: String? = null, val amount: String? = null, val fixed: Boolean = false, val token: AssetId? = null, val chain: app.flickwallet.core.ChainKind? = null) : Route {
         internal var entry = Any()
     }
     data object Review : Route { override val secrecy = Secrecy.SECURE }
@@ -59,6 +59,8 @@ sealed interface Route {
     data object EditAccounts : Route
     data object AddWallet : Route
     data class NameWallet(val first: Boolean) : Route
+    data class AddWatch(val first: Boolean) : Route { override val secrecy = Secrecy.SECURE }
+    data class NameWatch(val first: Boolean) : Route
 }
 
 class Nav(start: Route) {

@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 use crate::btc::{self, Bitcoin};
 use crate::chain::{AddressCheck, ChainId, ChainKeys, ChainSigner, DerivedAccount, Network, Signed};
 use crate::error::{CoreError, Result};
+use crate::eth::evm::{self, EvmChain};
 use crate::eth::{self, EthRequest, Ethereum, abi, address, u256};
 use crate::mnemonic::{self, Seed};
 use crate::solana::{self, Solana, SolanaPlan};
@@ -25,6 +26,9 @@ pub enum SignPlan {
         to: String,
         amount: String,
         token: Option<String>,
+    },
+    Bnb {
+        request: EthRequest,
     },
     Btc {
         account_xpub: String,
@@ -50,7 +54,7 @@ pub enum SignPlan {
 
 enum ChainPlan {
     Solana(SolanaPlan),
-    Eth(EthRequest),
+    Evm(EvmChain, EthRequest),
     Btc(btc::SendPlan),
     Tron(tron::TronPlan),
 }
@@ -59,18 +63,12 @@ impl SignPlan {
     fn into_chain(self) -> Result<ChainPlan> {
         Ok(match self {
             SignPlan::Solana { plan } => ChainPlan::Solana(plan),
+            SignPlan::Bnb { request } => ChainPlan::Evm(EvmChain::Bnb, request),
             SignPlan::Eth { chain_id, nonce, max_fee_wei, max_priority_wei, gas_limit, from, to, amount, token } => {
-                ChainPlan::Eth(EthRequest {
-                    chain_id,
-                    nonce,
-                    max_fee_wei,
-                    max_priority_wei,
-                    gas_limit,
-                    from,
-                    to,
-                    amount,
-                    token,
-                })
+                ChainPlan::Evm(
+                    EvmChain::Ethereum,
+                    EthRequest { chain_id, nonce, max_fee_wei, max_priority_wei, gas_limit, from, to, amount, token },
+                )
             }
             SignPlan::Btc { account_xpub, inputs, to, amount_sat, fee_sat, change_sat, change_index } => {
                 ChainPlan::Btc(btc::SendPlan {
@@ -202,7 +200,11 @@ impl Wallet {
 
     pub fn sign(&self, network: Network, account: u32, plan: SignPlan) -> Result<Signed> {
         match plan.into_chain()? {
-            ChainPlan::Eth(req) => self.sign_with::<Ethereum>(network, account, &req),
+            ChainPlan::Evm(chain, req) => {
+                let p = evm_params(chain, network, &req)?;
+                Ethereum::build_with(p, &req)?;
+                self.with_seed(|seed| Ethereum::sign_with(p, seed, account, &req))
+            }
             ChainPlan::Btc(p) => self.sign_with::<Bitcoin>(network, account, &p),
             ChainPlan::Solana(p) => self.sign_with::<Solana>(network, account, &p),
             ChainPlan::Tron(p) => self.sign_with::<Tron>(network, account, &p),
@@ -216,7 +218,7 @@ impl Wallet {
             for &index in &indexes {
                 for &chain in &chains {
                     let (account_pub, address) = match chain {
-                        ChainId::Eth => key_row::<Ethereum>(seed, network, index)?,
+                        ChainId::Eth | ChainId::Bnb => key_row::<Ethereum>(seed, network, index)?,
                         ChainId::Btc => key_row::<Bitcoin>(seed, network, index)?,
                         ChainId::Tron => key_row::<Tron>(seed, network, index)?,
                         ChainId::Solana => key_row::<crate::solana::Solana>(seed, network, index)?,
@@ -267,7 +269,7 @@ pub fn wordlist() -> Vec<String> {
 #[uniffi::export]
 pub fn validate_address(chain: ChainId, network: Network, input: String) -> AddressCheck {
     match chain {
-        ChainId::Eth => Ethereum::validate_address(network, &input),
+        ChainId::Eth | ChainId::Bnb => Ethereum::validate_address(network, &input),
         ChainId::Btc => Bitcoin::validate_address(network, &input),
         ChainId::Tron => Tron::validate_address(network, &input),
         ChainId::Solana => crate::solana::Solana::validate_address(network, &input),
@@ -296,6 +298,15 @@ pub fn keccak256(data: Vec<u8>) -> Vec<u8> {
     crate::keccak::keccak256(&data).to_vec()
 }
 
+fn evm_params(chain: EvmChain, network: Network, req: &EthRequest) -> Result<&'static evm::EvmParams> {
+    evm::params(chain, network).ok_or(crate::CoreError::WrongChainId { chain_id: req.chain_id })
+}
+
+#[uniffi::export]
+pub fn bnb_tokens(network: Network) -> Vec<String> {
+    evm::params(EvmChain::Bnb, network).into_iter().flat_map(|p| p.tokens).map(address::to_checksum).collect()
+}
+
 pub fn chain_id_for(network: Network) -> u64 {
     eth::chain_id(network)
 }
@@ -303,7 +314,7 @@ pub fn chain_id_for(network: Network) -> u64 {
 #[uniffi::export]
 pub fn verify_signed(network: Network, plan: SignPlan, id: String, raw: Vec<u8>) -> Result<()> {
     match plan.into_chain()? {
-        ChainPlan::Eth(req) => Ethereum::verify(network, &req, &id, &raw),
+        ChainPlan::Evm(chain, req) => Ethereum::verify_with(evm_params(chain, network, &req)?, &req, &id, &raw),
         ChainPlan::Btc(p) => Bitcoin::verify(network, &p, &id, &raw),
         ChainPlan::Solana(p) => Solana::verify(network, &p, &id, &raw),
         ChainPlan::Tron(p) => Tron::verify(network, &p, &id, &raw),
@@ -329,6 +340,7 @@ pub fn fee_limits() -> FeeLimits {
 #[uniffi::export]
 pub fn known_tokens(chain: ChainId, network: Network) -> Vec<String> {
     match chain {
+        ChainId::Bnb => bnb_tokens(network),
         ChainId::Eth => eth::known_tokens(network).iter().map(address::to_checksum).collect(),
         ChainId::Btc => Vec::new(),
         ChainId::Tron => tron::known_tokens(network).iter().map(tron::address::encode).collect(),

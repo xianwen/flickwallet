@@ -16,7 +16,7 @@
     <string name="welcome_create">Create new wallet</string>
     <string name="welcome_import">Import wallet</string>
     <string name="welcome_import_existing">Import existing wallet</string>
-    <string name="welcome_chains">Bitcoin, Ethereum, Tron and Solana.</string>
+    <string name="welcome_chains">Bitcoin, Ethereum, Tron, Solana and BNB Chain.</string>
 
     <string name="pin_set">Set PIN</string>
     <string name="pin_confirm">Confirm PIN</string>
@@ -148,4 +148,26 @@
     <string name="import_review_unchecked">Other accounts could not be checked.</string>
     <string name="naming_next_import">Next</string>
     <string name="import_review_no_address">No address could be derived.</string>
+    <string name="import_review_show_address">Show full address</string>
+    <string name="import_review_hide_address">Hide full address</string>
+    <string name="watch_only_no_send">Watch-only wallets can\'t send.</string>
+    <string name="watch_only_no_phrase">Watch-only wallets have no recovery phrase.</string>
+    <string name="watch_only_wallet">Watch-only wallet</string>
+    <string name="watch_only">Watch-only</string>
+    <string name="watch_field_hint">Address or %1$s</string>
+    <string name="watch_field_label">Address or account key</string>
+    <string name="watch_clear">Clear</string>
+    <string name="watch_this_address_only">This address only</string>
+    <string name="watch_whole_account">Whole account</string>
+    <string name="watch_wrong_network_testnet">This is a testnet address.</string>
+    <string name="watch_wrong_network_mainnet">This is a mainnet address.</string>
+    <string name="watch_unsupported_key">%1$s isn\'t supported yet. Use a %2$s.</string>
+    <string name="watch_unsupported_other">This key isn\'t supported yet. Use a %1$s.</string>
+    <string name="watch_secret">Never paste a phrase or private key here. Cleared, nothing saved.</string>
+    <string name="watch_already_added">Already added: %1$s</string>
+    <string name="watch_in_signing">Already in %1$s</string>
+    <string name="watch_receive_line">Watch-only · %1$s</string>
+    <string name="import_already_watched">Already watched: %1$s</string>
+    <string name="import_replace_explain">This phrase\'s Ethereum address %1$s is a watch-only wallet. Replacing it adds this wallet with its keys and keeps the name and history. The watch-only wallet goes once this wallet is saved.</string>
+    <string name="import_replace">Replace with this wallet</string>
 </resources>

@@ -16,18 +16,27 @@ enum class AssetId(val symbol: String, val decimals: Int, val chain: ChainKind) 
 
     TRX("TRX", 6, ChainKind.TRON),
     SOL("SOL", 9, ChainKind.SOLANA),
+    BNB("BNB", 18, ChainKind.BNB),
     USDT_ETH("USDT", 6, ChainKind.ETH),
     USDC_ETH("USDC", 6, ChainKind.ETH),
 
     USDT_TRON("USDT", 6, ChainKind.TRON),
     USDC_SOL("USDC", 6, ChainKind.SOLANA),
     USDT_SOL("USDT", 6, ChainKind.SOLANA),
+    BINANCE_PEG_USDT("Binance-Peg USDT", 18, ChainKind.BNB),
+    BINANCE_PEG_USDC("Binance-Peg USDC", 18, ChainKind.BNB),
     ;
 
-    val token: AssetId get() = entries.first { it.symbol == symbol }
+    val token: AssetId get() = when (this) {
+        USDT_SOL, USDT_TRON -> USDT_ETH
+        USDC_SOL -> USDC_ETH
+        else -> this
+    }
 
-    val members: List<AssetId> get() = entries.filter { it.symbol == symbol }
+    val members: List<AssetId> get() = entries.filter { it.token == token }
 
+    val ticker get() = if (pegged) symbol.substringAfterLast(' ') else symbol
+    val pegged get() = this == BINANCE_PEG_USDT || this == BINANCE_PEG_USDC
     val shared: Boolean get() = members.size > 1
 
     companion object {
@@ -40,7 +49,7 @@ enum class AssetId(val symbol: String, val decimals: Int, val chain: ChainKind) 
         fun sqlList(chain: ChainKind? = null): String = entries.filter { chain == null || it.chain == chain }.joinToString(",", "(", ")") { "'${it.name}'" }
 
         fun of(net: EthNetwork, chains: Collection<ChainKind>): List<AssetId> =
-            entries.filter { a -> a.chain in chains && (a.chain != ChainKind.ETH || a == ETH || a in net.tokens) }
+            entries.filter { a -> a.chain in chains && (a.chain != ChainKind.BNB || net.network == Network.MAINNET) && (a.chain != ChainKind.ETH || a == ETH || a in net.tokens) }
 
         fun all(net: EthNetwork): List<AssetId> = of(net, ChainKind.entries)
     }
@@ -49,7 +58,7 @@ enum class AssetId(val symbol: String, val decimals: Int, val chain: ChainKind) 
 val ChainKind.linesBeforeKey: Boolean
     get() = when (this) {
         ChainKind.ETH, ChainKind.BTC -> true
-        ChainKind.TRON, ChainKind.SOLANA -> false
+        ChainKind.TRON, ChainKind.SOLANA, ChainKind.BNB -> false
     }
 
 enum class EndpointKind { DEFAULT, ADDED, OWN }
@@ -72,8 +81,8 @@ data class EndpointConfig(
 }
 
 data class EthNetwork(
-    val network: Network,
-    val chainId: Long,
+    override val network: Network,
+    override val chainId: Long,
     val usdc: String,
     val usdt: String?,
     val ethUsdFeed: String,
@@ -82,13 +91,16 @@ data class EthNetwork(
     val defaultEndpoints: List<EndpointConfig>,
     val historyHosts: List<HistoryHostConfig>,
     val historyFloorBlock: Long = 0,
-) {
+) : EvmNetwork {
+    override val native get() = AssetId.ETH
+    override fun plan(request: app.flickwallet.core.SendRequest) = app.flickwallet.core.CorePlan.Eth(request)
+
     val displayName: String get() = if (network == Network.MAINNET) "Ethereum mainnet" else "Sepolia testnet"
 
     val testnetRowValue: String? get() = if (network == Network.MAINNET) null else displayName
 
-    fun tokenContract(asset: AssetId): String? = when (asset) {
-        AssetId.ETH -> null
+    override fun tokenContract(asset: AssetId): String? = when (asset) {
+        AssetId.ETH, AssetId.BNB, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT -> null
         AssetId.USDC_ETH -> usdc
         AssetId.USDT_ETH -> usdt
         AssetId.BTC, AssetId.TRX, AssetId.USDT_TRON, AssetId.SOL, AssetId.USDC_SOL, AssetId.USDT_SOL -> null

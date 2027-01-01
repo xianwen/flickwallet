@@ -78,23 +78,23 @@ class WalletRepository(
         internal fun spamRefs(db: SQLiteDatabase, walletId: Long, address: String, chain: ChainKind): SpamRules.Refs {
             fun list(sql: String, args: Array<String>?) = db.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
             val scope = arrayOf(walletId.toString(), address)
+            val assets = AssetId.sqlList(chain)
             val paid = list(
-                "SELECT DISTINCT counterparty FROM tx WHERE wallet_id = ? AND address = ? AND counterparty IS NOT NULL " +
+                "SELECT DISTINCT counterparty FROM tx WHERE wallet_id = ? AND address = ? AND asset IN $assets AND counterparty IS NOT NULL " +
                     "AND (($OWN_SEND_SQL AND status IN ('CONFIRMED','FINAL')) OR ($CHAIN_READ_SEND_SQL))",
                 scope,
             )
             val unproven = list(
-                "SELECT DISTINCT counterparty FROM tx WHERE wallet_id = ? AND address = ? AND counterparty IS NOT NULL " +
+                "SELECT DISTINCT counterparty FROM tx WHERE wallet_id = ? AND address = ? AND asset IN $assets AND counterparty IS NOT NULL " +
                     "AND $CHAIN_READ_OUT_SQL AND status IN ('CONFIRMED','FINAL') AND tx_sender IS NULL " +
                     "AND amount <> '0' AND amount NOT LIKE '-%' AND error IS NOT '${TxRow.NOT_SENDER}'",
                 scope,
             )
-            val assets = AssetId.entries.filter { it.chain == chain }.joinToString(",", "(", ")") { "'${it.name}'" }
             val own = HashSet<String>().apply { if (address.isNotEmpty()) add(address) }
             own += list("SELECT address FROM account_key WHERE chain = ?", arrayOf(chain.name))
             own += list("SELECT DISTINCT address FROM balance WHERE asset IN $assets AND address <> ''", null)
             when (chain) {
-                ChainKind.ETH -> own += list("SELECT address FROM wallets WHERE address IS NOT NULL", null)
+                ChainKind.ETH, ChainKind.BNB -> own += list("SELECT address FROM wallets WHERE address IS NOT NULL", null)
                 ChainKind.BTC -> own += Wallets.btcOwners(db).keys
                 ChainKind.SOLANA, ChainKind.TRON -> Unit
             }
@@ -144,7 +144,7 @@ class WalletRepository(
             "AND amount <> '0' AND amount NOT LIKE '-%'"
         const val BTC_PLAN_PREFIX = "btc_plan_"
         const val TRON_PLAN_PREFIX = "tron_plan_"
-        fun perWallet(key: String) = key in PER_WALLET || key.startsWith("hist_") || key.startsWith(BTC_PLAN_PREFIX) || key.startsWith(TRON_PLAN_PREFIX) || key.startsWith("sol_plan_")
+        fun perWallet(key: String) = key.startsWith("bnb_") || key in PER_WALLET || key.startsWith("hist_") || key.startsWith(BTC_PLAN_PREFIX) || key.startsWith(TRON_PLAN_PREFIX) || key.startsWith("sol_plan_")
     }
 
     @Volatile var removed = false
@@ -168,6 +168,7 @@ class WalletRepository(
         nowMs: Long,
         name: String? = null,
         groupAddress: String? = null,
+        nameAuto: Boolean = false,
     ) = store.write(setOf(Table.WALLET, Table.ACCOUNT, Table.NOTIFY)) { db ->
             if (removed) return@write
         NoticeBaselines.open(db, walletId, nowMs)
@@ -176,7 +177,7 @@ class WalletRepository(
             put("address", address)
             put("created_block", createdBlock)
             put("created_at", nowMs)
-            if (name != null) { put("name", name); putNull("name_n") }
+            if (name != null) { put("name", name); putNull("name_n"); put("name_auto", if (nameAuto) 1 else 0) }
             if (groupAddress != null) put("phrase_id", groupAddress)
         }
         if (db.update("wallets", values, "id = $walletId", null) == 0) {
@@ -220,9 +221,10 @@ class WalletRepository(
 
     @JvmSynthetic internal suspend fun projectBalance(projection: Projection<AssetId>, clock: Clock, onUntimed: () -> Unit) {
         check(projection.id == walletId && projection.native == AssetId.ETH)
+        check(projection.amounts.keys.all { it.chain == projection.native.chain })
         val block = projection.block
         val now = clock.nowMs()
-        if (!projection.begin(this, if (block == null) null else balances()[AssetId.ETH]?.block)) return
+        if (!projection.begin(this, if (block == null) null else balances()[projection.native]?.block)) return
         if (AssetId.ETH in projection.amounts) {
             val old = balances()[AssetId.ETH]
             projection.rise(old?.units, old?.block)?.let { amount ->
@@ -239,11 +241,13 @@ class WalletRepository(
     }
 
     suspend fun saveChainBalances(rows: List<BalanceRow>, height: Long, turn: CommitTurn): Long? {
-        require(rows.all { it.asset.chain == ChainKind.SOLANA })
+        val chain = rows.first().asset.chain
+        require(chain == ChainKind.SOLANA || chain == ChainKind.BNB)
+        require(rows.all { it.asset.chain == chain && it.block == height })
         return store.write(setOf(Table.BALANCE), walletId, null, turn) { db ->
             if (missingWallet(db)) return@write Saved(Disposition.RETIRED, null)
             val old = readBalances(db)
-            val previous = old.values.mapNotNull { it.block }.maxOrNull()
+            val previous = old.values.filter { it.asset.chain == chain }.mapNotNull { it.block }.maxOrNull()
             val changed = rows.filter { old[it.asset]?.units != it.units }
             if ((previous ?: 0) > height || changed.isEmpty()) return@write Saved(Disposition.RETAINED, previous)
             changed.forEach { r ->
@@ -320,7 +324,7 @@ class WalletRepository(
         require(row.direction == Direction.OUT && row.status == TxStatus.SIGNED)
         if (refuseHeldNonce && row.nonce != null) {
             val held = db.rawQuery(
-                "SELECT 1 FROM tx WHERE $w AND log_index = -1 AND status IN ('SIGNED','PENDING') AND nonce = ? AND hash != ?",
+                "SELECT 1 FROM tx WHERE $w AND asset IN ${AssetId.sqlList(row.asset.chain)} AND log_index = -1 AND status IN ('SIGNED','PENDING') AND nonce = ? AND hash != ?",
                 arrayOf(row.nonce.toString(), supersedes ?: row.hash),
             ).use { it.moveToFirst() }
             if (held) throw NonceHeldException()
@@ -334,7 +338,7 @@ class WalletRepository(
                     put("replaced_by", row.hash)
                     put("updated_at", row.createdAt)
                 },
-                "$w AND hash = ? AND log_index = -1 AND status IN (${supersedeFrom.joinToString(",") { "'${it.name}'" }})", arrayOf(supersedes),
+                "$w AND asset IN ${AssetId.sqlList(row.asset.chain)} AND hash = ? AND log_index = -1 AND status IN (${supersedeFrom.joinToString(",") { "'${it.name}'" }})", arrayOf(supersedes),
             )
             check(hit == 1) { "the send to supersede is no longer unsent" }
         }
@@ -508,21 +512,21 @@ class WalletRepository(
         ) > 0
     }
 
-    suspend fun feeMissing(limit: Int): List<TxRow> = store.read { db ->
+    suspend fun feeMissing(limit: Int, chain: ChainKind? = null): List<TxRow> = store.read { db ->
         db.rawQuery(
-            "SELECT * FROM tx WHERE $w AND direction = 'OUT' AND fee IS NULL AND error IS NOT '${TxRow.NOT_SENDER}' AND status IN ('CONFIRMED','FINAL','FAILED') ORDER BY created_at DESC LIMIT $limit",
+            "SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND direction = 'OUT' AND fee IS NULL AND error IS NOT '${TxRow.NOT_SENDER}' AND status IN ('CONFIRMED','FINAL','FAILED') ORDER BY created_at DESC LIMIT $limit",
             null,
         ).use { c -> c.rows() }
     }
 
-    suspend fun setFee(hash: String, fee: BigInteger) = store.write(setOf(Table.TX), walletId) { db ->
+    suspend fun setFee(hash: String, fee: BigInteger, chain: ChainKind) = store.write(setOf(Table.TX), walletId) { db ->
         if (removed) return@write
-        db.update("tx", ContentValues().apply { put("fee", fee.toString()) }, "$w AND hash = ? AND fee IS NULL", arrayOf(hash))
+        db.update("tx", ContentValues().apply { put("fee", fee.toString()) }, "$w AND asset IN ${AssetId.sqlList(chain)} AND hash = ? AND fee IS NULL", arrayOf(hash))
     }
 
-    suspend fun markNotSender(hash: String) = store.write(setOf(Table.TX), walletId) { db ->
+    suspend fun markNotSender(hash: String, chain: ChainKind) = store.write(setOf(Table.TX), walletId) { db ->
         if (removed) return@write
-        db.update("tx", ContentValues().apply { put("error", TxRow.NOT_SENDER) }, "$w AND hash = ? AND fee IS NULL AND error IS NULL", arrayOf(hash))
+        db.update("tx", ContentValues().apply { put("error", TxRow.NOT_SENDER) }, "$w AND asset IN ${AssetId.sqlList(chain)} AND hash = ? AND fee IS NULL AND error IS NULL", arrayOf(hash))
     }
 
     suspend fun ownSend(hash: String): TxRow? = store.read { db ->
@@ -542,13 +546,13 @@ class WalletRepository(
         ) > 0
     }
 
-    suspend fun markDropped(hash: String, nowMs: Long, checks: Int, ms: Long): Boolean = store.write(setOf(Table.TX), walletId) { db ->
+    suspend fun markDropped(hash: String, nowMs: Long, checks: Int, ms: Long, chain: ChainKind): Boolean = store.write(setOf(Table.TX), walletId) { db ->
         if (removed) return@write false
         db.compileStatement(
             "UPDATE tx SET status = 'DROPPED', updated_at = ?, unknown_checks = ?, unknown_ms = ?, unknown_at = ? " +
-                "WHERE $w AND hash = ? AND log_index = -1 AND status IN ('SIGNED','PENDING','UNSEEN') AND nonce IS NOT NULL " +
+                "WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND hash = ? AND log_index = -1 AND status IN ('SIGNED','PENDING','UNSEEN') AND nonce IS NOT NULL " +
                 "AND NOT EXISTS (SELECT 1 FROM tx h WHERE h.wallet_id = tx.wallet_id AND h.address = tx.address AND h.log_index = -1 " +
-                "AND h.status IN ('SIGNED','PENDING','UNSEEN') AND h.nonce > tx.nonce)",
+                "AND h.asset IN ${AssetId.sqlList(chain)} AND h.status IN ('SIGNED','PENDING','UNSEEN') AND h.nonce > tx.nonce)",
         ).use { st ->
             st.bindLong(1, nowMs)
             st.bindLong(2, checks.toLong())
@@ -565,7 +569,7 @@ class WalletRepository(
         }
     }
 
-    suspend fun replaceNonceSiblings(hash: String, nonce: Long, nowMs: Long) = store.write(setOf(Table.TX), walletId) { db ->
+    suspend fun replaceNonceSiblings(hash: String, nonce: Long, nowMs: Long, chain: ChainKind) = store.write(setOf(Table.TX), walletId) { db ->
         if (removed) return@write
         db.update(
             "tx",
@@ -577,25 +581,25 @@ class WalletRepository(
                 put("unknown_ms", 0)
                 putNull("unknown_at")
             },
-            "$w AND log_index = -1 AND nonce = ? AND hash != ? AND status IN ('SIGNED','PENDING','UNSEEN','SUPERSEDED','DROPPED')",
+            "$w AND asset IN ${AssetId.sqlList(chain)} AND log_index = -1 AND nonce = ? AND hash != ? AND status IN ('SIGNED','PENDING','UNSEEN','SUPERSEDED','DROPPED')",
             arrayOf(nonce.toString(), hash),
         )
     }
 
-    suspend fun reusable(latestNonce: Long): List<TxRow> = store.read { db ->
+    suspend fun reusable(latestNonce: Long, chain: ChainKind = ChainKind.ETH): List<TxRow> = store.read { db ->
         db.rawQuery(
-            "SELECT * FROM tx WHERE $w AND log_index = -1 AND status IN ('UNSEEN','DROPPED') AND nonce IS NOT NULL AND nonce >= ? " +
+            "SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND log_index = -1 AND status IN ('UNSEEN','DROPPED') AND nonce IS NOT NULL AND nonce >= ? " +
                 "AND NOT EXISTS (SELECT 1 FROM tx h WHERE h.wallet_id = tx.wallet_id AND h.address = tx.address AND h.log_index = -1 " +
-                "AND h.status IN ('SIGNED','PENDING') AND h.nonce = tx.nonce) ORDER BY nonce, created_at",
+                "AND h.asset IN ${AssetId.sqlList(chain)} AND h.status IN ('SIGNED','PENDING') AND h.nonce = tx.nonce) ORDER BY nonce, created_at",
             arrayOf(latestNonce.toString()),
         ).use { c -> c.rows() }
     }
 
-    suspend fun deadWatch(limit: Int = DEAD_WATCH_MAX): List<TxRow> {
-        val horizon = meta(META_DEAD_HORIZON)?.toLongOrNull() ?: 0L
+    suspend fun deadWatch(limit: Int = DEAD_WATCH_MAX, chain: ChainKind = ChainKind.ETH): List<TxRow> {
+        val horizon = meta(horizonKey(chain, META_DEAD_HORIZON))?.toLongOrNull() ?: 0L
         return store.read { db ->
             db.rawQuery(
-                "SELECT * FROM tx WHERE $w AND log_index = -1 AND status IN ('DROPPED','REPLACED','SUPERSEDED') AND nonce IS NOT NULL AND nonce >= ? " +
+                "SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND log_index = -1 AND status IN ('DROPPED','REPLACED','SUPERSEDED') AND nonce IS NOT NULL AND nonce >= ? " +
                     "ORDER BY nonce, created_at LIMIT $limit",
                 arrayOf(horizon.toString()),
             ).use { c -> c.rows() }
@@ -630,13 +634,19 @@ class WalletRepository(
         moved
     }
 
-    suspend fun raiseDeadHorizon(nonce: Long) {
-        if (nonce > (meta(META_DEAD_HORIZON)?.toLongOrNull() ?: 0L)) putMeta(META_DEAD_HORIZON, nonce.toString())
+    private fun horizonKey(chain: ChainKind, key: String) = when (chain) {
+        ChainKind.ETH -> key
+        ChainKind.BNB -> "bnb_$key"
+        else -> error("No EVM nonce for $chain")
     }
 
-    suspend fun watched(): List<TxRow> = store.read { db ->
+    suspend fun raiseDeadHorizon(nonce: Long, chain: ChainKind) {
+        if (nonce > (meta(horizonKey(chain, META_DEAD_HORIZON))?.toLongOrNull() ?: 0L)) putMeta(horizonKey(chain, META_DEAD_HORIZON), nonce.toString())
+    }
+
+    suspend fun watched(chain: ChainKind? = null): List<TxRow> = store.read { db ->
         db.rawQuery(
-            "SELECT * FROM tx WHERE $w AND log_index = -1 AND status IN ('SIGNED','PENDING','UNSEEN','CONFIRMED') ORDER BY created_at",
+            "SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND log_index = -1 AND status IN ('SIGNED','PENDING','UNSEEN','CONFIRMED') ORDER BY created_at",
             null,
         ).use { c -> c.rows() }
     }
@@ -649,16 +659,16 @@ class WalletRepository(
         ).use { c -> c.rows() }
     }
 
-    suspend fun confirmed(): List<TxRow> = store.read { db ->
-        db.rawQuery("SELECT * FROM tx WHERE $w AND status = 'CONFIRMED' ORDER BY block, created_at", null).use { c -> c.rows() }
+    suspend fun confirmed(chain: ChainKind = ChainKind.ETH): List<TxRow> = store.read { db ->
+        db.rawQuery("SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND status = 'CONFIRMED' ORDER BY block, created_at", null).use { c -> c.rows() }
     }
 
-    suspend fun supersededWatch(): List<TxRow> {
-        val horizon = rejectedHorizon()
+    suspend fun supersededWatch(chain: ChainKind = ChainKind.ETH): List<TxRow> {
+        val horizon = rejectedHorizon(chain)
         return store.read { db ->
         db.rawQuery(
             "SELECT DISTINCT o.* FROM tx o JOIN tx n ON n.log_index = -1 AND n.wallet_id = o.wallet_id AND n.address = o.address AND n.hash != o.hash " +
-                "AND (n.nonce = o.nonce OR n.hash = o.replaced_by) " +
+                "AND n.asset IN ${AssetId.sqlList(chain)} AND o.asset IN ${AssetId.sqlList(chain)} AND (n.nonce = o.nonce OR n.hash = o.replaced_by) " +
                 "WHERE o.wallet_id = $walletId AND o.address = '$address' AND o.log_index = -1 AND o.status = 'SUPERSEDED' AND (n.status IN ('SIGNED','PENDING','UNSEEN') " +
                 "OR (n.status = 'REJECTED' AND n.hash = o.replaced_by AND o.nonce >= ?))",
             arrayOf(horizon.toString()),
@@ -666,20 +676,20 @@ class WalletRepository(
         }
     }
 
-    suspend fun rejectedWatch(): List<TxRow> {
-        val horizon = rejectedHorizon()
+    suspend fun rejectedWatch(chain: ChainKind = ChainKind.ETH): List<TxRow> {
+        val horizon = rejectedHorizon(chain)
         return store.read { db ->
             db.rawQuery(
-                "SELECT * FROM tx WHERE $w AND log_index = -1 AND status = 'REJECTED' AND nonce IS NOT NULL AND nonce >= ? ORDER BY nonce",
+                "SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND log_index = -1 AND status = 'REJECTED' AND nonce IS NOT NULL AND nonce >= ? ORDER BY nonce",
                 arrayOf(horizon.toString()),
             ).use { c -> c.rows() }
         }
     }
 
-    suspend fun rejectedHorizon(): Long = meta(META_REJECTED_HORIZON)?.toLongOrNull() ?: 0L
+    suspend fun rejectedHorizon(chain: ChainKind = ChainKind.ETH): Long = meta(horizonKey(chain, META_REJECTED_HORIZON))?.toLongOrNull() ?: 0L
 
-    suspend fun raiseRejectedHorizon(nonce: Long) {
-        if (nonce > rejectedHorizon()) putMeta(META_REJECTED_HORIZON, nonce.toString())
+    suspend fun raiseRejectedHorizon(nonce: Long, chain: ChainKind) {
+        if (nonce > rejectedHorizon(chain)) putMeta(horizonKey(chain, META_REJECTED_HORIZON), nonce.toString())
     }
 
     fun observeActivity(limit: Int = 200): Flow<List<TxRow>> = store.observe(setOf(Table.TX, Table.PRICE), walletId) { db -> readActivity(db, limit).rows }
@@ -798,13 +808,14 @@ class WalletRepository(
         return bookEvidence(id, network)
     }
 
-    suspend fun counterparties(): List<Counterparty> = store.read { db ->
+    suspend fun counterparties(chain: ChainKind? = null): List<Counterparty> = store.read { db ->
+        val scope = chain?.let { "AND asset IN ${AssetId.sqlList(it)}" }.orEmpty()
         val ownSendMined = "$OWN_SEND_SQL AND status IN ('CONFIRMED','FINAL')"
         val chainReadSend = CHAIN_READ_SEND_SQL
         db.rawQuery(
             "SELECT counterparty, MAX(($ownSendMined) OR ($chainReadSend)), " +
                 "MAX(COALESCE(block_time, CASE WHEN log_index = -1 AND raw IS NOT NULL THEN created_at ELSE 0 END)) FROM tx " +
-                "WHERE $w AND counterparty IS NOT NULL GROUP BY counterparty",
+                "WHERE $w $scope AND counterparty IS NOT NULL GROUP BY counterparty",
             null,
         ).use { c -> buildList { while (c.moveToNext()) add(Counterparty(c.getString(0), c.getInt(1) == 1, c.getLong(2))) } }
     }.groupBy { if (it.address.startsWith("0x", ignoreCase = true)) it.address.lowercase() else it.address }.values.map { same ->
@@ -815,11 +826,11 @@ class WalletRepository(
         )
     }.sortedByDescending { it.lastAt }
 
-    suspend fun sendersMissing(limit: Int, skip: Collection<String> = emptyList()): List<TxRow> = store.read { db ->
+    suspend fun sendersMissing(chain: ChainKind, limit: Int, skip: Collection<String> = emptyList()): List<TxRow> = store.read { db ->
         val skipped = skip.take(SKIP_CAP)
         val clause = if (skipped.isEmpty()) "" else " AND hash NOT IN (${skipped.joinToString(",") { "?" }})"
         db.rawQuery(
-            "SELECT * FROM tx WHERE $w AND $CHAIN_READ_OUT_SQL AND amount <> '0' " +
+            "SELECT * FROM tx WHERE $w AND asset IN ${AssetId.sqlList(chain)} AND $CHAIN_READ_OUT_SQL AND amount <> '0' " +
                 "AND tx_sender IS NULL AND status IN ('CONFIRMED','FINAL')$clause " +
                 "ORDER BY COALESCE(block_time, created_at) DESC LIMIT $limit",
             skipped.toTypedArray(),
@@ -835,18 +846,28 @@ class WalletRepository(
         )
     }
 
-    suspend fun revertFrom(block: Long, nowMs: Long) = store.write(setOf(Table.TX, Table.WALLET_META)) { db ->
-        db.execSQL(
-            "UPDATE wallet_meta SET value = CAST(? AS TEXT) WHERE key = 'logs_scanned_to' AND CAST(value AS INTEGER) >= ?",
-            arrayOf<Any>(block - 1, block),
-        )
+    suspend fun revertFrom(chain: ChainKind, block: Long, nowMs: Long) =
+        store.write(setOf(Table.TX, Table.WALLET_META, Table.HISTORY_PROGRESS)) { db ->
+        require(chain == ChainKind.ETH || chain == ChainKind.BNB)
+        val assets = AssetId.sqlList(chain)
+        if (chain == ChainKind.BNB) {
+            val source = app.flickwallet.data.sync.BnbSync.SOURCE
+            db.delete("history_progress", "source = ? AND low_block >= ?", arrayOf(source, block.toString()))
+            db.execSQL("UPDATE history_progress SET top_block = ? WHERE source = ? AND top_block >= ?",
+                arrayOf<Any>(block - 1, source, block))
+        } else {
+            db.execSQL(
+                "UPDATE wallet_meta SET value = CAST(? AS TEXT) WHERE key = 'logs_scanned_to' AND CAST(value AS INTEGER) >= ?",
+                arrayOf<Any>(block - 1, block),
+            )
+        }
         db.execSQL(
             "UPDATE tx SET status = 'PENDING', block = NULL, block_hash = NULL, updated_at = ? " +
-                "WHERE asset IN $ETH_ASSETS AND log_index = -1 AND block >= ? AND status IN ('CONFIRMED','FAILED')",
+                "WHERE asset IN $assets AND log_index = -1 AND block >= ? AND status IN ('CONFIRMED','FAILED')",
             arrayOf<Any>(nowMs, block),
         )
-        db.delete("tx", "asset IN $ETH_ASSETS AND log_index >= 0 AND block >= ?", arrayOf(block.toString()))
-        db.execSQL("UPDATE tx SET tx_sender = NULL WHERE asset IN $ETH_ASSETS AND log_index < -1 AND block >= ?", arrayOf<Any>(block))
+        db.delete("tx", "asset IN $assets AND log_index >= 0 AND block >= ?", arrayOf(block.toString()))
+        db.execSQL("UPDATE tx SET tx_sender = NULL WHERE asset IN $assets AND log_index < -1 AND block >= ?", arrayOf<Any>(block))
     }
 
     suspend fun recordHead(

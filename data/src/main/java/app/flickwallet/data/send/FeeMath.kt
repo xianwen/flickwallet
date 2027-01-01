@@ -98,7 +98,7 @@ object FeeMath {
             it.direction == Direction.OUT && it.logIndex == -1L && (it.status == TxStatus.SIGNED || it.status == TxStatus.PENDING)
         }
         val sending = inFlight.filter { it.asset == asset }.sumOf { it.amount }
-        val feeReserve = if (asset != AssetId.ETH) BigInteger.ZERO else inFlight.sumOf {
+        val feeReserve = if (asset != AssetId.ETH && asset != AssetId.BNB) BigInteger.ZERO else inFlight.filter { it.asset.chain == asset.chain }.sumOf {
             (it.maxFee ?: BigInteger.ZERO) * BigInteger.valueOf(it.gasLimit ?: 0)
         }
         return (balance - sending - feeReserve).max(BigInteger.ZERO)

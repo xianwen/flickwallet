@@ -11,7 +11,7 @@ import app.flickwallet.data.model.Hex
 import app.flickwallet.data.rpc.RpcCall
 
 import app.flickwallet.data.rpc.RpcException
-class EthReads(val net: EthNetwork) {
+class EthReads(override val net: EthNetwork) : EvmSendReads(net) {
 
     fun readAllCall(account: String, withBlockNumber: Boolean, blockTag: String = "latest"): RpcCall =
         readAllCall(listOf(account), withBlockNumber, blockTag)
@@ -26,7 +26,7 @@ class EthReads(val net: EthNetwork) {
             add(Call3(net.ethUsdFeed, Abi.LATEST_ROUND_DATA))
             if (withBlockNumber) add(Call3(EthNetwork.MULTICALL3, Abi.GET_BLOCK_NUMBER))
         }
-        return ethCall(EthNetwork.MULTICALL3, Multicall3.encode(calls), blockTag)
+        return EvmReads.ethCall(EthNetwork.MULTICALL3, Multicall3.encode(calls), blockTag)
     }
 
     fun parseReadAll(result: JsonValue, withBlockNumber: Boolean): Reading = parseReadAll(result, 1, withBlockNumber).single()
@@ -58,15 +58,51 @@ class EthReads(val net: EthNetwork) {
         return balances.map { (eth, tokens) -> Reading(eth, tokens, price, block) }
     }
 
-    fun feedCall(feed: String): RpcCall = ethCall(feed, Abi.LATEST_ROUND_DATA, "latest")
+    fun feedCall(feed: String): RpcCall = EvmReads.ethCall(feed, Abi.LATEST_ROUND_DATA, "latest")
 
     fun parseFeed(result: JsonValue): PriceReading? {
         val b = runCatching { Hex.decode(result.string) }.getOrNull() ?: return null
         return if (b.size >= 160) PriceReading(Abi.int(b, 1), Abi.uint(b, 3).toLong()) else null
     }
 
+    fun transferFilters(account: String) = EvmReads.transferFilters(account, net.tokens.map { net.tokenContract(it)!! })
+
+    fun logsCall(filter: JsonValue, fromBlock: Long, toBlock: Long) = EvmReads.logsCall(filter, fromBlock, toBlock)
+
+    fun logsSinceCall(filter: JsonValue, fromBlock: Long): RpcCall {
+        val f = LinkedHashMap(filter.obj)
+        f["fromBlock"] = jStr(Hex.quantity(fromBlock))
+        return RpcCall("eth_getLogs", listOf(JsonValue.Obj(f)))
+    }
+
+    private fun Result3.uintOrNull(): BigInteger? = if (success && returnData.size >= 32) Abi.uint(returnData, 0) else null
+}
+
+internal object EvmReads {
+    fun transferFilters(account: String, contracts: List<String>): List<JsonValue> {
+        val tokens = JsonValue.Arr(contracts.map { jStr(it) })
+        val me = jStr(Abi.addressTopic(account))
+        return listOf(
+            jObj("address" to tokens, "topics" to jArr(jStr(Abi.TRANSFER_TOPIC), me)),
+            jObj("address" to tokens, "topics" to jArr(jStr(Abi.TRANSFER_TOPIC), JsonValue.Null, me)),
+        )
+    }
+
+    fun logsCall(filter: JsonValue, fromBlock: Long, toBlock: Long): RpcCall {
+        val f = LinkedHashMap(filter.obj)
+        f["fromBlock"] = jStr(Hex.quantity(fromBlock))
+        f["toBlock"] = jStr(Hex.quantity(toBlock))
+        return RpcCall("eth_getLogs", listOf(JsonValue.Obj(f)))
+    }
+
+    fun ethCall(to: String, data: ByteArray, blockTag: String) =
+        RpcCall("eth_call", listOf(jObj("to" to jStr(to), "data" to jStr(Hex.encode(data))), jStr(blockTag)))
+}
+
+
+open class EvmSendReads(open val net: app.flickwallet.data.model.EvmNetwork) {
     fun ethBalanceCall(account: String, blockTag: String = "latest"): RpcCall =
-        ethCall(EthNetwork.MULTICALL3, Abi.call(Abi.GET_ETH_BALANCE, Abi.addressWord(account)), blockTag)
+        EvmReads.ethCall(EthNetwork.MULTICALL3, Abi.call(Abi.GET_ETH_BALANCE, Abi.addressWord(account)), blockTag)
 
     fun parseUint(result: JsonValue): BigInteger {
         val bytes = runCatching { Hex.decode(result.string) }.getOrElse { throw RpcException.Malformed(it) }
@@ -99,31 +135,4 @@ class EthReads(val net: EthNetwork) {
         "eth_estimateGas",
         listOf(jObj("from" to jStr(from), "to" to jStr(to), "value" to jStr(Hex.quantity(valueWei)), "data" to jStr(Hex.encode(data)))),
     )
-
-    fun transferFilters(account: String): List<JsonValue> {
-        val tokens = JsonValue.Arr(net.tokens.map { jStr(net.tokenContract(it)!!) })
-        val me = jStr(Abi.addressTopic(account))
-        return listOf(
-            jObj("address" to tokens, "topics" to jArr(jStr(Abi.TRANSFER_TOPIC), me)),
-            jObj("address" to tokens, "topics" to jArr(jStr(Abi.TRANSFER_TOPIC), JsonValue.Null, me)),
-        )
-    }
-
-    fun logsCall(filter: JsonValue, fromBlock: Long, toBlock: Long): RpcCall {
-        val f = LinkedHashMap(filter.obj)
-        f["fromBlock"] = jStr(Hex.quantity(fromBlock))
-        f["toBlock"] = jStr(Hex.quantity(toBlock))
-        return RpcCall("eth_getLogs", listOf(JsonValue.Obj(f)))
-    }
-
-    fun logsSinceCall(filter: JsonValue, fromBlock: Long): RpcCall {
-        val f = LinkedHashMap(filter.obj)
-        f["fromBlock"] = jStr(Hex.quantity(fromBlock))
-        return RpcCall("eth_getLogs", listOf(JsonValue.Obj(f)))
-    }
-
-    private fun ethCall(to: String, data: ByteArray, blockTag: String) =
-        RpcCall("eth_call", listOf(jObj("to" to jStr(to), "data" to jStr(Hex.encode(data))), jStr(blockTag)))
-
-    private fun Result3.uintOrNull(): BigInteger? = if (success && returnData.size >= 32) Abi.uint(returnData, 0) else null
 }

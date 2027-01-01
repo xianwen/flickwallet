@@ -30,6 +30,7 @@ pub mod naming;
 pub mod slip10;
 pub mod tron;
 pub mod vault;
+pub mod watch;
 
 pub use error::CoreError;
 pub mod solana;

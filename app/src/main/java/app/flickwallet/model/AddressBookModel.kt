@@ -34,6 +34,7 @@ class AddressBookModel(private val model: AppModel, private val store: Store) {
         val id = model.wallet.value?.id ?: return null
         return when (chain) {
             ChainKind.ETH -> null
+            ChainKind.BNB -> activeEntry()?.address
             ChainKind.BTC -> activeEntry()?.btcAddress
             ChainKind.TRON -> model.tronAddresses.value[id]
             ChainKind.SOLANA -> model.solanaAddresses.value[id]

@@ -78,6 +78,8 @@
     <string name="activity_clear_time">Clear time filter</string>
     <string name="activity_network">Network</string>
     <string name="activity_all_networks">All networks</string>
+    <string name="asset_page_networks">Networks</string>
+    <string name="asset_page_not_loaded">%1$s not loaded</string>
     <string name="activity_clear_network">Clear network filter</string>
     <string name="activity_pending">Pending</string>
     <string name="day_today">Today</string>

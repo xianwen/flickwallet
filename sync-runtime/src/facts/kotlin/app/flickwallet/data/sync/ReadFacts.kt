@@ -15,7 +15,7 @@ data class ChainReadState(
     val endedElapsedMs: Long? = null,
 )
 
-data class SyncWallet(val id: Long, val address: String, val label: String = "Wallet $id", val accountIndex: Int = 0)
+data class SyncWallet(val id: Long, val address: String, val label: String = "Wallet $id", val accountIndex: Int = 0, val watched: String? = null)
 
 enum class Priority { USER, VISIBLE, NEIGHBOUR, BACKGROUND, BACKFILL }
 

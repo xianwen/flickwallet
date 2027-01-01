@@ -6,7 +6,8 @@ import app.flickwallet.core.FlickCore
 import app.flickwallet.core.SendRequest
 import app.flickwallet.core.SignedTx
 import app.flickwallet.core.WalletSecret
-import app.flickwallet.data.eth.EthReads
+import app.flickwallet.data.eth.EvmSendReads
+import app.flickwallet.data.model.BnbNetwork
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.model.Hex
 import app.flickwallet.data.rpc.BroadcastResult
@@ -19,7 +20,7 @@ import app.flickwallet.data.store.TxStatus
 import app.flickwallet.data.store.WalletRepository
 
 import app.flickwallet.data.live.DropRules
-import app.flickwallet.data.model.EthNetwork
+import app.flickwallet.data.model.EvmNetwork
 import app.flickwallet.data.rpc.RpcCodec
 import app.flickwallet.data.sync.RpcLane
 data class SendQuote(
@@ -39,7 +40,7 @@ sealed interface QuoteResult {
     data object FeeOverLimit : QuoteResult
 }
 
-class SendService internal constructor(private val reads: EthReads, private val pool: RpcLane, private val repo: WalletRepository, private val from: String) {
+class SendService internal constructor(private val reads: EvmSendReads, private val pool: RpcLane, private val repo: WalletRepository, private val from: String) {
 
     private fun quantityOf(v: JsonValue?): java.math.BigInteger? {
         val s = (v as? JsonValue.Str)?.value ?: return null
@@ -51,7 +52,7 @@ class SendService internal constructor(private val reads: EthReads, private val 
 
     suspend fun quote(account: String, asset: AssetId, to: String, amount: BigInteger): QuoteResult {
         val token = reads.net.tokenContract(asset)
-        if (asset != AssetId.ETH && token == null) return QuoteResult.WouldFail(SendRefusal.NotOnNetwork(asset))
+        if (asset != net.native && token == null) return QuoteResult.WouldFail(SendRefusal.NotOnNetwork(asset))
         val data = try {
             if (token == null) ByteArray(0) else FlickCore.erc20TransferCalldata(to, amount)
         } catch (e: CoreFailure) {
@@ -87,12 +88,12 @@ class SendService internal constructor(private val reads: EthReads, private val 
             ?: return QuoteResult.Unavailable(null)
         val baseFee = baseFees.last()
 
-        val unsent = repo.reusable(latestNonce).firstOrNull()
-        val localNext = repo.watched().mapNotNull { it.nonce }.maxOrNull()?.plus(1) ?: 0
+        val unsent = repo.reusable(latestNonce, net.native.chain).firstOrNull()
+        val localNext = repo.watched(net.native.chain).mapNotNull { it.nonce }.maxOrNull()?.plus(1) ?: 0
         val nonce = unsent?.nonce ?: maxOf(latestNonce, pendingNonce, localNext)
         val old = unsent?.let { OldFees(it.maxFee ?: BigInteger.ZERO, it.maxPriority ?: BigInteger.ZERO) }
         val gasLimit = FeeMath.gasLimit(estimate)
-        val options = FeeMath.options(baseFee, rewards, gasLimit, old, FeeMath.gasUsedRatios(history))
+        val options = FeeMath.options(baseFee, rewards, gasLimit, old, if (net === BnbNetwork) null else FeeMath.gasUsedRatios(history))
         if (FeeMath.overHardCaps(gasLimit, options)) return QuoteResult.FeeOverLimit
         return QuoteResult.Ok(SendQuote(code.length > 2, baseFee, options, nonce, unsent))
     }
@@ -103,7 +104,7 @@ class SendService internal constructor(private val reads: EthReads, private val 
         if (stored.status != TxStatus.PENDING || nonce == null || stored.direction != Direction.OUT) return SpeedUpQuote.NotPending
         val to = stored.counterparty ?: return SpeedUpQuote.NotPending
         val token = reads.net.tokenContract(stored.asset)
-        if (stored.asset != AssetId.ETH && token == null) return SpeedUpQuote.NotPending
+        if (stored.asset != net.native && token == null) return SpeedUpQuote.NotPending
         val data = try {
             if (token == null) ByteArray(0) else FlickCore.erc20TransferCalldata(to, stored.amount)
         } catch (_: CoreFailure) {
@@ -138,11 +139,11 @@ class SendService internal constructor(private val reads: EthReads, private val 
         val rewards = runCatching { history["reward"].arr.map { rw -> rw.arr.map { requireNotNull(quantityOf(it)) } } }.getOrNull()
             ?: return SpeedUpQuote.Unavailable(null)
         val baseFee = baseFees.last()
-        val options = FeeMath.options(baseFee, rewards, gasLimit, OldFees(stored.maxFee ?: BigInteger.ZERO, stored.maxPriority ?: BigInteger.ZERO), FeeMath.gasUsedRatios(history))
+        val options = FeeMath.options(baseFee, rewards, gasLimit, OldFees(stored.maxFee ?: BigInteger.ZERO, stored.maxPriority ?: BigInteger.ZERO), if (net === BnbNetwork) null else FeeMath.gasUsedRatios(history))
         if (FeeMath.overHardCaps(gasLimit, options)) return SpeedUpQuote.OverLimit
         val others = repo.activity().filter { it.hash != stored.hash }
-        val spendable = FeeMath.spendableForSend(AssetId.ETH, ethWei, others)
-        val need = options.last().maxCost + if (stored.asset == AssetId.ETH) stored.amount else BigInteger.ZERO
+        val spendable = FeeMath.spendableForSend(net.native, ethWei, others)
+        val need = options.last().maxCost + if (stored.asset == net.native) stored.amount else BigInteger.ZERO
         if (need > spendable) return SpeedUpQuote.NoEth
         return SpeedUpQuote.Ok(SendQuote(code.length > 2, baseFee, options, nonce, stored, speedUp = true))
     }
@@ -166,13 +167,16 @@ class SendService internal constructor(private val reads: EthReads, private val 
             suspend fun sign(service: SendService, secret: WalletSecret, accountIndex: Int, asset: AssetId, to: String,
                 amount: BigInteger, quote: SendQuote, option: FeeOption, nowMs: Long,
             ): SignedTx {
-                val token = if (asset == AssetId.ETH) null else service.reads.net.tokenContract(asset) ?: throw CoreFailure.UnknownToken()
+                val token = if (asset == service.net.native) null else service.reads.net.tokenContract(asset) ?: throw CoreFailure.UnknownToken()
                 val request = SendRequest(
                     chainId = service.reads.net.chainId, nonce = quote.nonce,
                     maxFeePerGas = option.maxFeePerGas, maxPriorityFeePerGas = option.maxPriorityFeePerGas,
                     gasLimit = option.gasLimit, from = service.from, to = to, amount = amount, token = token,
                 )
-                val signed = FlickCore.sign(secret, service.reads.net.network, accountIndex, request)
+                val signed = when (service.net) {
+                    BnbNetwork -> FlickCore.signBnb(secret, service.net.network, accountIndex, request)
+                    is app.flickwallet.data.model.EthNetwork -> FlickCore.sign(secret, service.net.network, accountIndex, request)
+                }
                 val command = SignedWrite(service.repo, service.from,
                     TxRow(
                         hash = signed.hash, direction = Direction.OUT, asset = asset, counterparty = to, amount = amount,
@@ -193,14 +197,14 @@ class SendService internal constructor(private val reads: EthReads, private val 
         sendChecked(checkFirst(signed, nowMs), nowMs, rebroadcast = false, restoreTo = restoreTo)
 
     internal suspend fun checkFirst(signed: SignedTx, nowMs: Long): CheckedTx {
-        val row = repo.ownSend(signed.hash) ?: throw CoreFailure.SignedTxMismatch("row")
+        val row = repo.ownSend(signed.hash)?.takeIf { it.asset.chain == net.native.chain } ?: throw CoreFailure.SignedTxMismatch("row")
         return guarded(row, nowMs) { BroadcastGuard.check(reads.net, from, row, signed) }
     }
 
     internal suspend fun checkStored(hash: String, nowMs: Long): CheckedTx? {
         return when (
             val c = Rebroadcast.check(
-                reread = { repo.ownSend(hash) }, open = TxMoves.UNSENT,
+                reread = { repo.ownSend(hash)?.takeIf { it.asset.chain == net.native.chain } }, open = TxMoves.UNSENT,
                 verify = { BroadcastGuard.check(reads.net, from, it) },
                 reject = { repo.updateStatus(it.hash, TxStatus.REJECTED, nowMs, error = BroadcastGuard.MISMATCH_ERROR, onlyFrom = TxMoves.MISMATCH_FROM) },
             )
@@ -211,10 +215,12 @@ class SendService internal constructor(private val reads: EthReads, private val 
         }
     }
 
-    internal suspend fun sendChecked(tx: CheckedTx, nowMs: Long, rebroadcast: Boolean, restoreTo: TxStatus = TxStatus.UNSEEN): BroadcastResult =
-        record(SignedTx(tx.hash, tx.raw), pool.broadcast(tx), nowMs, rebroadcast = rebroadcast, restoreTo = restoreTo)
+    internal suspend fun sendChecked(tx: CheckedTx, nowMs: Long, rebroadcast: Boolean, restoreTo: TxStatus = TxStatus.UNSEEN): BroadcastResult {
+        require(tx.chain == net.native.chain)
+        return record(SignedTx(tx.hash, tx.raw), pool.broadcast(tx), nowMs, rebroadcast = rebroadcast, restoreTo = restoreTo)
+    }
 
-    val net: EthNetwork get() = reads.net
+    val net: EvmNetwork get() = reads.net
 
     suspend fun rebroadcast(row: TxRow, nowMs: Long): BroadcastResult? {
         val tx = checkStored(row.hash, nowMs) ?: return null

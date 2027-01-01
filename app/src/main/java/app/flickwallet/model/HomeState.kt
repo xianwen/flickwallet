@@ -45,6 +45,9 @@ import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.WalletEntry
 private const val SNAPSHOT_WINDOW = 6
 
+internal fun snapshotLine(row: app.flickwallet.data.format.AssetLine): UiSnapshot.AssetLine =
+    UiSnapshot.AssetLine(row.name, row.amount, row.usd, row.inFlight, row.asset, row.underOneUntilMs, row.amountKind)
+
 internal fun polledHistory(failing: Boolean, historyOnly: Boolean, goodMs: Long?, rateLimited: Boolean = false): HistoryRead = when {
     failing && (historyOnly || goodMs == null) -> if (rateLimited) HistoryRead.LOADING else HistoryRead.FAILED
     goodMs != null -> HistoryRead.READ
@@ -72,6 +75,7 @@ internal class HomeState(
     private val solw: SolanaWiring,
     private val keys: WalletKeys,
     private val hosts: HostHealthHub,
+    private val bnbReads: StateFlow<Map<Long, app.flickwallet.data.sync.ChainReadState>>,
 ) {
     private val prefs: SharedPreferences get() = prefsOf()
     private val store: Store get() = storeOf()
@@ -101,10 +105,11 @@ internal class HomeState(
         }.stateIn(scope, SharingStarted.Eagerly, null)
     }
 
-    fun homeOf(id: Long, address: String, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> = homeFlow(id, address, gen).flowOn(Dispatchers.Default)
+    fun homeOf(id: Long, address: String?, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> = homeFlow(id, address, gen).flowOn(Dispatchers.Default)
 
-    private fun homeFlow(id: Long, address: String, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> {
+    private fun homeFlow(id: Long, address: String?, gen: Long): kotlinx.coroutines.flow.Flow<HomeUi> {
         val r = accounts.repoFor(id, address)
+        val watched = accounts._walletList.value.firstOrNull { it.id == id }?.takeIf { it.watch }?.target?.chain
         val inputs = combine(r.observeBalances(), r.observeActivity(), market.prices.observeRows(), chainInputsOf(id, btcw, tronw, solw), combine(assetPrefs.observe(), checkedOf(id), ::Pair)) { b, a, p, chains, (so, _) ->
             HomeInputs(b, a, p, so, chains)
         }
@@ -114,7 +119,7 @@ internal class HomeState(
             var reported = false
             try {
                 homeBuildGateForTest?.invoke(id, gen)
-                buildHome(inp.balances, inp.activity, inp.prices, id in marks.refreshing, now, inp.sort, inp.chains, verdict, keysOk = ok, keyGone = gone).copy(walletId = id, walletGen = gen)
+                buildHome(inp.balances, inp.activity, inp.prices, id in marks.refreshing, now, inp.sort, inp.chains, verdict, keysOk = ok, keyGone = gone, watched = watched).copy(walletId = id, walletGen = gen)
                     .also { h ->
                         val kept = accounts.ifShown(id, gen) { homeCache[id] = h } != null
                         reported = true
@@ -132,15 +137,21 @@ internal class HomeState(
     fun cachedHome(id: Long, gen: Long): HomeUi? = accounts.ifShown(id, gen) { homeCache[id]?.takeIf { it.walletGen == gen } }
 
     fun factsOf(id: Long): kotlinx.coroutines.flow.Flow<Map<ChainKind, ChainFacts>> {
-        val reads = combine(btcw.btcReads, tronw.reads, solw.reads, liveSync.ethReads) { b, t, s, e ->
-            mapOf(ChainKind.BTC to b[id], ChainKind.TRON to t[id], ChainKind.SOLANA to s[id], ChainKind.ETH to e[id])
+        val reads = combine(btcw.btcReads, tronw.reads, solw.reads, liveSync.ethReads, bnbReads) { b, t, s, e, n ->
+            mapOf(ChainKind.BTC to b[id], ChainKind.TRON to t[id], ChainKind.SOLANA to s[id], ChainKind.ETH to e[id], ChainKind.BNB to n[id])
         }
         val ethHistory = hist.historyOf.map { h -> if (DebugEndpoints.historyEnabled()) WalletHistory.readOf(h[id]) else HistoryRead.READ }.distinctUntilChanged()
         val hostsOf = { h: Map<ChainKind, ChainHealth<ChainKind>>, c: ChainKind -> h[c] ?: ServerList.health(ServerList.ChainGroup(c, emptyList())) }
         return combine(combine(liveSync._refresh, ethHistory, ::Pair), checked.times, reads, chainInputsOf(id, btcw, tronw, solw), hosts.health) { (marks, eth), goodReads, r, chains, health ->
             val ethRead = r[ChainKind.ETH]
+            val bnb = r[ChainKind.BNB]
+            val bnbFacts = if (net.network == app.flickwallet.core.Network.MAINNET)
+                mapOf(ChainKind.BNB to ChainFacts(hostsOf(health, ChainKind.BNB), bnb?.goodAtMs,
+                    marks.chainPending(id, ChainKind.BNB), readFailed = bnb?.failingSinceElapsedMs != null && !bnb.historyOnly,
+                    history = polledHistory(bnb?.failingSinceElapsedMs != null, bnb?.historyOnly == true, bnb?.goodAtMs, false)))
+                else emptyMap()
             mapOf(ChainKind.ETH to ChainFacts(hostsOf(health, ChainKind.ETH), goodReads[id], id in marks.ethPending,
-                readFailed = ethRead?.failingSinceElapsedMs != null && !ethRead.historyOnly, history = eth)) +
+                readFailed = ethRead?.failingSinceElapsedMs != null && !ethRead.historyOnly, history = eth)) + bnbFacts +
                 chains.filter { it.address != null }.associate { c ->
                     val read = r[c.chain]
                     val good = listOfNotNull(read?.goodAtMs, c.savedReadAtMs).maxOrNull()
@@ -178,11 +189,13 @@ internal class HomeState(
         verdict: WalletVerdict,
         keysOk: Boolean = true,
         keyGone: Boolean = false,
+        watched: ChainKind? = null,
     ): HomeUi {
-        val assets = AssetId.of(net, listOf(ChainKind.ETH) + chains.filter { it.lines }.map { it.chain })
+        val assets = if (watched != null) AssetId.of(net, listOf(watched)) else AssetId.of(net, listOf(ChainKind.ETH, ChainKind.BNB) + chains.filter { it.lines }.map { it.chain })
         val allBalances = chains.fold(balances) { all, c -> all + c.balances }
         val receiving = chains.fold(emptyMap<AssetId, java.math.BigInteger>()) { all, c -> all + c.receiving }
         val unread = chains.flatMapTo(HashSet()) { it.unread(assets) }
+        assets.filterTo(unread) { it.chain == ChainKind.BNB && it !in allBalances }
         val readFailed = assets.filterTo(HashSet()) { verdict.of(it.chain)?.readFailed == true }
         val built = HomeFormat.build(assets, allBalances, prices, activity + chains.flatMap { it.activity }, net.showUsd, now, receiving, unread, readFailed, usdSymbol = UsdText.symbol, words = AppFormatWords.current)
         val usd = UsdPrices.of(prices, now).let { if (net.showUsd) it else it.stableOnly() }
@@ -257,15 +270,18 @@ internal class HomeState(
     @OptIn(FlowPreview::class)
     internal fun snapshotOf(h: HomeUi): UiSnapshot {
         val e = accounts._walletList.value.firstOrNull { it.id == h.walletId }
+        val shownWallet = e?.let { AccountNames.Names(accounts._walletList.value, accounts.walletGroups.value).walletShownFor(it) }
         return UiSnapshot(
             total = h.view.total,
             checked = "",
             checkedMs = checked.times.value[h.walletId] ?: 0L,
-            assets = h.view.rows.map { UiSnapshot.AssetLine(it.name, it.amount, it.usd, it.inFlight, it.asset, it.underOneUntilMs) },
+            assets = h.view.rows.map(::snapshotLine),
             totalLabel = h.view.totalLabel,
             name = e?.name ?: "",
             address = e?.address ?: "",
             nameN = e?.nameN ?: -1,
+            wallet = shownWallet?.name ?: "",
+            walletN = shownWallet?.nameN ?: -1,
         )
     }
 

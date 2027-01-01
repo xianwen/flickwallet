@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import app.flickwallet.FlickApp
 import app.flickwallet.core.FlickCore
 import app.flickwallet.core.Network
+import app.flickwallet.core.ChainKind
 import app.flickwallet.core.WalletSecret
 import app.flickwallet.core.security.KeyVault
 import app.flickwallet.data.snapshot.SnapshotFile
@@ -339,7 +340,7 @@ internal class AccountSession(
     internal fun deleteSnapshot(id: Long) = synchronized(snapshotLock) { snapshotFor(id).delete() }
 
     internal fun infoOf(e: WalletEntry) =
-        WalletInfo(e.accountIndex ?: 0, e.address!!, e.id, GeneratedNames.of(e).name, e.groupAddress, e.gen).also { repoFor(e.id, e.address) }
+        WalletInfo(e.accountIndex ?: 0, e.address, e.id, GeneratedNames.of(e).name, e.groupAddress, e.gen, e.watch).also { repoFor(e.id, e.address) }
 
     private var listWatch: Job? = null
 
@@ -356,7 +357,7 @@ internal class AccountSession(
             }.collect { rows ->
                 if (_listUnavailable.value) return@collect
                 val list = rows.list
-                if (list.any { it.groupId == null } || list.any { it.id !in vaultIds }) regroup()
+                if (list.any { it.groupId == null } || list.any { !it.watch && it.id !in vaultIds }) regroup()
                 if (!publish(rows)) return@collect
                 val w = _wallet.value ?: return@collect
                 list.firstOrNull { it.id == w.id }?.let { e -> if (GeneratedNames.of(e).name != w.name || e.groupAddress != w.groupAddress) activate(e) }
@@ -367,11 +368,11 @@ internal class AccountSession(
     private suspend fun dropHalfSaved() {
         try {
             val all = wallets.all()
-            if (all.none { it.address != null }) return
+            if (all.none { it.saved }) return
             val recovered = wallets.recoveredIds()
             dropHook?.invoke("snapshot")
             val marked = groups.importHalfIds()
-            all.filter { it.address == null && it.id !in recovered && it.id !in marked }.forEach { e -> discardUnsaved(e.id, marked = false) }
+            all.filter { !it.saved && it.id !in recovered && it.id !in marked }.forEach { e -> discardUnsaved(e.id, marked = false) }
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (x: Exception) {
@@ -476,14 +477,14 @@ internal class AccountSession(
 
     internal suspend fun otherPhrasesStored(except: Long) = withContext(Dispatchers.IO) {
         val recovered = wallets.recoveredIds()
-        wallets.all().any { it.id != except && (it.address != null || it.id in recovered) }
+        wallets.all().any { it.id != except && (it.saved || it.id in recovered) }
     }
 
     internal fun addressOf(id: Long): String? =
         _walletList.value.firstOrNull { it.id == id }?.address ?: _wallet.value?.takeIf { it.id == id }?.address
 
-    suspend fun allCounterparties(): List<Counterparty> =
-        _walletList.value.filter { it.address != null }.flatMap { e -> repoFor(e.id, e.address).counterparties() }
+    suspend fun allCounterparties(chain: ChainKind = ChainKind.ETH): List<Counterparty> =
+        _walletList.value.filter { it.address != null }.flatMap { e -> repoFor(e.id, e.address).counterparties(chain) }
             .groupBy { it.address.lowercase() }.values.map { same ->
                 Counterparty(
                     address = same.firstOrNull { it.address != it.address.lowercase() }?.address ?: same.first().address,
@@ -546,7 +547,7 @@ internal class AccountSession(
 
     fun walletAccounts(groupId: Long): List<WalletEntry> =
         WalletSheet.order(_walletList.value.filter { it.groupId == groupId }, keep = null).let { shown ->
-            shown + _walletList.value.filter { it.groupId == groupId && it.hidden && it.address != null && it !in shown }
+            shown + _walletList.value.filter { it.groupId == groupId && it.hidden && it.saved && it !in shown }
         }
 
     fun dropRepo(id: Long) {

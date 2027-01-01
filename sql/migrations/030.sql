@@ -1,0 +1,3 @@
+ALTER TABLE wallets ADD COLUMN name_n INTEGER;
+
+ALTER TABLE wallet_group ADD COLUMN name_n INTEGER;

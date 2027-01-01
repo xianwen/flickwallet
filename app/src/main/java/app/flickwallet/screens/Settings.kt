@@ -432,7 +432,7 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
         Gap(8.dp)
         Card {
             NavRow(AppText(R.string.wallet_rename), onClick = { nav.push(Route.Rename(groupId)) })
-            NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.openPhraseView(groupId) })
+            if (group?.watch != true) NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.openPhraseView(groupId) })
             var stranded by remember { mutableStateOf(false) }
             LaunchedEffect(list) { stranded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { model.walletAccounts(groupId).any { model.gate.stranded(it.id) } } }
             if (!stranded) NavRow(AppText(R.string.wallet_remove), onClick = {
@@ -464,7 +464,7 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
     }
     if (confirm) {
         val members = model.walletAccounts(groupId)
-        val only = list.filter { it.address != null }.all { it.groupId == groupId }
+        val only = list.filter { it.saved }.all { it.groupId == groupId }
         val body = AppText(if (only) R.string.wallet_remove_only_body else R.string.wallet_remove_body)
         val sheet = sheetRows.associateBy { it.id }
         val removed = members.map { it.name to (sheet[it.id]?.total ?: "—") }

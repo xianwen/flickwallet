@@ -68,7 +68,7 @@ class BtcSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry) : 
         val fee = model.btcw.btcSync.fee(entry.id)
         loadJob = launch {
             loadError = null
-            val result = withContext(Dispatchers.IO) { runCatching { model.btc.spendable(entry) } }
+            val result = networkCheck { withContext(Dispatchers.IO) { runCatching { model.btc.spendable(entry) } } }
             result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             result
                 .onSuccess { spendable = it }

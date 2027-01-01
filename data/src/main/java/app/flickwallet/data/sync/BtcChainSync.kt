@@ -19,7 +19,7 @@ class BtcChainSync(
 
     class BtcReader(private val btc: BtcSync) : WalletReader {
         override val jobKind = KIND
-        override suspend fun reads(wallet: WalletEntry) = wallet.btcXpub != null
+        override suspend fun reads(wallet: WalletEntry) = wallet.btcXpub != null || (wallet.watch && wallet.btcAddress != null)
         override val noKeyError = NO_KEY
         override suspend fun sync(wallet: WalletEntry): Long? = btc.sync(wallet)
         override fun onNetworkBack() = btc.onNetworkBack()

@@ -42,6 +42,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 
 enum class Dir {
     IN, OUT, PENDING, FAILED,
@@ -51,6 +58,9 @@ enum class Dir {
 const val USDT_TRON = "USDT@TRON"
 
 private val MARKS: Map<String, Pair<Int, Int?>> = mapOf(
+    "BNB" to (R.drawable.coin_bnb to null),
+    "Binance-Peg USDT" to (R.drawable.coin_usdt to R.drawable.coin_bnb),
+    "Binance-Peg USDC" to (R.drawable.coin_usdc to R.drawable.coin_bnb),
     "ETH" to (R.drawable.coin_eth to null),
     "BTC" to (R.drawable.coin_btc to null),
     "SOL" to (R.drawable.coin_sol to null),
@@ -64,6 +74,19 @@ private val MARKS: Map<String, Pair<Int, Int?>> = mapOf(
     "USDT@SOLANA" to (R.drawable.coin_usdt to R.drawable.coin_sol),
 )
 
+object CoinBadge {
+    const val SIDE = 0.4f
+    const val RADIUS = 0.125f
+    const val RING = 0.0375f
+    const val OUT = 0.1f
+    const val SOL_BORDER = 0.025f
+    const val SOL_INSET = 0.15f
+    const val RING_BOX_START = 1f + OUT - SIDE - RING
+    const val CENTRE = 1f + OUT - SIDE / 2
+}
+
+fun coinReach(symbol: String, size: Dp): Dp = if (networkMark(symbol) != null) size * (CoinBadge.OUT + CoinBadge.RING) else 0.dp
+
 val COIN_KEYS: Set<String> get() = MARKS.keys
 
 fun coinMark(symbol: String): Int = MARKS[symbol]?.first ?: R.drawable.coin_eth
@@ -71,23 +94,46 @@ fun coinMark(symbol: String): Int = MARKS[symbol]?.first ?: R.drawable.coin_eth
 fun networkMark(symbol: String): Int? = MARKS[symbol]?.second
 
 @Composable
-fun CoinIcon(symbol: String, dir: Dir? = null, size: Dp = 40.dp, ring: Color = LocalCoinRing.current ?: colors.sunk, markAlpha: Float = 1f) {
+fun CoinIcon(symbol: String, dir: Dir? = null, size: Dp = 40.dp, markAlpha: Float = 1f) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+    ) { CoinIconLtr(symbol, dir, size, markAlpha) }
+}
+
+@Composable
+private fun CoinIconLtr(symbol: String, dir: Dir?, size: Dp, markAlpha: Float) {
     val c = colors
+    val badge = networkMark(symbol)
+    val coin = size
     Box(Modifier.size(size).clearAndSetSemantics { }) {
         val markId = coinMark(symbol)
-        val base = Modifier.size(size)
-        val icon = if (markId == R.drawable.coin_sol) {
-            base.background(Color.Black.copy(alpha = markAlpha), CircleShape).padding(size * 0.2f)
-        } else base
-        Image(painterResource(markId), contentDescription = null, modifier = icon, alpha = markAlpha)
-        networkMark(symbol)?.let { mark ->
-            val side = if (size < 32.dp) 12.dp else 16.dp
-            val shape = androidx.compose.foundation.shape.RoundedCornerShape(if (size < 32.dp) 4.dp else 5.dp)
-            Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).clip(shape).background(ring).padding(1.5.dp).clip(shape)) {
-                val badge = Modifier.size(side)
-                Image(painterResource(mark), contentDescription = null,
-                    modifier = if (mark == R.drawable.coin_sol) badge.background(Color.Black).border(1.dp, c.lineStrong, shape).padding(side * 0.15f) else badge)
+        val cut = Modifier.size(size).graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                if (badge != null) {
+                    val at = coin.toPx() * CoinBadge.RING_BOX_START
+                    val box = coin.toPx() * (CoinBadge.SIDE + 2 * CoinBadge.RING)
+                    val r = coin.toPx() * (CoinBadge.RADIUS + CoinBadge.RING)
+                    drawRoundRect(Color.Black, Offset(at, at), Size(box, box), CornerRadius(r, r), blendMode = BlendMode.Clear)
+                }
+                if (dir != null) {
+                    val d = DIR_BOX.toPx()
+                    drawCircle(Color.Black, d / 2, Offset(coin.toPx() - d / 2 + DIR_OUT.toPx(), d / 2 - DIR_OUT.toPx()), blendMode = BlendMode.Clear)
+                }
             }
+        val icon = if (markId == R.drawable.coin_sol) {
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = markAlpha), CircleShape).padding(size * 0.2f)
+        } else Modifier.fillMaxSize()
+        Box(cut) { Image(painterResource(markId), contentDescription = null, modifier = icon, alpha = markAlpha) }
+        badge?.let { mark ->
+            val side = size * CoinBadge.SIDE
+            val shape = androidx.compose.foundation.shape.RoundedCornerShape(size * CoinBadge.RADIUS)
+            val inset = size * (CoinBadge.RING_BOX_START + CoinBadge.RING)
+            val m = Modifier.align(Alignment.TopStart).offset(inset, inset).size(side).clip(shape)
+            Image(painterResource(mark), contentDescription = null,
+                modifier = if (mark == R.drawable.coin_sol) {
+                    m.background(Color.Black).border(size * CoinBadge.SOL_BORDER, c.lineStrong, shape).padding(side * CoinBadge.SOL_INSET)
+                } else m)
         }
         if (dir != null) {
             val tint = when (dir) {
@@ -105,13 +151,17 @@ fun CoinIcon(symbol: String, dir: Dir? = null, size: Dp = 40.dp, ring: Color = L
                 Dir.ENDED -> Icons.BadgeDash
             }
             Box(
-                Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp).size(17.5.dp).clip(CircleShape).background(ring).padding(1.5.dp)
+                Modifier.align(Alignment.TopEnd).offset(DIR_OUT, -DIR_OUT).size(DIR_BOX).padding(DIR_RING)
                     .clip(CircleShape).background(c.raised),
                 contentAlignment = Alignment.Center,
             ) { Icon(icon, tint, 10.dp) }
         }
     }
 }
+
+private val DIR_BOX = 17.5.dp
+private val DIR_RING = 1.5.dp
+private val DIR_OUT = 2.dp
 
 @Composable
 fun RoundAction(label: String, icon: ImageVector, onClick: () -> Unit, primary: Boolean = false, enabled: Boolean = true, disabledReason: String? = null, iconSize: androidx.compose.ui.unit.Dp? = null) {
@@ -156,16 +206,20 @@ fun TxRow(
     usd: String? = null,
     spam: Boolean = false,
     whoSaid: String = who,
+    second: String? = null,
+    secondReceived: Boolean = false,
+    ownAddress: String? = null,
 ) {
     val words = LocalUiWords.current
     val c = colors
     val stack = LocalConfiguration.current.fontScale >= 1.5f
+    val secondStyle = T.bodyMedium
     val amountColor = when {
         struck -> c.ink2
         received -> c.inGreen
         else -> c.ink
     }
-    val said = listOfNotNull(verb, spokenAmount(amount, words), usd?.takeIf { it != DASH }?.let { spokenAmount(it, words) }, if (ownName != null) LocalUiWords.current.whoYourWallet(whoSaid, ownName) else if (spam) whoSaid.lowercase() else whoSaid.ifEmpty { null }, time.ifEmpty { null }, status).joinToString(", ")
+    val said = listOfNotNull(verb, spokenAmount(amount, words), second?.let { spokenAmount(it, words) } ?: usd?.takeIf { it != DASH }?.let { spokenAmount(it, words) }, if (ownName != null) LocalUiWords.current.whoYourWallet(whoSaid, ownAddress?.let { spokenNameWithAddress(ownName, it, words) } ?: ownName) else if (spam) whoSaid.lowercase() else whoSaid.ifEmpty { null }, time.ifEmpty { null }, status).joinToString(", ")
     val pending = dir == Dir.PENDING
     val verbLine = androidx.compose.ui.text.buildAnnotatedString {
         pushStyle(androidx.compose.ui.text.SpanStyle(color = verbColor)); append(verb); pop()
@@ -181,15 +235,14 @@ fun TxRow(
             if (stack) Txt(who, T.meta, color, m)
             else AddressText(who, T.meta, color, m, maxLines = 1, softWrap = false)
         } else {
-            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-            Row(m, verticalAlignment = if (stack) Alignment.Top else Alignment.CenterVertically) {
-                if (who.isNotEmpty()) {
-                    Txt(who, T.meta, c.ink2, maxLines = 1)
-                    Spacer(Modifier.width(6.dp))
+            if (who.isNotEmpty()) NameWithAddress(ownName, who, m, stack = stack)
+            else {
+                val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                Row(m, verticalAlignment = if (stack) Alignment.Top else Alignment.CenterVertically) {
+                    Icon(Icons.Wallet, c.accentText, 16.dp * scale, if (stack) Modifier.padding(top = 2.dp * scale) else Modifier)
+                    Spacer(Modifier.width(4.dp))
+                    Txt(ownName, T.meta.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.accentText, maxLines = if (stack) 2 else 1)
                 }
-                Icon(Icons.Wallet, c.accentText, 16.dp * scale, if (stack) Modifier.padding(top = 2.dp * scale) else Modifier)
-                Spacer(Modifier.width(4.dp))
-                Txt(ownName, T.meta.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.accentText, maxLines = if (stack) 2 else 1)
             }
         }
     }
@@ -209,7 +262,8 @@ fun TxRow(
             if (stack) {
                 androidx.compose.foundation.text.BasicText(verbLine, style = T.body)
                 AmountTxt(amount, T.bodyMedium, amountColor, strike = struck)
-                if (usd != null) Txt(usd, T.meta, c.ink2)
+                if (second != null) AmountTxt(second, secondStyle, if (secondReceived) c.inGreen else c.ink)
+                else if (usd != null) Txt(usd, T.meta, c.ink2)
                 if (who.isNotEmpty() || ownName != null) whoLine(Modifier)
                 timeLine()
             } else {
@@ -221,7 +275,7 @@ fun TxRow(
                     val gap = with(density) { 12.dp.roundToPx() }
                     val timeShown = !pending && time.isNotEmpty()
                     val timeAlone = time.replaceFirstChar { it.uppercase() }
-                    val p = androidx.compose.runtime.remember(verb, time, timeShown, amount, usd, scale, density) {
+                    val p = androidx.compose.runtime.remember(verb, time, timeShown, amount, usd, second, scale, density) {
                         fun one(t: String, style: androidx.compose.ui.text.TextStyle) = measurer.measure(t, style, maxLines = 1, softWrap = false).size.width
                         val v = one(verb, T.body)
                         val withTime = if (!timeShown) v else measurer.measure(
@@ -231,7 +285,7 @@ fun TxRow(
                             },
                             T.body, maxLines = 1, softWrap = false,
                         ).size.width
-                        RowWidths(v, if (timeShown) one(timeAlone, T.meta) else null, withTime, one(amount, T.bodyMedium), usd?.let { one(it, T.meta) })
+                        RowWidths(v, if (timeShown) one(timeAlone, T.meta) else null, withTime, one(amount, T.bodyMedium), second?.let { one(it, secondStyle) } ?: usd?.let { one(it, T.meta) })
                     }
                     val metaH = androidx.compose.runtime.remember(scale, density) { measurer.measure("0", T.meta, maxLines = 1).size.height }
                     val case = RowLineOne.of(p.verb, p.time, p.verbWithTime, p.amount, w, gap)
@@ -247,7 +301,8 @@ fun TxRow(
                                 androidx.compose.foundation.text.BasicText(if (timeOnLine1) time else timeAlone, Modifier.layoutId(ROW_TIME), style = meta, softWrap = false, maxLines = 1)
                             }
                             AmountTxt(amount, T.bodyMedium.copy(textAlign = TextAlign.End), amountColor, Modifier.layoutId(ROW_AMOUNT), strike = struck, maxLines = 1)
-                            if (usd != null) androidx.compose.foundation.text.BasicText(usd, Modifier.layoutId(ROW_USD), style = meta, softWrap = false, maxLines = 1)
+                            if (second != null) AmountTxt(second, secondStyle.copy(textAlign = TextAlign.End), if (secondReceived) c.inGreen else c.ink, Modifier.layoutId(ROW_USD), maxLines = 1)
+                            else if (usd != null) androidx.compose.foundation.text.BasicText(usd, Modifier.layoutId(ROW_USD), style = meta, softWrap = false, maxLines = 1)
                             if (hasWho) whoLine(Modifier.layoutId(ROW_WHO))
                         },
                     ) { ms, cs ->

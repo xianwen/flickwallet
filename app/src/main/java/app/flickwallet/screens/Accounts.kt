@@ -219,7 +219,7 @@ internal suspend fun revealAtFoot(state: androidx.compose.foundation.lazy.LazyLi
 
 @Composable
 private fun AccountRow(item: WalletSheet.Item.Account, onClick: () -> Unit) {
-    val r = item.row
+    val r = item.row.copy(name = item.shown)
     val big = LocalConfiguration.current.fontScale >= 1.5f
     val checkTop = with(LocalDensity.current) { (T.body.lineHeight.toDp() + T.meta.lineHeight.toDp() - 24.dp) / 2 }.coerceAtLeast(0.dp)
     Row(
@@ -423,7 +423,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                                 if (r == AppModel.AccountAdd.NeedsAuth && activity != null) r = model.addAccountWithAuth(activity, item.groupId, activate = false, subtitle = item.walletName)
                                 if (r is AppModel.AccountAdd.Added) {
                                     added = r.id
-                                    val name = model.walletList.value.firstOrNull { it.id == r.id }?.name
+                                    val name = model.walletList.value.firstOrNull { it.id == r.id }?.let { app.flickwallet.model.GeneratedNames.of(it).name }
                                     if (name != null) view.announceForAccessibility(AppText(R.string.accounts_added_said, name))
                                 }
                             } finally {

@@ -140,6 +140,7 @@ android {
 
     packaging {
         jniLibs.useLegacyPackaging = false
+        dex.useLegacyPackaging = true
         jniLibs.keepDebugSymbols += "**/*.so"
         resources.excludes += listOf("kotlin/**", "DebugProbesKt.bin", "META-INF/androidx/**/LICENSE.txt")
     }

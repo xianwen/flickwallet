@@ -1,7 +1,7 @@
 use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
 
-use super::{EthRequest, MAX_FEE_PER_GAS_WEI, MAX_GAS_LIMIT, MAX_PRIORITY_FEE_WEI, MIN_GAS_LIMIT, abi, address};
-use super::{chain_id, known_tokens, rlp, u256};
+use super::evm::EvmParams;
+use super::{EthRequest, abi, address, ethereum, rlp, u256};
 use crate::chain::{Network, SignedTx};
 use crate::error::{CoreError, Result};
 use crate::keccak::keccak256;
@@ -163,29 +163,34 @@ fn at_most(v: &[u8; 32], cap: u64) -> bool {
 }
 
 pub fn verify_signed(network: Network, req: &EthRequest, signed: &SignedTx) -> Result<()> {
+    verify_signed_with(ethereum(network), req, signed)
+}
+
+pub fn verify_signed_with(p: &EvmParams, req: &EthRequest, signed: &SignedTx) -> Result<()> {
     let d = decode_signed(&signed.raw)?;
-    let want_chain = chain_id(network);
+    let want_chain = p.chain_id;
     if d.chain_id != want_chain || req.chain_id != want_chain {
         return Err(mismatch("chain_id"));
     }
     if d.nonce != req.nonce {
         return Err(mismatch("nonce"));
     }
-    if d.max_fee_per_gas != u256::parse_decimal(&req.max_fee_wei)? || !at_most(&d.max_fee_per_gas, MAX_FEE_PER_GAS_WEI)
+    if d.max_fee_per_gas != u256::parse_decimal(&req.max_fee_wei)?
+        || !at_most(&d.max_fee_per_gas, p.max_fee_per_gas_wei)
     {
         return Err(mismatch("max_fee"));
     }
     if d.max_priority_fee_per_gas != u256::parse_decimal(&req.max_priority_wei)?
         || d.max_priority_fee_per_gas > d.max_fee_per_gas
-        || !at_most(&d.max_priority_fee_per_gas, MAX_PRIORITY_FEE_WEI)
+        || !at_most(&d.max_priority_fee_per_gas, p.max_priority_fee_wei)
     {
         return Err(mismatch("max_priority_fee"));
     }
-    if d.gas_limit != req.gas_limit || !(MIN_GAS_LIMIT..=MAX_GAS_LIMIT).contains(&d.gas_limit) {
+    if d.gas_limit != req.gas_limit || !(p.min_gas_limit..=p.max_gas_limit).contains(&d.gas_limit) {
         return Err(mismatch("gas_limit"));
     }
     let recipient = address::parse(&req.to)?;
-    if known_tokens(network).contains(&recipient) {
+    if p.is_token(&recipient) {
         return Err(CoreError::RecipientIsToken);
     }
     let amount = u256::parse_decimal(&req.amount)?;
@@ -203,7 +208,7 @@ pub fn verify_signed(network: Network, req: &EthRequest, signed: &SignedTx) -> R
         }
         Some(token) => {
             let contract = address::parse(token)?;
-            if !known_tokens(network).contains(&contract) {
+            if !p.is_token(&contract) {
                 return Err(mismatch("token"));
             }
             if d.to != contract || d.to == recipient {

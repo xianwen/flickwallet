@@ -1001,7 +1001,7 @@ internal fun RekeyScreen(nav: Nav, model: AppModel, activity: Activity) {
     val stranded by model.stranded.collectAsStateWithLifecycle()
     val notice by model.importNotice.collectAsStateWithLifecycle()
     PhraseEntry(
-        heading = wallet?.name?.let { stringResource(R.string.phrase_enter_named, it) } ?: PinText.PHRASE,
+        heading = wallet?.let { w -> stringResource(R.string.phrase_enter_named, model.shownName(w.id, w.name)) } ?: PinText.PHRASE,
         activity = activity,
         onBack = { model.consumeImportNotice(); nav.back() },
         onSubmit = { text -> model.submitRekey(nav, activity, text) },

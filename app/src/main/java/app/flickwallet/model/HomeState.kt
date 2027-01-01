@@ -45,6 +45,9 @@ import app.flickwallet.data.store.TxRow
 import app.flickwallet.data.store.WalletEntry
 private const val SNAPSHOT_WINDOW = 6
 
+internal fun snapshotLine(row: app.flickwallet.data.format.AssetLine): UiSnapshot.AssetLine =
+    UiSnapshot.AssetLine(row.name, row.amount, row.usd, row.inFlight, row.asset, row.underOneUntilMs, row.amountKind)
+
 internal fun polledHistory(failing: Boolean, historyOnly: Boolean, goodMs: Long?, rateLimited: Boolean = false): HistoryRead = when {
     failing && (historyOnly || goodMs == null) -> if (rateLimited) HistoryRead.LOADING else HistoryRead.FAILED
     goodMs != null -> HistoryRead.READ
@@ -257,15 +260,18 @@ internal class HomeState(
     @OptIn(FlowPreview::class)
     internal fun snapshotOf(h: HomeUi): UiSnapshot {
         val e = accounts._walletList.value.firstOrNull { it.id == h.walletId }
+        val shownWallet = e?.let { AccountNames.Names(accounts._walletList.value, accounts.walletGroups.value).walletShownFor(it) }
         return UiSnapshot(
             total = h.view.total,
             checked = "",
             checkedMs = checked.times.value[h.walletId] ?: 0L,
-            assets = h.view.rows.map { UiSnapshot.AssetLine(it.name, it.amount, it.usd, it.inFlight, it.asset, it.underOneUntilMs) },
+            assets = h.view.rows.map(::snapshotLine),
             totalLabel = h.view.totalLabel,
             name = e?.name ?: "",
             address = e?.address ?: "",
             nameN = e?.nameN ?: -1,
+            wallet = shownWallet?.name ?: "",
+            walletN = shownWallet?.nameN ?: -1,
         )
     }
 

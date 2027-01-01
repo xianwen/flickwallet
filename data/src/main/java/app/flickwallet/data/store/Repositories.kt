@@ -168,6 +168,7 @@ class WalletRepository(
         nowMs: Long,
         name: String? = null,
         groupAddress: String? = null,
+        nameAuto: Boolean = false,
     ) = store.write(setOf(Table.WALLET, Table.ACCOUNT, Table.NOTIFY)) { db ->
             if (removed) return@write
         NoticeBaselines.open(db, walletId, nowMs)
@@ -176,7 +177,7 @@ class WalletRepository(
             put("address", address)
             put("created_block", createdBlock)
             put("created_at", nowMs)
-            if (name != null) { put("name", name); putNull("name_n") }
+            if (name != null) { put("name", name); putNull("name_n"); put("name_auto", if (nameAuto) 1 else 0) }
             if (groupAddress != null) put("phrase_id", groupAddress)
         }
         if (db.update("wallets", values, "id = $walletId", null) == 0) {

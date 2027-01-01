@@ -104,6 +104,7 @@ import app.flickwallet.model.UnsentText
 import app.flickwallet.screens.GroupTitle
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.CoinIcon
+import app.flickwallet.ui.coinReach
 import app.flickwallet.ui.Dir
 import app.flickwallet.ui.LabelBar
 import app.flickwallet.ui.OwnWalletPill
@@ -122,6 +123,7 @@ internal fun ErrorLine(text: String, color: Color = colors.danger, icon: Boolean
 
 @Composable
 fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
+    val names by f.appModel.accountNames.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
         android.os.Trace.endAsyncSection("tap:review", 0)
@@ -185,7 +187,7 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
         val la = match?.let { m ->
             val known = f.known(m)
             val day = known?.lastAt?.takeIf { it > 0 }?.let { HomeFormat.day(it, System.currentTimeMillis(), words = AppFormatWords.current) }
-            ReviewLookAlike(to, m, f.from.address, if (known?.sentTo == true) setOf(m) else emptySet(), ChainKind.ETH, day) { a -> f.ownWalletName(a) }
+            ReviewLookAlike(to, m, f.from.address, if (known?.sentTo == true) setOf(m) else emptySet(), ChainKind.ETH, day) { a -> f.ownWalletName(a, names) }
         }
         Section {
             Txt(Money.reviewWithUnit(amt, f.asset), T.big)
@@ -198,7 +200,7 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
             label = stringResource(R.string.label_to),
             spokenLabel = stringResource(R.string.review_to_eth_address),
             address = to,
-            ownName = if (match == null && !f.isOwnAddress) f.ownWallet?.name else null,
+            ownName = if (match == null && !f.isOwnAddress) f.ownWallet?.let(names::of) else null,
             activity = null,
             highlight = groups.toSet(),
             selectable = true,
@@ -214,7 +216,7 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
             Gap(20.dp)
         }
         Card(rowPad = 16.dp) {
-            if (f.manyWallets) LabelValue(stringResource(R.string.label_from), listOfNotNull(f.fromWalletName, f.from.name).joinToString(", "), centered = true)
+            if (f.manyWallets) LabelValue(stringResource(R.string.label_from), f.fromName(names), centered = true)
             LabelValue(stringResource(R.string.label_network), f.networkName, centered = true)
         }
         q?.replaces?.let { old ->
@@ -282,6 +284,7 @@ internal fun LeftAfterCard(rows: List<ReviewRows.Row>) {
 
 @Composable
 private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
+    val names by f.appModel.accountNames.collectAsStateWithLifecycle()
     val amt = f.amount ?: return
     val q = f.okQuote
     val res = f.speedUpResult
@@ -353,7 +356,7 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
         },
     ) {
         Section {
-            f.fromWallet?.let { FromBlock(it.name, it.address, f.fromWalletName); Gap(16.dp) }
+            f.fromWallet?.let { FromBlock(f.fromName(names), it.address); Gap(16.dp) }
             Txt(Money.reviewWithUnit(amt, f.asset), T.big)
             f.usd(amt, f.asset)?.let { Txt(UsdText.usd(it), T.body, colors.ink2) }
             Gap(16.dp)
@@ -489,8 +492,8 @@ fun OutcomeScreen(
                 Phase.REJECTED -> if (nothing) null else if (f.isSpeedUp) Dir.PENDING else Dir.FAILED
                 else -> Dir.PENDING
             }
-            CoinIcon(HomeFormat.coin(asset), dir, Tight.coin(), colors.page)
-            Gap(Tight.gap(16.dp))
+            CoinIcon(HomeFormat.coin(asset), dir, Tight.coin())
+            Gap(Tight.gap(16.dp) + coinReach(HomeFormat.coin(asset), Tight.coin()))
             Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Heading(title, modifier = if (u != null) Modifier.semantics { contentDescription = "${u.title}. ${u.explanation}" } else Modifier)
             }
@@ -502,7 +505,9 @@ fun OutcomeScreen(
             val uiWords = app.flickwallet.ui.LocalUiWords.current
             val toSaid = if (usd != null) stringResource(R.string.outcome_amount_to, spokenAmount(UsdText.usd(usd)), spokenShortAddress(to, uiWords)) else stringResource(R.string.outcome_to, spokenShortAddress(to, uiWords))
             val ownTo = f.ownWalletAt(to)
-            val ownSaid = ownTo?.let { stringResource(R.string.outcome_to_own_wallet, toSaid, it.name) }
+            val names by model.accountNames.collectAsStateWithLifecycle()
+            val ownName = ownTo?.let(names::of)
+            val ownSaid = ownName?.let { stringResource(R.string.outcome_to_own_wallet, toSaid, it) }
             if (ownTo == null) {
                 Txt(toLine, T.body, colors.ink2, Modifier.semantics { contentDescription = toSaid })
             } else {
@@ -510,7 +515,7 @@ fun OutcomeScreen(
                     Modifier.clearAndSetSemantics { contentDescription = ownSaid!! }
                         .padding(end = Shapes.rail - Shapes.gutter),
                     minHeight = 0.dp,
-                    trailing = { OwnWalletPill(ownTo.name) },
+                    trailing = { OwnWalletPill(ownName!!) },
                 ) { Txt(toLine, T.body, colors.ink2) }
             }
             if (u != null) {
@@ -598,9 +603,9 @@ fun OutcomeScreen(
 }
 
 @Composable
-internal fun FromBlock(name: String, address: String, wallet: String? = null) {
+internal fun FromBlock(name: String, address: String) {
     val short = shortAddress(address)
-    val said = stringResource(R.string.from_block_spoken, listOfNotNull(wallet, name).joinToString(", "), address.take(6), address.takeLast(4))
+    val said = stringResource(R.string.from_block_spoken, name, address.take(6), address.takeLast(4))
     androidx.compose.foundation.layout.Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .clearAndSetSemantics { contentDescription = said }
@@ -612,7 +617,7 @@ internal fun FromBlock(name: String, address: String, wallet: String? = null) {
         androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
         androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
             val bold = T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            if (wallet != null) WalletAccountName(wallet, name, T.body, bold, big = false, Modifier) else Txt(name, bold, maxLines = 1)
+            Txt(name, bold, maxLines = 1)
             Txt(short, T.meta, colors.ink2)
         }
     }

@@ -1,5 +1,6 @@
 pub mod abi;
 pub mod address;
+pub mod evm;
 pub mod rlp;
 pub mod tx;
 pub mod u256;
@@ -8,19 +9,21 @@ pub mod verify;
 use k256::ecdsa::SigningKey;
 
 use crate::chain::{AddressCheck, ChainId, ChainKeys, ChainSigner, DerivedAccount, Network, Signed, SignedTx};
-use crate::codec::hex_array;
 use crate::error::{CoreError, Result};
 use crate::hd::{check_index, derive_signing_key};
 use crate::mnemonic::Seed;
 
+use evm::{EvmChain, EvmParams};
+
 pub const MAINNET_CHAIN_ID: u64 = 1;
 pub const SEPOLIA_CHAIN_ID: u64 = 11_155_111;
 
+pub fn ethereum(network: Network) -> &'static EvmParams {
+    evm::params(EvmChain::Ethereum, network)
+}
+
 pub fn chain_id(network: Network) -> u64 {
-    match network {
-        Network::Mainnet => MAINNET_CHAIN_ID,
-        Network::Testnet => SEPOLIA_CHAIN_ID,
-    }
+    ethereum(network).chain_id
 }
 
 pub const MIN_GAS_LIMIT: u64 = 21_000;
@@ -28,15 +31,8 @@ pub const MAX_GAS_LIMIT: u64 = 500_000;
 pub const MAX_PRIORITY_FEE_WEI: u64 = 100_000_000_000;
 pub const MAX_FEE_PER_GAS_WEI: u64 = 1_000_000_000_000;
 
-const MAINNET_USDC: [u8; 20] = hex_array(b"a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48");
-const MAINNET_USDT: [u8; 20] = hex_array(b"dac17f958d2ee523a2206206994597c13d831ec7");
-const SEPOLIA_USDC: [u8; 20] = hex_array(b"1c7d4b196cb0c7b01d743fbc6116a902379c7238");
-
 pub fn known_tokens(network: Network) -> &'static [[u8; 20]] {
-    match network {
-        Network::Mainnet => &[MAINNET_USDC, MAINNET_USDT],
-        Network::Testnet => &[SEPOLIA_USDC],
-    }
+    ethereum(network).tokens
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,21 +56,25 @@ impl Ethereum {
     }
 
     pub fn build(network: Network, req: &EthRequest) -> Result<tx::Eip1559Tx> {
-        if req.chain_id != chain_id(network) {
+        Self::build_with(ethereum(network), req)
+    }
+
+    pub fn build_with(p: &EvmParams, req: &EthRequest) -> Result<tx::Eip1559Tx> {
+        if req.chain_id != p.chain_id {
             return Err(CoreError::WrongChainId { chain_id: req.chain_id });
         }
         let max_fee = u256::parse_decimal(&req.max_fee_wei)?;
         let max_priority = u256::parse_decimal(&req.max_priority_wei)?;
-        if max_fee > u256::from_u64(MAX_FEE_PER_GAS_WEI) || max_priority > u256::from_u64(MAX_PRIORITY_FEE_WEI) {
+        if max_fee > u256::from_u64(p.max_fee_per_gas_wei) || max_priority > u256::from_u64(p.max_priority_fee_wei) {
             return Err(CoreError::FeeTooHigh);
         }
         if max_priority > max_fee {
             return Err(crate::error::encoding("max priority fee is above max fee"));
         }
-        if req.gas_limit < MIN_GAS_LIMIT {
+        if req.gas_limit < p.min_gas_limit {
             return Err(crate::error::encoding("gas limit is below 21000"));
         }
-        if req.gas_limit > MAX_GAS_LIMIT {
+        if req.gas_limit > p.max_gas_limit {
             return Err(CoreError::FeeTooHigh);
         }
         let recipient = address::parse(&req.to)?;
@@ -89,13 +89,13 @@ impl Ethereum {
                 if contract == [0u8; 20] {
                     return Err(CoreError::ZeroAddress);
                 }
-                if !known_tokens(network).contains(&contract) {
+                if !p.is_token(&contract) {
                     return Err(CoreError::UnknownToken);
                 }
                 (contract, [0u8; 32], abi::erc20_transfer(&recipient, &amount))
             }
         };
-        if known_tokens(network).contains(&recipient) {
+        if p.is_token(&recipient) {
             return Err(CoreError::RecipientIsToken);
         }
         Ok(tx::Eip1559Tx {
@@ -126,8 +126,8 @@ impl ChainKeys for Ethereum {
     const ID: ChainId = ChainId::Eth;
     type AccountPub = [u8; 20];
 
-    fn account_path(_network: Network, account: u32) -> String {
-        format!("m/44'/60'/0'/0/{account}")
+    fn account_path(network: Network, account: u32) -> String {
+        ethereum(network).account_path(account)
     }
 
     fn account_pub(seed: &Seed, network: Network, account: u32) -> Result<[u8; 20]> {

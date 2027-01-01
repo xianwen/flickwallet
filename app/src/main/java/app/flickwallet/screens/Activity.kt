@@ -12,10 +12,10 @@ import app.flickwallet.ui.AddressForm
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.Dir
 import app.flickwallet.ui.CoinIcon
+import app.flickwallet.ui.coinReach
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.OptionSheet
 import app.flickwallet.ui.SheetOption
-import app.flickwallet.ui.LocalCoinRing
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import app.flickwallet.model.ActivityFilter
@@ -509,10 +509,8 @@ private fun ActivityList(nav: Nav, model: AppModel, asset: AssetId?) {
                 }
                 if (line != null && line.networks.isNotEmpty()) {
                     Gap(8.dp)
-                    androidx.compose.runtime.CompositionLocalProvider(LocalCoinRing provides colors.page) {
-                        line.networks.forEach { part ->
-                            AssetRow(part, display.forAsset(part.asset), RowFace.NETWORK, onClick = null)
-                        }
+                    line.networks.forEach { part ->
+                        AssetRow(part, display.forAsset(part.asset), RowFace.NETWORK, onClick = null)
                     }
                     Gap(8.dp)
                 }
@@ -566,7 +564,7 @@ private fun NetworkSheet(networks: List<AssetId>, chosen: AssetId?, onPick: (Ass
                 selected = chosen == a,
                 onClick = { onPick(a); close() },
                 said = HomeFormat.fullName(a, AppFormatWords.current),
-                lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp, ring = colors.raised) },
+                lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp) },
             ) { Txt(ActivityFilters.network(a), T.body, colors.ink, maxLines = 1) }
         }
     }
@@ -1019,8 +1017,9 @@ private fun ChainTxDetail(
     Screen(pane = d.title, title = d.title, onBack = { nav.back() }, bottom = withStatus, chip = status?.chipView) {
         Section {
             Gap(g(8.dp))
-            CoinIcon(d.coin, d.dir, if (tight) Tight.coin() else 56.dp, colors.page)
-            Gap(g(12.dp))
+            val coin = if (tight) Tight.coin() else 56.dp
+            CoinIcon(d.coin, d.dir, coin)
+            Gap(g(12.dp) + coinReach(d.coin, coin))
             val usdIn by model.amountUsd.collectAsStateWithLifecycle()
             BigAmount(d.amount, d.unit, d.amountTone.color(), strike = d.strike, usd = usdIn.of(t.amount, t.asset), said = d.said, sats = app.flickwallet.model.BtcSats.line(t.amount, t.asset))
             d.status?.let { label ->
@@ -1047,16 +1046,19 @@ private fun ChainTxDetail(
                 Gap(g(16.dp))
                 var open by androidx.compose.runtime.saveable.rememberSaveable(w.address) { androidx.compose.runtime.mutableStateOf(false) }
                 val btcOwn by model.btcOwn.collectAsStateWithLifecycle()
+                val names by model.accountNames.collectAsStateWithLifecycle()
+                val bk = rememberBookDetail(model, t, w.address)
                 RecipientRow(
                     label = w.label,
                     address = w.address,
-                    ownName = WalletRules.ownWalletAt(w.address, wallets, btcOwn)?.name,
+                    ownName = names.at(w.address, btcOwn),
                     chain = d.chain,
                     activity = activity.takeIf { w.copy },
                     expanded = open,
                     onToggle = { open = !open },
+                    savedName = bk.name,
+                    footer = bk.save?.let { save -> { BookSaveRow(save) } },
                 )
-                if (t.direction == Direction.OUT) BookDetailOffer(model, t)
             }
             null -> {}
         }
@@ -1073,9 +1075,11 @@ private fun ChainTxDetail(
         } else {
             Gap(16.dp)
         }
-        Card {
-            d.rows.forEach { LabelValue(it.label, it.value) }
-            TxFeeRow(model, t)
+        androidx.compose.runtime.CompositionLocalProvider(app.flickwallet.ui.LocalStackFrom provides 1.3f) {
+            Card {
+                d.rows.forEach { LabelValue(it.label, it.value) }
+                TxFeeRow(model, t)
+            }
         }
         Gap(16.dp)
     }

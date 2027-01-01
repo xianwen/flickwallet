@@ -315,12 +315,12 @@ class WalletGroups(private val store: Store) {
         return rows.filter { (i, m) -> i !in held && m.keys.containsAll(ChainKind.entries) }
     }
 
-    suspend fun addFromPool(groupId: Long, newId: Long, nowMs: Long, name: String? = null, index: Int? = null, position: Long? = null, contiguous: Boolean = false, nameN: Int? = null): WalletEntry? =
-        store.write(poolTables) { db -> insertFromPool(db, groupId, newId, nowMs, name, index, position, contiguous, nameN) }
+    suspend fun addFromPool(groupId: Long, newId: Long, nowMs: Long, name: String? = null, index: Int? = null, position: Long? = null, contiguous: Boolean = false, nameN: Int? = null, nameAuto: Boolean = false): WalletEntry? =
+        store.write(poolTables) { db -> insertFromPool(db, groupId, newId, nowMs, name, index, position, contiguous, nameN, nameAuto) }
 
     suspend fun addAllFromPool(groupId: Long, added: List<Pair<Int, Long>>, nowMs: Long): List<WalletEntry>? = try {
         store.write(poolTables) { db ->
-            val entries = added.map { (index, newId) -> insertFromPool(db, groupId, newId, nowMs, null, index, null, contiguous = false, nameN = null) ?: throw PoolIndexMissing() }
+            val entries = added.map { (index, newId) -> insertFromPool(db, groupId, newId, nowMs, null, index, null, contiguous = false, nameN = null, nameAuto = false) ?: throw PoolIndexMissing() }
             val held = accountsOf(db, groupId).mapNotNull { it.accountIndex }.sorted()
             if (held != held.indices.toList()) throw PoolIndexMissing()
             entries
@@ -391,7 +391,7 @@ class WalletGroups(private val store: Store) {
 
     private val poolTables = setOf(Table.WALLET, Table.META, Table.NOTIFY, Table.BTC_SCAN, Table.ACCOUNT_KEY)
 
-    private fun insertFromPool(db: SQLiteDatabase, groupId: Long, newId: Long, nowMs: Long, name: String?, index: Int?, atPosition: Long?, contiguous: Boolean, nameN: Int?): WalletEntry? {
+    private fun insertFromPool(db: SQLiteDatabase, groupId: Long, newId: Long, nowMs: Long, name: String?, index: Int?, atPosition: Long?, contiguous: Boolean, nameN: Int?, nameAuto: Boolean): WalletEntry? {
             val group = readGroups(db).firstOrNull { it.id == groupId } ?: return null
             val pooled = pooledOf(db, groupId)
             if (pooled.isEmpty()) return null
@@ -407,7 +407,7 @@ class WalletGroups(private val store: Store) {
             val address = k.getValue(ChainKind.ETH).address
             val siblings = accounts.map { it.stored }
             val typed = name?.trim()?.takeIf { nameN == null && WalletRules.checkName(it, WalletRules.taken(WalletRules.NameKind.ACCOUNT, siblings)) == WalletRules.NameCheck.Ok }
-            val restored = typed?.let { WalletRules.StoredName(it, null) }
+            val restored = typed?.let { WalletRules.StoredName(it, null, auto = nameAuto) }
                 ?: nameN?.takeIf { WalletRules.isFree(WalletRules.NameKind.ACCOUNT, it, siblings) }?.let { WalletRules.StoredName(WalletRules.generatedText(WalletRules.NameKind.ACCOUNT, it), it) }
             val named = restored ?: WalletRules.newAccountName(group.ownName, chosen, siblings)
             val n = named.n
@@ -424,6 +424,7 @@ class WalletGroups(private val store: Store) {
                     put("created_at", nowMs)
                     put("name", rowName)
                     if (n != null) put("name_n", n)
+                    if (named.auto) put("name_auto", 1)
                     if (group.groupAddress != null) put("phrase_id", group.groupAddress)
                     put("position", position)
                     put("group_id", groupId)
@@ -449,7 +450,7 @@ class WalletGroups(private val store: Store) {
                 SQLiteDatabase.CONFLICT_REPLACE,
             )
             val btc = k.getValue(ChainKind.BTC)
-            return WalletEntry(newId, rowName, address, chosen, group.groupAddress, position, btc.pub, btc.address, groupId, nameN = n, gen = store.generation)
+            return WalletEntry(newId, rowName, address, chosen, group.groupAddress, position, btc.pub, btc.address, groupId, nameN = n, gen = store.generation, nameAuto = named.auto)
     }
 
     private fun gapPosition(db: SQLiteDatabase, accounts: List<WalletEntry>, chosen: Int): Long? {
@@ -501,7 +502,7 @@ class WalletGroups(private val store: Store) {
     suspend fun renameAccount(accountId: Long, name: String): WalletRules.NameCheck = store.write(setOf(Table.WALLET)) { db ->
         val others = groupOf(db, accountId)?.let { g -> accountsOf(db, g).filter { it.id != accountId }.map { it.stored } } ?: emptyList()
         val check = WalletRules.checkName(name, WalletRules.taken(WalletRules.NameKind.ACCOUNT, others))
-        if (check == WalletRules.NameCheck.Ok) db.update("wallets", ContentValues().apply { put("name", name.trim()); putNull("name_n") }, "id = $accountId", null)
+        if (check == WalletRules.NameCheck.Ok) db.update("wallets", ContentValues().apply { put("name", name.trim()); putNull("name_n"); put("name_auto", 0) }, "id = $accountId", null)
         check
     }
 
@@ -581,7 +582,7 @@ class WalletGroups(private val store: Store) {
 
     private fun accountsOf(db: SQLiteDatabase, groupId: Long): List<WalletEntry> =
         db.rawQuery(
-            "SELECT id, name, address, account_index, phrase_id, position, btc_xpub, btc_address, hidden, key_mismatch, name_n FROM wallets WHERE group_id = $groupId ORDER BY position, id",
+            "SELECT id, name, address, account_index, phrase_id, position, btc_xpub, btc_address, hidden, key_mismatch, name_n, name_auto FROM wallets WHERE group_id = $groupId ORDER BY position, id",
             null,
         ).use { c ->
             buildList {
@@ -600,6 +601,7 @@ class WalletGroups(private val store: Store) {
                         keyMismatch = c.getInt(9) != 0,
                         nameN = WalletRules.accountN(if (c.isNull(1)) null else c.getString(1), if (c.isNull(10)) null else c.getInt(10), if (c.isNull(3)) null else c.getInt(3)),
                         gen = store.generation,
+                        nameAuto = !c.isNull(1) && c.getInt(11) != 0,
                     ),
                 )
             }

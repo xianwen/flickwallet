@@ -122,6 +122,7 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val list by model.walletList.collectAsStateWithLifecycle()
     val w = wallet ?: return
+    val wName = model.shownName(w.id, w.name)
     val testnet = testnetPill(model.net.testnetRowValue)
     var sheet by remember { mutableStateOf<ChainAddress?>(null) }
     val chains = chainAddresses(walletAddresses(model, w.id, w.address))
@@ -129,12 +130,12 @@ fun ReceiveListScreen(nav: Nav, model: AppModel) {
         pane = stringResource(R.string.receive), title = stringResource(R.string.receive), onBack = { nav.back() }, gradient = true,
         actions = { if (testnet != null) { TestnetPill(testnet); Spacer(Modifier.width(12.dp)) } },
     ) {
-        if (list.size >= 2) Section { Txt(w.name, T.uiRegular, colors.ink2); Gap(8.dp) }
+        if (list.size >= 2) Section { Txt(wName, T.uiRegular, colors.ink2); Gap(8.dp) }
         chains.forEach { c -> ReceiveRow(c) { sheet = c } }
         if (chains.any { it.chain == ChainKind.BTC }) BtcAddressesEntry { nav.push(Route.BtcAddresses) }
     }
     sheet?.let { c ->
-        ReceiveQrSheet(w.name, c, testnet, rotates = c.chain == ChainKind.BTC) { sheet = null }
+        ReceiveQrSheet(wName, c, testnet, rotates = c.chain == ChainKind.BTC) { sheet = null }
     }
 }
 
@@ -152,7 +153,7 @@ internal fun TestnetPill(text: String, modifier: Modifier = Modifier) {
 private val COPIED_WASH = Brush.horizontalGradient(listOf(Color(0x125CC59F), Color(0x085CC59F)))
 
 @Composable
-private fun ReceiveRow(c: ChainAddress, coin: String = c.symbol, ring: Color = colors.page, onQr: () -> Unit) {
+private fun ReceiveRow(c: ChainAddress, coin: String = c.symbol, onQr: () -> Unit) {
     val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
     var copies by remember { mutableIntStateOf(0) }
@@ -183,7 +184,7 @@ private fun ReceiveRow(c: ChainAddress, coin: String = c.symbol, ring: Color = c
                 .padding(start = Shapes.gutter, top = 6.dp, bottom = 6.dp, end = 12.dp),
             verticalAlignment = if (big) Alignment.Top else Alignment.CenterVertically,
         ) {
-            CoinIcon(coin, ring = ring)
+            CoinIcon(coin)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,19 +228,20 @@ fun rememberReceiveSheet(nav: Nav, model: AppModel): (assets: List<AssetId>) -> 
     val wallet by model.wallet.collectAsStateWithLifecycle()
     val w = wallet
     val chains = if (w != null) chainAddresses(walletAddresses(model, w.id, w.address)) else emptyList()
+    val names = model.observedNames()
     if (w != null) {
         val testnet = testnetPill(model.net.testnetRowValue)
         token.firstOrNull()?.let { first ->
             OptionSheet(stringResource(R.string.receive_title, first.symbol), onClose = { token = emptyList() }) { close ->
                 token.forEach { a ->
                     chains.firstOrNull { it.chain == a.chain }?.let { c ->
-                        ReceiveRow(c, HomeFormat.coin(a), colors.raised) { open = c; close() }
+                        ReceiveRow(c, HomeFormat.coin(a)) { open = c; close() }
                     }
                 }
             }
         }
         open?.let { c ->
-            ReceiveQrSheet(w.name, c, testnet, rotates = c.chain == ChainKind.BTC) { open = null }
+            ReceiveQrSheet(names.of(w.id) ?: w.name, c, testnet, rotates = c.chain == ChainKind.BTC) { open = null }
         }
     }
     return { assets ->
@@ -397,7 +399,7 @@ private fun CopyRow(c: ChainAddress, coin: Int) {
             .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = if (big) Alignment.Top else Alignment.CenterVertically,
     ) {
-        Box(if (big) Modifier.padding(top = 4.dp) else Modifier) { CoinIcon(c.symbol, size = coin.dp, ring = colors.raised) }
+        Box(if (big) Modifier.padding(top = 4.dp) else Modifier) { CoinIcon(c.symbol, size = coin.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

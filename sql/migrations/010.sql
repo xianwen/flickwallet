@@ -1,0 +1,1 @@
+ALTER TABLE tx ADD COLUMN staged_below INTEGER;

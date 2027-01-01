@@ -148,4 +148,6 @@
     <string name="import_review_unchecked">Other accounts could not be checked.</string>
     <string name="naming_next_import">Next</string>
     <string name="import_review_no_address">No address could be derived.</string>
+    <string name="import_review_show_address">Show full address</string>
+    <string name="import_review_hide_address">Hide full address</string>
 </resources>

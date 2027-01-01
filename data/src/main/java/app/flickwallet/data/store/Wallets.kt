@@ -25,8 +25,11 @@ data class WalletEntry(
     val groupPosition: Long? = null,
     val nameN: Int? = null,
     val gen: Long = 0,
+    val nameAuto: Boolean = false,
 ) {
-    val stored: WalletRules.StoredName get() = WalletRules.StoredName(name, nameN)
+    val stored: WalletRules.StoredName get() = WalletRules.StoredName(name, nameN, nameAuto)
+
+    val customName: Boolean get() = nameN == null && !nameAuto
 }
 
 data class WalletRows(val at: Long, val list: List<WalletEntry>, val groups: List<WalletGroup>, val gen: Long = 0)
@@ -55,7 +58,7 @@ class Wallets(private val store: Store) {
 
     private fun readAll(db: SQLiteDatabase): List<WalletEntry> =
         db.rawQuery(
-            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position, w.name_n " +
+            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position, w.name_n, w.name_auto " +
                 "FROM wallets w LEFT JOIN wallet_group g ON g.id = w.group_id ORDER BY w.position, w.id",
             null,
         ).use { c ->
@@ -77,6 +80,7 @@ class Wallets(private val store: Store) {
                             groupPosition = if (c.isNull(11)) null else c.getLong(11),
                             nameN = WalletRules.accountN(if (c.isNull(1)) null else c.getString(1), if (c.isNull(12)) null else c.getInt(12), if (c.isNull(3)) null else c.getInt(3)),
                             gen = store.generation,
+                            nameAuto = !c.isNull(1) && c.getInt(13) != 0,
                         ),
                     )
                 }
@@ -188,7 +192,7 @@ class Wallets(private val store: Store) {
     }
 
     suspend fun rename(id: Long, name: String) = store.write(setOf(Table.WALLET)) { db ->
-        db.update("wallets", ContentValues().apply { put("name", name); putNull("name_n") }, "id = $id", null)
+        db.update("wallets", ContentValues().apply { put("name", name); putNull("name_n"); put("name_auto", 0) }, "id = $id", null)
     }
 
     suspend fun setBtcKey(id: Long, xpub: String, address: String) = store.write(setOf(Table.WALLET)) { db ->
@@ -383,7 +387,7 @@ object WalletRules {
 
     enum class NameKind { ACCOUNT, WALLET }
 
-    data class StoredName(val text: String, val n: Int?)
+    data class StoredName(val text: String, val n: Int?, val auto: Boolean = false)
 
     fun generatedText(kind: NameKind, n: Int): String = when (kind) {
         NameKind.ACCOUNT -> "Account $n"
@@ -417,7 +421,7 @@ object WalletRules {
 
     fun newAccountName(walletText: String?, index: Int, siblings: Collection<StoredName>): StoredName =
         when (val a = WalletNaming.account(walletText, index, taken(NameKind.ACCOUNT, siblings))) {
-            is WalletNaming.AccountName.Typed -> StoredName(a.name, null)
+            is WalletNaming.AccountName.Typed -> StoredName(a.name, null, auto = true)
             WalletNaming.AccountName.Generated -> poolAccountN(index, siblings).let { StoredName(generatedText(NameKind.ACCOUNT, it), it) }
         }
 

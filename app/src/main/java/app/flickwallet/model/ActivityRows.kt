@@ -72,7 +72,7 @@ internal class ActivityRows(
     internal val rowUsd: kotlinx.coroutines.flow.Flow<AmountUsd.Inputs> get() = savedUsd.filterNotNull()
 
     private val ownNames: kotlinx.coroutines.flow.Flow<(String) -> String?>
-        get() = combine(accounts.walletList, btcw.own) { list, btc -> { a: String -> WalletRules.ownWalletAt(a, list, btc)?.name } }
+        get() = combine(accounts.walletList, accounts.walletGroups, btcw.own) { list, groups, btc -> AccountNames.Names(list, groups).let { n -> { a: String -> n.at(a, btc) } } }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activityRows: StateFlow<StoreActivityRows> by lazy {

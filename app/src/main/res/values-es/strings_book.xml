@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="book_title">Libreta de direcciones</string>
-    <string name="book_open">Direcciones</string>
+    <string name="book_open">Libreta de direcciones</string>
     <string name="book_choose_asset_first">Elige qué enviar para ver las direcciones de esa red.</string>
-    <string name="book_search">Buscar por nombre o dirección</string>
-    <string name="book_empty">No hay direcciones guardadas en esta red</string>
+    <string name="book_search">Buscar</string>
+    <string name="book_empty">Aún no hay direcciones</string>
     <string name="book_no_match">No hay direcciones que coincidan</string>
     <string name="book_add">Agregar dirección</string>
     <string name="book_suspended">El pago ya no confirma la dirección. Confírmala con el destinatario y vuelve a agregarla.</string>
@@ -13,10 +13,9 @@
     <string name="book_save_title">Guardar dirección</string>
     <string name="book_address">Dirección</string>
     <string name="book_name">Nombre</string>
-    <string name="book_name_hint">Por ejemplo, Alquiler</string>
-    <string name="book_network">Red: %s</string>
-    <string name="book_check_hint">Antes de guardar, confirma la dirección completa y la red con el destinatario por un canal en el que ya confíes.</string>
-    <string name="book_save">Guardar dirección</string>
+    <string name="book_name_hint">Alquiler, Mamá, Exchange</string>
+    <string name="book_check_hint">Confirma la dirección y la red con el destinatario.</string>
+    <string name="book_save">Guardar</string>
     <string name="book_cancel">Cancelar</string>
     <string name="book_bad_address">No es una dirección de %s válida.</string>
     <string name="book_bad_checksum">Puede haber un error en la dirección. Confírmala con el destinatario.</string>
@@ -24,20 +23,19 @@
     <string name="book_name_long">Usa %d caracteres o menos.</string>
     <string name="book_name_hidden">El nombre tiene un carácter oculto o que cambia la dirección del texto. Quítalo.</string>
     <string name="book_existing">Ya está guardada como %s.</string>
-    <string name="book_lookalike_title">Es una dirección distinta</string>
+    <string name="book_lookalike_title">No es la misma que %s</string>
     <string name="book_lookalike_body">Esta dirección se parece a la guardada como %s. Confirma cada carácter con el destinatario.</string>
-    <string name="book_lookalike_spoken">Dirección distinta. Se parece a la guardada como %1$s. Diferencias: %2$d. Confirma cada carácter con el destinatario.</string>
-    <string name="book_lookalike_new">Dirección nueva</string>
-    <string name="book_lookalike_saved">Guardada como %s</string>
-    <string name="book_save_different">Guardar como dirección aparte</string>
+    <string name="book_lookalike_spoken">No es la misma que la dirección guardada como %1$s. Diferencias: %2$d. Confirma los caracteres marcados con el destinatario.</string>
+    <string name="book_lookalike_new">Nueva</string>
+    <string name="book_lookalike_saved">Guardada</string>
+    <string name="book_save_different">Guardar aparte</string>
     <string name="book_payment_gone">Este pago ya no puede confirmar el destinatario. No se guardó nada.</string>
     <string name="book_save_from_sent">Guardar dirección</string>
     <string name="book_saved_as">Guardada como %s</string>
     <string name="book_picked">%1$s, %2$s</string>
     <string name="book_picked_change">Cambiar</string>
     <string name="book_network_changed">%1$s se guardó para %2$s. Elige una dirección de %3$s.</string>
-    <string name="book_label_not_proof">El nombre guardado no demuestra que hayas pagado a esta dirección.</string>
-    <string name="book_payment_identity">Un pago anterior no demuestra a quién pertenece esta dirección.</string>
     <string name="book_change_spoken">Cambiar destinatario</string>
     <string name="book_close_spoken">Cerrar libreta de direcciones</string>
+    <string name="book_lookalike_cue">Confirma los caracteres marcados con el destinatario.</string>
 </resources>

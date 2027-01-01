@@ -302,7 +302,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                     selected = filter.asset == a,
                     onClick = { filter = filter.copy(asset = a); close() },
                     said = HomeFormat.fullName(a, app.flickwallet.model.AppFormatWords.current),
-                    lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp, ring = colors.raised) },
+                    lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp) },
                 ) {
                     Txt(HomeFormat.name(a), T.body, colors.ink, maxLines = 1)
                     HomeFormat.network(a)?.let {

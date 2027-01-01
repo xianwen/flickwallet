@@ -1,7 +1,6 @@
 package app.flickwallet.screens
 
 import app.flickwallet.model.UsdText
-import app.flickwallet.model.WalletLabels
 import androidx.compose.ui.res.stringResource
 import app.flickwallet.R
 import app.flickwallet.model.AppText
@@ -86,13 +85,13 @@ fun ChainReviewScreen(nav: Nav, f: ChainSendFlow<*>, model: AppModel) {
 @Composable
 private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: AppModel, spec: ReviewSpec) {
     val walletList by model.walletList.collectAsStateWithLifecycle()
-    val groupsNow by model.groupsNow.collectAsStateWithLifecycle()
+    val names by model.accountNames.collectAsStateWithLifecycle()
     val to = f.recipient ?: return
     val amt = spec.amount
     val phase = f.phase
     val reviewed = f.sendPlan()
     val label = stringResource(R.string.review_send_amount, f.amountLabel(amt))
-    val la = f.lookAlike?.let { m -> ReviewLookAlike(to, m, f.ownAddress, f.sentTo, f.chain) { a -> f.walletAt(a)?.name } }
+    val la = f.lookAlike?.let { m -> ReviewLookAlike(to, m, f.ownAddress, f.sentTo, f.chain) { a -> f.walletAt(a)?.let(names::of) } }
     DisposableEffect(f) { onDispose { f.reviewActions.invalidate() } }
     val leave = {
         model.endSend()
@@ -141,14 +140,14 @@ private fun <P : SendPlan> ChainReview(nav: Nav, f: ChainSendFlow<P>, model: App
             if (!spec.usdFirst) usd()
             Gap(24.dp)
             LookAlikeNote(la)
-            ReviewToLabel(stringResource(R.string.review_to_address, spec.chainName), if (la == null && !f.isOwnAddress) f.ownWallet?.name else null)
+            ReviewToLabel(stringResource(R.string.review_to_address, spec.chainName), if (la == null && !f.isOwnAddress) f.ownWallet?.let(names::of) else null)
             Gap(8.dp)
             AddressBlock(to, bright = la == null, highlight = la?.groups.orEmpty().toSet())
             ReviewToNotes(la, f.isOwnAddress, known = to in f.sentTo || f.ownWallet != null, saved = model.addressBook.pickedFor(f.chain, to))
         }
         Gap(16.dp)
         Card(rowPad = 16.dp) {
-            if (walletList.size >= 2) LabelValue(stringResource(R.string.label_from), WalletLabels.withWallet(f.entry, groupsNow), centered = true)
+            if (walletList.size >= 2) LabelValue(stringResource(R.string.label_from), names.of(f.entry), centered = true)
             LabelValue(stringResource(R.string.label_network), DetailRows.network(f.chain, model.coreNetwork), centered = true)
             spec.cardRows.forEach { r ->
                 if (r.value == null) LabelValue(r.label, AmountUsd.DASH, centered = true)

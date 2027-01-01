@@ -175,7 +175,7 @@ private fun QrCard(qr: QrCode?, symbol: String) {
                 withTransform({ translate(off, off); scale(mod, mod, androidx.compose.ui.geometry.Offset.Zero) }) { drawPath(path, QR_INK) }
             }
             Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                CoinIcon(symbol, size = 36.dp, ring = Color.White)
+                CoinIcon(symbol, size = 36.dp)
             }
         }
     }

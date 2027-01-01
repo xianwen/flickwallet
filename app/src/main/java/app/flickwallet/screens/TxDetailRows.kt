@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -49,7 +50,6 @@ import app.flickwallet.data.format.Explorer
 import app.flickwallet.model.AppModel
 import app.flickwallet.model.TxDetailText
 import app.flickwallet.nav.Nav
-import app.flickwallet.ui.AddressBlock
 import app.flickwallet.ui.Gap
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
@@ -67,6 +67,7 @@ import app.flickwallet.ui.Snack
 object TxDetailTags {
     const val SHORT_ADDRESS = "txd-short-address"
     const val FULL_ADDRESS = "txd-full-address"
+    const val ADDRESS_LABEL = "txd-address-label"
     const val TX_SHORT = "txd-tx-short"
     const val TX_GRID = "txd-tx-grid"
 }
@@ -97,80 +98,107 @@ fun RecipientRow(
     activity: Activity?,
     expanded: Boolean,
     onToggle: () -> Unit,
+    savedName: String? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
-    val says = TxDetailText.recipient(label, ownName, address, expanded)
+    val plain = TxDetailText.recipient(label, ownName, address, expanded)
+    val says = if (savedName == null) plain else "$label, " + AppText(R.string.book_saved_as, savedName) + ", " + plain.removePrefix("$label, ")
     val action = TxDetailText.addressAction(expanded)
-    val stack = LocalConfiguration.current.fontScale >= 1.5f
+    val fontScale = LocalConfiguration.current.fontScale
+    val stack = fontScale >= 1.5f
     val valueStyle = valueStyle()
-    val lineHeightDp = with(LocalDensity.current) { valueStyle.lineHeight.toDp() }
-    Layout(
-        contents = listOf(
-            {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .clearAndSetSemantics {
-                            contentDescription = says
-                            role = Role.Button
-                            stateDescription = TxDetailText.state(expanded)
-                            onClick(label = action) { onToggle(); true }
-                        }
-                        .clickable(onClick = onToggle),
-                ) {
-                    Row(Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Txt(label, T.meta, colors.ink2, maxLines = 1)
-                        if (ownName != null) {
-                            Spacer(Modifier.width(12.dp))
-                            OwnWalletPill(ownName, Modifier.weight(1f, fill = false), spoken = null, outline = true)
-                        }
-                    }
-                    Gap(4.dp)
-                    Row(Modifier.fillMaxWidth().padding(start = TextInset, top = 8.dp, bottom = 8.dp)) {
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = if (expanded) Alignment.TopStart else Alignment.CenterStart) {
-                            if (expanded) {
-                                AddressBlock(
-                                    address,
-                                    style = valueStyle,
-                                    modifier = Modifier.padding(top = ((48.dp - lineHeightDp) / 2).coerceAtLeast(0.dp))
-                                        .testTag(TxDetailTags.FULL_ADDRESS),
-                                )
-                            } else {
-                                Txt(
-                                    TxDetailText.shortDrawn(address), valueStyle, colors.ink,
-                                    Modifier.testTag(TxDetailTags.SHORT_ADDRESS),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        val chevron = @Composable {
-                            Box(Modifier.size(48.dp).copyCentre { h -> if (stack) h + h / 2 else h / 2 }, contentAlignment = Alignment.Center) {
-                                Icon(if (expanded) Icons.ChevronUp else Icons.ChevronDown, colors.ink2, ChevronSize)
-                            }
-                        }
-                        if (stack) {
-                            Column { chevron(); Spacer(Modifier.size(48.dp)) }
-                        } else {
-                            Row { chevron(); Spacer(Modifier.size(48.dp)) }
-                        }
-                    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter)) {
+        Box(Modifier.testTag(TxDetailTags.ADDRESS_LABEL)) {
+            Row(Modifier.heightIn(min = 32.dp).clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
+                Txt(label, T.meta, colors.ink2, maxLines = 1)
+                if (ownName != null) {
+                    Spacer(Modifier.width(12.dp))
+                    OwnWalletPill(ownName, Modifier.weight(1f, fill = false), spoken = null, outline = true)
                 }
-            },
-            {
-                if (activity != null) {
-                    CopyIconButton(TxDetailText.COPY_ADDRESS, AppText(R.string.detail_address_clip, StatusChips.name(chain)), address, activity)
-                }
-            },
-        ),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter),
-    ) { (node, copy), constraints ->
-        val n = node.first().measure(constraints.copy(minHeight = 0))
-        val c = copy.firstOrNull()?.measure(Constraints())
-        layout(constraints.maxWidth, n.height) {
-            n.place(0, 0)
-            if (c != null) {
-                val centre = n[CopyCentre].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: (n.height / 2)
-                c.place(constraints.maxWidth - c.width, centre - c.height / 2)
             }
         }
+        Gap(4.dp)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.sunk)) {
+            Layout(
+                contents = listOf(
+                    {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clearAndSetSemantics {
+                                    contentDescription = says
+                                    role = Role.Button
+                                    stateDescription = TxDetailText.state(expanded)
+                                    onClick(label = action) { onToggle(); true }
+                                }
+                                .clickable(onClick = onToggle)
+                                .padding(start = TextInset, top = 8.dp, bottom = 8.dp),
+                        ) {
+                            if (savedName != null) {
+                                Txt(savedName, T.body.copy(fontWeight = FontWeight.SemiBold), colors.ink, Modifier.padding(top = 6.dp, end = 104.dp))
+                                if (expanded) Gap(3.dp * fontScale)
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                val grow = if (expanded) Modifier.padding(vertical = 4.dp * fontScale) else Modifier
+                                Box(Modifier.weight(1f).then(grow).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                    if (expanded) {
+                                        EqualLines(address, valueStyle, Modifier.testTag(TxDetailTags.FULL_ADDRESS))
+                                    } else {
+                                        Txt(
+                                            TxDetailText.shortDrawn(address), valueStyle, if (savedName != null) colors.ink2 else colors.ink,
+                                            Modifier.testTag(TxDetailTags.SHORT_ADDRESS),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                val chevron = @Composable {
+                                    Box(Modifier.size(48.dp).copyCentre { h -> if (stack) h + h / 2 else h / 2 }, contentAlignment = Alignment.Center) {
+                                        Icon(if (expanded) Icons.ChevronUp else Icons.ChevronDown, colors.ink2, ChevronSize)
+                                    }
+                                }
+                                if (stack) {
+                                    Column { chevron(); Spacer(Modifier.size(48.dp)) }
+                                } else {
+                                    Row { chevron(); Spacer(Modifier.size(48.dp)) }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        if (activity != null) {
+                            CopyIconButton(TxDetailText.COPY_ADDRESS, AppText(R.string.detail_address_clip, StatusChips.name(chain)), address, activity)
+                        }
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) { (node, copy), constraints ->
+                val n = node.first().measure(constraints.copy(minHeight = 0))
+                val c = copy.firstOrNull()?.measure(Constraints())
+                layout(constraints.maxWidth, n.height) {
+                    n.place(0, 0)
+                    if (c != null) {
+                        val centre = n[CopyCentre].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: (n.height / 2)
+                        c.place(constraints.maxWidth - c.width, centre - c.height / 2)
+                    }
+                }
+            }
+            if (footer != null) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = TextInset).height(1.dp).background(colors.line))
+                footer()
+            }
+        }
+    }
+}
+
+@Composable
+private fun EqualLines(address: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val charW = remember(style, density) { measurer.measure("0".repeat(10), style).size.width / 10f }
+        val perLine = (constraints.maxWidth / charW).toInt().coerceAtLeast(1)
+        val lines = maxOf(if (address.length > 24) 2 else 1, (address.length + perLine - 1) / perLine)
+        val each = (address.length + lines - 1) / lines.coerceAtLeast(1)
+        Txt(address.chunked(each.coerceAtLeast(1)).joinToString("\n"), style, colors.ink)
     }
 }
 

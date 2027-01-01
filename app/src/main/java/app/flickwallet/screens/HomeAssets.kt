@@ -62,10 +62,8 @@ import app.flickwallet.data.store.AssetSort
 import app.flickwallet.ui.CoinIcon
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
-import app.flickwallet.ui.LocalCoinRing
 import app.flickwallet.ui.LocalInCard
 import app.flickwallet.ui.homeCard
-import app.flickwallet.ui.homeCardSolid
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
@@ -157,7 +155,7 @@ internal val HOME_CARD_PAD_V = 4.dp
 
 @Composable
 internal fun HomeCard(tag: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(LocalInCard provides true, LocalCoinRing provides colors.homeCardSolid) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalInCard provides true) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Shapes.homeCardInset).testTag(tag)
                 .clip(RoundedCornerShape(Shapes.card)).background(colors.homeCard).padding(vertical = HOME_CARD_PAD_V),

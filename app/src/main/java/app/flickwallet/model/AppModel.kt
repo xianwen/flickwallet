@@ -133,7 +133,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         TxNotifier(
             app,
             store = { store },
-            walletName = { id -> accounts._walletList.value.firstOrNull { it.id == id }?.name },
+            walletName = { id -> namesNow().of(id) },
             screen = ::noticeScreen,
             onConfirmed = ::confirmedArrived,
             progressHead = { chain -> when (chain) {
@@ -764,7 +764,12 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
 
     val groupsNow: StateFlow<List<WalletGroup>> get() = homeState.groupsNow
 
-    fun accountLabel(id: Long): String? = accounts._walletList.value.firstOrNull { it.id == id }?.let { WalletLabels.withWallet(it, homeState.groupsNow.value) }
+    val accountNames: StateFlow<AccountNames.Names> by lazy {
+        kotlinx.coroutines.flow.combine(accounts.walletList, accounts.walletGroups) { l, g -> AccountNames.Names(l, g) }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, namesNow())
+    }
+
+    fun namesNow(): AccountNames.Names = AccountNames.Names(accounts._walletList.value, accounts.walletGroups.value)
 
     fun recentOf(id: Long, address: String): kotlinx.coroutines.flow.Flow<List<RowUi>> = rows.recentOf(id, address)
     val amountUsd: StateFlow<AmountUsd.Inputs> get() = rows.amountUsd
@@ -1610,7 +1615,7 @@ class AppModel private constructor(val app: FlickApp, private val database: Lazy
         return accounts.hideAccount(id)
     }
 
-    data class RemovedAccount(val id: Long, val groupId: Long, val index: Int, val name: String, val position: Long, val wasActive: Boolean, val nameN: Int? = null)
+    data class RemovedAccount(val id: Long, val groupId: Long, val index: Int, val name: String, val position: Long, val wasActive: Boolean, val nameN: Int? = null, val nameAuto: Boolean = false)
 
     sealed interface AccountRemove {
         data class Removed(val account: RemovedAccount) : AccountRemove

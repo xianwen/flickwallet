@@ -55,7 +55,7 @@ class AssetPrefs(private val store: Store, private val activeId: () -> Long) {
         }
     }
 
-    private fun read(db: SQLiteDatabase): AssetSort.Pref = stored(db) ?: AssetSort.Pref.FIRST_RUN
+    private fun read(db: SQLiteDatabase): AssetSort.Pref = stored(db) ?: AssetSort.Pref.DEFAULT
 
     private fun stored(db: SQLiteDatabase): AssetSort.Pref? =
         db.rawQuery("SELECT mode, custom_order, hidden, shown, hide_small, show_zero FROM asset_pref WHERE id = 1", null).use { c ->

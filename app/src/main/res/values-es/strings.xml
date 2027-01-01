@@ -135,4 +135,6 @@
     <string name="import_review_unchecked">No se pudieron comprobar otras cuentas.</string>
     <string name="naming_next_import">Siguiente</string>
     <string name="import_review_no_address">No se pudo derivar una dirección.</string>
+    <string name="import_review_show_address">Mostrar la dirección completa</string>
+    <string name="import_review_hide_address">Ocultar la dirección completa</string>
 </resources>

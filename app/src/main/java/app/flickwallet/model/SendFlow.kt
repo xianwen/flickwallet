@@ -90,7 +90,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
 
     val manyWallets: Boolean get() = model.walletList.value.size >= 2
 
-    val fromWalletName: String? get() = WalletLabels.walletOf(model.walletList.value.firstOrNull { it.id == account.id }, model.groupsNow.value)
+    fun fromName(names: AccountNames.Names): String = names.of(account.id) ?: account.name
 
     val sentStep: String = if (model.coreNetwork == Network.MAINNET) AppText(R.string.step_sent_eth) else AppText(R.string.step_sent_on, model.net.displayName)
 
@@ -284,7 +284,7 @@ class SendFlow(private val model: AppModel, private val scope: CoroutineScope, i
             LookAlike.match(r, LookAlike.trusted(counterparties, model.walletList.value.mapNotNull { it.address } + account.address), ChainKind.ETH)
         }
 
-    fun ownWalletName(address: String): String? = model.walletList.value.firstOrNull { it.address.equals(address, ignoreCase = true) }?.name
+    fun ownWalletName(address: String, names: AccountNames.Names): String? = model.walletList.value.firstOrNull { it.address.equals(address, ignoreCase = true) }?.let(names::of)
 
     fun known(address: String): Counterparty? = counterparties.firstOrNull { it.address.equals(address, ignoreCase = true) }
 

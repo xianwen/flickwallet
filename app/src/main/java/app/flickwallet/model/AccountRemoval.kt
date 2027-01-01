@@ -87,6 +87,7 @@ internal class AccountRemoval(
         val next = rest.firstOrNull { it.id == prev } ?: rest.first()
         val records = recordVaults(listOf(w.id)) ?: return AppModel.RemoveResult.NotRemoved
         val before = accounts._walletList.value
+        val shown = AccountNames.Names(before, accounts.walletGroups.value).of(w.id) ?: w.name
         accounts.markRemoved(listOf(w.id))
         sends.endSend()
         withContext(Dispatchers.Main) { setActive(next, null) }
@@ -115,8 +116,8 @@ internal class AccountRemoval(
             accounts.reloadList()
             true
         }.let { removed -> if (!removed) return AppModel.RemoveResult.NotRemoved }
-        removed.value = Removed(w.name, removedSeq.incrementAndGet())
-        return AppModel.RemoveResult.Removed(w.name)
+        removed.value = Removed(shown, removedSeq.incrementAndGet())
+        return AppModel.RemoveResult.Removed(shown)
     }
 
     private val removeOne = kotlinx.coroutines.sync.Mutex()
@@ -174,7 +175,7 @@ internal class AccountRemoval(
             accounts.regroup()
             accounts.reloadList()
         }
-        AppModel.AccountRemove.Removed(AppModel.RemovedAccount(id, groupId, index, e.name, e.position, wasActive, e.nameN))
+        AppModel.AccountRemove.Removed(AppModel.RemovedAccount(id, groupId, index, e.name, e.position, wasActive, e.nameN, e.nameAuto))
     }
 
     suspend fun removeWalletGroup(groupId: Long): AppModel.RemoveResult {

@@ -48,7 +48,7 @@ object WalletSheet {
         val view = t?.takeIf { it.balances.isNotEmpty() }?.let { HomeFormat.build(AssetId.all(net), it.balances, prices, it.inFlight, net.showUsd, nowMs, usdSymbol = UsdText.symbol, words = AppFormatWords.current) }
         SheetRow(
             id = e.id,
-            name = e.name,
+            name = GeneratedNames.of(e).name,
             shortAddress = uiShortAddress(e.address!!),
             total = view?.total,
             pending = t?.let { pending(it) },
@@ -101,20 +101,22 @@ object WalletSheet {
 
         data class Header(val groupId: Long, val name: String) : Item { override val key get() = "h$groupId" }
 
-        data class Account(val row: SheetRow, val walletName: String) : Item { override val key get() = "a${row.id}" }
+        data class Account(val row: SheetRow, val walletName: String, val shown: String = row.name) : Item { override val key get() = "a${row.id}" }
     }
 
     fun items(rows: List<SheetRow>, list: List<WalletEntry>, groups: List<WalletGroup>): List<Item> {
         val ordered = order(list)
         val rowOf = rows.associateBy { it.id }
-        val names = groups.associate { it.id to it.name }
+        val names = groups.associate { it.id to GeneratedNames.of(it).name }
         val headers = groups.size >= 2
+        val shownNames = AccountNames.Names(list, groups)
+        val entryOf = list.associateBy { it.id }
         val out = ArrayList<Item>()
         for (g in ordered.map { it.groupId }.distinct()) {
             val walletName = g?.let { names[it] } ?: ""
             if (headers && g != null) out += Item.Header(g, walletName)
             val shown = ordered.filter { it.groupId == g }.mapNotNull { rowOf[it.id] }
-            shown.forEach { r -> out += Item.Account(r, walletName) }
+            shown.forEach { r -> out += Item.Account(r, walletName, entryOf[r.id]?.let(shownNames::of) ?: r.name) }
         }
         return out
     }
@@ -136,7 +138,7 @@ object WalletSheet {
     fun editItems(rows: List<SheetRow>, list: List<WalletEntry>, groups: List<WalletGroup>, removable: Set<Long>): List<EditItem> {
         val ordered = order(list, withHidden = true)
         val rowOf = rows.associateBy { it.id }
-        val names = groups.associate { it.id to it.name }
+        val names = groups.associate { it.id to GeneratedNames.of(it).name }
         val out = ArrayList<EditItem>()
         for (g in ordered.map { it.groupId }.distinct()) {
             val members = ordered.filter { it.groupId == g }

@@ -265,7 +265,7 @@ internal class WalletOnboarding(
                 savedHalfId = id
                 accounts.groupNames[id] = pendingN
                 pendingText?.let { accounts.groupTexts[id] = it } ?: accounts.groupTexts.remove(id)
-                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis(), name = firstName)
+                accounts.repoFor(id).saveWallet(null, null, null, System.currentTimeMillis(), name = firstName, nameAuto = firstName != null)
                 AppModel.SaveResult.Ok
             }.also { r ->
                 if (r == AppModel.SaveResult.Ok && first) {

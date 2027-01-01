@@ -42,12 +42,8 @@ object AssetSort {
             return copy(mode = Mode.CUSTOM, custom = order.map { if (it in pinned) it else moved.next() })
         }
 
-        fun withFirstRunDefaults(): Pref = copy(shown = if (AssetId.BTC in hidden) emptySet() else setOf(AssetId.BTC), hideSmall = true)
-
         companion object {
             val DEFAULT = Pref(Mode.DEFAULT, emptyList())
-
-            val FIRST_RUN = DEFAULT.withFirstRunDefaults()
 
             fun parse(mode: String, custom: String?, hidden: String? = null, shown: String? = null, hideSmall: Boolean = false, showZero: Boolean = false): Pref = Pref(
                 when (mode) {

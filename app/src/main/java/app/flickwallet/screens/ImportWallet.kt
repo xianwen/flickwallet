@@ -138,13 +138,14 @@ fun ImportScreen(nav: Nav, model: AppModel, activity: Activity) {
     }
     val state = checked?.takeIf { parsed.ready && it.first == parsed.counted }?.second
     val duplicate = (state as? AppModel.PhraseState.Duplicate)?.wallet
+    val importNames = model.observedNames()
 
     val flag = parsed.firstFlag
     val invalid = state == AppModel.PhraseState.Invalid
     val message: Pair<String, Boolean>? = when {
         flag != null -> stringResource(R.string.import_check_word, flag + 1) to true
         invalid -> stringResource(R.string.import_invalid) to true
-        duplicate != null -> stringResource(R.string.import_already_added, groups.firstOrNull { it.id == duplicate.groupId }?.name ?: duplicate.name) to false
+        duplicate != null -> stringResource(R.string.import_already_added, groups.firstOrNull { it.id == duplicate.groupId }?.let { app.flickwallet.model.GeneratedNames.of(it).name } ?: importNames.of(duplicate)) to false
         else -> notice?.let { it to true }
     }
     fun back() {

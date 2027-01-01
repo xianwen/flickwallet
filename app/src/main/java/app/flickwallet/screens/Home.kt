@@ -209,9 +209,16 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         scroll = false,
         gradient = true,
     ) {
-        val snapshotName = snapshot?.let { s -> if (s.nameN > 0) app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, s.nameN) else s.name.takeIf { it.isNotEmpty() } }
-        val groupsForName by model.groupsNow.collectAsStateWithLifecycle()
-        val names = usable.map { app.flickwallet.model.WalletLabels.homeName(it, walletList, groupsForName) }.ifEmpty { listOf(wallet?.name ?: snapshotName ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
+        val snapshotName = snapshot?.let { s ->
+            when {
+                s.walletN > 0 -> app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.WALLET, s.walletN)
+                s.wallet.isNotEmpty() -> s.wallet
+                s.nameN > 0 -> app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, s.nameN)
+                else -> s.name.takeIf { it.isNotEmpty() }
+            }
+        }
+        val shown = model.observedNames()
+        val names = usable.map { shown.of(it) }.ifEmpty { listOf(wallet?.let { shown.of(it.id) } ?: snapshotName ?: wallet?.name ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
         WalletBar(
             names = names,
             active = activeIndex.coerceAtMost(names.lastIndex),
@@ -556,7 +563,7 @@ internal fun RefreshAnnouncer(end: RefreshStates.End?, message: (Boolean) -> Str
     )
 }
 
-internal fun snapshotAmount(a: UiSnapshot.AssetLine): AssetSort.Amount = when {
+internal fun snapshotAmount(a: UiSnapshot.AssetLine): AssetSort.Amount = a.kind ?: when {
     a.inFlight.isNotEmpty() || a.amount.none { it.isDigit() } -> AssetSort.Amount.UNKNOWN
     zeroAmount(a.amount) -> AssetSort.Amount.ZERO
     else -> AssetSort.Amount.POSITIVE

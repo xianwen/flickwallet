@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -203,6 +204,7 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
     val display by model.display.collectAsStateWithLifecycle()
     val list by model.walletList.collectAsStateWithLifecycle()
     val wallet by model.wallet.collectAsStateWithLifecycle()
+    val sendNames by model.accountNames.collectAsStateWithLifecycle()
     val rows = lines.map { SendRow(it.asset, it.spendable) }
     SideEffect { p.rows = rows }
     val asset = p.asset
@@ -241,13 +243,22 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
             else -> Unit
         }
     }
-    if (scanState.open) ScannerWindow(p, { scanState.open = false }, applyScan)
+    var bookScanTo by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    if (scanState.open) {
+        ScannerWindow(p, { scanState.open = false; bookScanTo = null }) { t ->
+            val toBook = bookScanTo
+            if (toBook != null) { scanState.open = false; bookScanTo = null; toBook(t.address) } else applyScan(t)
+        }
+    }
     var bookOpen by remember { mutableStateOf(false) }
     var bookHint by remember { mutableStateOf(false) }
     LaunchedEffect(asset) { if (asset != null && bookHint) { bookHint = false; bookOpen = true } }
     SideEffect { model.addressBook.picked = p.book }
     if (bookOpen && asset != null) {
-        AddressBookWindow(model, asset.chain, onPick = { e -> bookOpen = false; p.pickBook(e) }, onClose = { bookOpen = false })
+        AddressBookWindow(
+            model, asset.chain, onPick = { e -> bookOpen = false; p.pickBook(e) }, onClose = { bookOpen = false },
+            onScan = { fill -> bookScanTo = fill; onScan() },
+        )
     }
     scanState.ask?.let { t ->
         UseAmountDialog(t, t.asset!!, onCancel = { scanState.ask = null }) {
@@ -306,14 +317,12 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
         },
     ) {
         Section {
-            if (list.size >= 2) wallet?.let { Txt(it.name, T.uiRegular, colors.ink2); Gap(8.dp) }
+            if (list.size >= 2) wallet?.let { Txt(sendNames.of(it.id) ?: it.name, T.uiRegular, colors.ink2); Gap(8.dp) }
             val c = p.addr
             val msg = SendPick.message(c, asset, p.fixed != null, rows, p.line, form?.chainError, p.scope)
                 ?: form?.extraMessage
             Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt(stringResource(R.string.label_to), T.uiRegular, colors.ink2)
-                Spacer(Modifier.width(8.dp))
-                BookLink { if (asset == null) bookHint = true else bookOpen = true }
                 Spacer(Modifier.weight(1f))
                 val verdict = form?.ownName?.let { stringResource(R.string.send_your_wallet, it) } ?: SendPick.verdict(c, asset)
                 if (verdict != null && msg?.error != true && form?.hideVerdict != true && p.book == null) {
@@ -325,7 +334,9 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
             Gap(8.dp)
             val picked = p.book
             if (picked != null) BookPickedCard(picked, onChange = { bookOpen = true }, onClear = { p.setTo("") })
-            else AddressBox(p, asset, msg?.takeIf { it.error }?.text, toFocus, { toFocus = it; if (it) amountHad[0] = false }, activity, onScan)
+            else AddressBox(p, asset, msg?.takeIf { it.error }?.text, toFocus, { toFocus = it; if (it) amountHad[0] = false }, activity, onScan) {
+                if (asset == null) bookHint = true else bookOpen = true
+            }
             p.bookCleared?.let { b ->
                 ErrorLine(stringResource(R.string.book_network_changed, b.name, DetailRows.network(b.chain, b.network), asset?.let { DetailRows.network(it.chain, p.network) } ?: ""), colors.warn)
             }
@@ -362,13 +373,13 @@ fun SendScreen(nav: Nav, model: AppModel, p: SendPicker, activity: Activity, pre
 }
 
 @Composable
-private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focused: Boolean, onFocus: (Boolean) -> Unit, activity: Activity, onScan: () -> Unit) {
+private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focused: Boolean, onFocus: (Boolean) -> Unit, activity: Activity, onScan: () -> Unit, onBook: () -> Unit) {
     val valid = p.addr is AddressClass.Valid
     val error = errorText != null
     val recipientLabel = stringResource(R.string.send_recipient)
+    Column(Modifier.fillMaxWidth().sendBox(focused, error, colors).testTag(SendTags.ADDRESS_BOX)) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).sendBox(focused, error, colors)
-            .testTag(SendTags.ADDRESS_BOX)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -400,6 +411,9 @@ private fun AddressBox(p: SendPicker, asset: AssetId?, errorText: String?, focus
         Spacer(Modifier.width(8.dp))
         ScanButton(onScan)
     }
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(1.dp).background(colors.handle))
+    BookEntryRow(onBook)
+    }
 }
 
 @Composable
@@ -413,7 +427,7 @@ internal fun EndLink(text: String, action: ButtonAction) {
 }
 
 @Composable
-private fun PastePill(onClick: () -> Unit) {
+internal fun PastePill(onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(Shapes.pill)).clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -572,6 +586,7 @@ private fun BindAmount(amount: String?, setAmount: (String) -> Unit) {
 
 @Composable
 private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: String?): ChainForm {
+    val names by model.accountNames.collectAsStateWithLifecycle()
     val f = remember(asset) { model.ethSendFor(asset) }
     LaunchedEffect(f, p) { if (f.toText != p.toText) f.setTo(p.toText) }
     BindAmount(prefill?.takeIf { f.amountText.isEmpty() }, f::setAmount)
@@ -629,7 +644,7 @@ private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: Str
     return ChainForm(
         ui, chainError = f.recipientError, extraMessage = extra,
         warns = warns, hideVerdict = p.address != null && f.isOwnAddress,
-        ownName = own?.name?.takeIf { p.address != null && !f.isOwnAddress },
+        ownName = own?.let(names::of)?.takeIf { p.address != null && !f.isOwnAddress },
         reload = { f.requote() },
         read = f,
     )
@@ -637,6 +652,7 @@ private fun ethForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: Str
 
 @Composable
 private fun btcForm(model: AppModel, p: SendPicker, prefill: String?): ChainForm? {
+    val names by model.accountNames.collectAsStateWithLifecycle()
     val btcKey = model.walletList.collectAsStateWithLifecycle().value.firstOrNull { it.id == p.walletId }?.btcXpub
     val f = remember(btcKey) { model.chainSendFor(AssetId.BTC) as? BtcSendFlow } ?: return null
     LaunchedEffect(f, p) { if (f.toText != p.toText) f.setTo(p.toText) }
@@ -672,11 +688,12 @@ private fun btcForm(model: AppModel, p: SendPicker, prefill: String?): ChainForm
         reviewReason = reviewReason,
         review = Route.ChainReview,
     )
-    return ownChainForm(ui, f.recipientError, p, f.isOwnAddress, f.ownWallet?.name, read = f) { f.load() }
+    return ownChainForm(ui, f.recipientError, p, f.isOwnAddress, f.ownWallet?.let(names::of), read = f) { f.load() }
 }
 
 @Composable
 private fun tronForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: String?): ChainForm? {
+    val names by model.accountNames.collectAsStateWithLifecycle()
     val tronAddress = model.tronAddresses.collectAsStateWithLifecycle().value[p.walletId]
     val f = remember(asset, tronAddress) { model.chainSendFor(asset) as? TronSendFlow } ?: return null
     LaunchedEffect(f, p) { if (f.toText != p.toText) f.setTo(p.toText) }
@@ -722,7 +739,7 @@ private fun tronForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: St
         ui, chainError = f.recipientError,
         extraMessage = SendPick.Message(stringResource(R.string.send_own_cant_send), error = true).takeIf { toSelf },
         hideVerdict = toSelf,
-        ownName = f.ownWallet?.name?.takeIf { p.address != null && !f.isOwnAddress },
+        ownName = f.ownWallet?.let(names::of)?.takeIf { p.address != null && !f.isOwnAddress },
         reload = { f.load() },
         read = f,
     )
@@ -742,6 +759,7 @@ private fun ownChainForm(
 
 @Composable
 private fun solanaForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: String?): ChainForm? {
+    val names by model.accountNames.collectAsStateWithLifecycle()
     val address = model.solanaAddresses.collectAsStateWithLifecycle().value[p.walletId]
     val f = remember(p, asset, address) { model.chainSendFor(asset) as? SolanaSendFlow } ?: return null
     SideEffect { f.prefill(prefill) }
@@ -774,6 +792,6 @@ private fun solanaForm(model: AppModel, p: SendPicker, asset: AssetId, prefill: 
         canReview = f.canReview && p.address != null, reviewReason = error, review = Route.ChainReview,
     )
     return ChainForm(ui, chainError = f.recipientError, extraMessage = error?.takeIf { own }?.let { SendPick.Message(it, true) },
-        hideVerdict = own, ownName = f.ownWallet?.name?.takeUnless { own },
+        hideVerdict = own, ownName = f.ownWallet?.let(names::of)?.takeUnless { own },
         reload = f::reload, read = f)
 }

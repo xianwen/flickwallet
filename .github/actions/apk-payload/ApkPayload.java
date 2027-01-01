@@ -6,7 +6,7 @@ import java.util.Arrays;
 
 public class ApkPayload {
     static final byte[] MAGIC = "APK Sig Block 42".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-    static final int V2 = 0x7109871a, PADDING = 0x42726577;
+    static final int V2 = 0x7109871a, PADDING = 0x42726577, PAGE = 4096;
 
     static void fail(String m) { System.err.println("ApkPayload: " + m); System.exit(1); }
 
@@ -80,11 +80,15 @@ public class ApkPayload {
             p += 8 + len;
         }
         if (p != cd - 24 || !v2) fail("the APK Signing Block holds no v2 signature");
-        int blockLen = (int) (size + 8);
-        byte[] r = new byte[s.length - blockLen];
-        System.arraycopy(s, 0, r, 0, (int) start);
-        System.arraycopy(s, (int) cd, r, (int) start, s.length - (int) cd);
-        le(r).putInt(e - blockLen + 16, (int) start);
+        long uc = cdOffset(u, eocd(u));
+        long pad = (PAGE - uc % PAGE) % PAGE;
+        if (start != uc + pad) fail("the APK Signing Block does not start at the unsigned central directory offset plus the page padding (" + start + " != " + uc + " + " + pad + ")");
+        for (long i = uc; i < start; i++) if (s[(int) i] != 0) fail("nonzero byte at " + i + " in the padding before the APK Signing Block");
+        int cut = (int) (cd - uc);
+        byte[] r = new byte[s.length - cut];
+        System.arraycopy(s, 0, r, 0, (int) uc);
+        System.arraycopy(s, (int) cd, r, (int) uc, s.length - (int) cd);
+        le(r).putInt(e - cut + 16, (int) uc);
         if (!Arrays.equals(r, u)) fail(a[1] + " without its signing block differs from " + a[2]);
         System.out.println("payload equal: " + a[1] + " = " + a[2] + " + v2 signature");
     }

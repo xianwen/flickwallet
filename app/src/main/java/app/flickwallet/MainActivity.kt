@@ -64,6 +64,7 @@ import app.flickwallet.screens.BtcServerScreen
 import app.flickwallet.screens.ChainReviewScreen
 import app.flickwallet.screens.EditAccountsScreen
 import app.flickwallet.screens.KeysDifferScreen
+import app.flickwallet.screens.WatchOnlyScreen
 import app.flickwallet.screens.OutcomeScreen
 import app.flickwallet.screens.PadHost
 import app.flickwallet.screens.ReceiveListScreen
@@ -237,6 +238,13 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
             when (top) {
                 Route.Welcome -> WelcomeScreen(nav, model, this@MainActivity)
                 is Route.SetPin -> SetPinRoute(nav, model, top.purpose, this@MainActivity)
+                is Route.Backup if model.watchOnly(model.activeId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.recovery_phrase), app.flickwallet.model.AppText(R.string.watch_only_no_phrase))
+                is Route.CheckPhrase if model.watchOnly(model.activeId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.recovery_phrase), app.flickwallet.model.AppText(R.string.watch_only_no_phrase))
+                Route.Rekey if model.watchOnly(model.activeId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.recovery_phrase), app.flickwallet.model.AppText(R.string.watch_only_no_phrase))
+                is Route.PhraseView if model.watchGroup(top.groupId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.recovery_phrase), app.flickwallet.model.AppText(R.string.watch_only_no_phrase))
+                is Route.Send if model.watchOnly(model.activeId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.send_title), app.flickwallet.model.AppText(R.string.watch_only_no_send))
+                Route.Review if model.watchOnly(model.activeId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.send_title), app.flickwallet.model.AppText(R.string.watch_only_no_send))
+                Route.ChainReview if model.watchOnly(model.activeId) -> WatchOnlyScreen(nav, app.flickwallet.model.AppText(R.string.send_title), app.flickwallet.model.AppText(R.string.watch_only_no_send))
                 is Route.Backup -> BackupScreen(nav, model, top.end)
                 is Route.CheckPhrase -> CheckPhraseScreen(nav, model, top.end)
                 Route.Rekey -> RekeyScreen(nav, model, this@MainActivity)
@@ -300,6 +308,7 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                         onViewSend = { id -> nav.back(); model.endSend(); nav.push(Route.TxDetail(id)) },
                     )
                 }
+                Route.Debug -> app.flickwallet.screens.DebugScreen { nav.back() }
                 Route.Endpoints -> ServersScreen(nav, model)
                 is Route.OwnEndpoint -> RpcServerScreen(nav, model, top.chain)
                 Route.OwnBtcServer -> BtcServerScreen(nav, model)
@@ -307,6 +316,8 @@ internal fun AppScreens(nav: Nav, model: AppModel, activity: ComponentActivity, 
                 Route.EditAccounts -> EditAccountsScreen(nav, model, this@MainActivity)
                 Route.AddWallet -> AddWalletScreen(nav, model, this@MainActivity)
                 is Route.NameWallet -> NameWalletScreen(nav, model, this@MainActivity, top.first)
+                is Route.AddWatch -> app.flickwallet.screens.AddWatchScreen(nav, model, this@MainActivity, top.first)
+                is Route.NameWatch -> app.flickwallet.screens.NameWatchScreen(nav, model, top.first)
             }
         }
         }

@@ -435,8 +435,6 @@ val LocalInCard = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 val LocalCardPad = androidx.compose.runtime.staticCompositionLocalOf { Shapes.cardPad }
 
-val LocalCoinRing = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.ui.graphics.Color?> { null }
-
 @Composable
 fun Card(
     modifier: Modifier = Modifier,
@@ -488,6 +486,8 @@ fun Section(content: @Composable ColumnScope.() -> Unit) =
 @Composable
 fun Gap(h: Dp) = Spacer(Modifier.height(h))
 
+val LocalStackFrom = androidx.compose.runtime.compositionLocalOf { 1.5f }
+
 val LocalLeaving = androidx.compose.runtime.compositionLocalOf { false }
 
 @Composable
@@ -509,7 +509,7 @@ fun LabelValue(
     val valueSays = if (spokenValue != null) Modifier.semantics { contentDescription = spokenValue } else Modifier
     val inCard = LocalInCard.current
     val pad = if (inCard) LocalCardPad.current else Shapes.gutter
-    if (androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= 1.5f) {
+    if (androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= LocalStackFrom.current) {
         Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics(mergeDescendants = true) { }.padding(horizontal = pad, vertical = 12.dp)) {
             Txt(label, T.body, colors.ink2)
             Txt(value, T.body, valueColor, valueSays)
@@ -546,6 +546,7 @@ private fun SplitLabelValue(label: String, value: String, valueColor: Color, suf
     val style = T.body
     val density = androidx.compose.ui.platform.LocalDensity.current
     val scale = androidx.compose.ui.platform.LocalConfiguration.current.fontScale
+    val stackFrom = LocalStackFrom.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = constraints.maxWidth - with(density) { (pad * 2).roundToPx() }
         val (fitLabel, fitValue) = fit ?: (label to listOfNotNull(value, suffix).joinToString(" "))
@@ -553,11 +554,11 @@ private fun SplitLabelValue(label: String, value: String, valueColor: Color, suf
         val fitLabelW = remember(fitLabel, style, scale) { measurer.measure(fitLabel, style).size.width }
         val gap = with(density) { splitGap.roundToPx() }
         val valueNow = remember(value, suffix, style, scale) { measurer.measure(listOfNotNull(value, suffix).joinToString(" "), style).size.width }
-        val oneLine = scale < 1.5f && fitLabelW + gap + maxOf(fitValueW, valueNow) <= width
+        val oneLine = scale < stackFrom && fitLabelW + gap + maxOf(fitValueW, valueNow) <= width
         val partsW = remember(fit, value, suffix, style, scale) {
             if (fit == null) 0 else (fitValue.split(" ", limit = 2) + listOfNotNull(value, suffix)).maxOf { measurer.measure(it, style).size.width }
         }
-        val beside = fit != null && !oneLine && scale < 1.5f && fitLabelW + gap + partsW <= width
+        val beside = fit != null && !oneLine && scale < stackFrom && fitLabelW + gap + partsW <= width
         val stack = !oneLine && !beside
         val twoLines = stack && fitValueW > width
         val lineH = remember(style, scale) { measurer.measure("A\nA", style).size.height }

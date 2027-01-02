@@ -268,12 +268,12 @@ class TronSync internal constructor(
                     else -> known
                 }
                 if (owner != tron) {
-                    repo.markNotSender(txid)
+                    repo.markNotSender(txid, ChainKind.TRON)
                     return
                 }
             }
             val info = providers.fee(txid)
-            if (info != null && info.feeSun >= 0) repo.setFee(txid, BigInteger.valueOf(info.feeSun))
+            if (info != null && info.feeSun >= 0) repo.setFee(txid, BigInteger.valueOf(info.feeSun), ChainKind.TRON)
         } catch (e: CancellationException) {
             throw e
         } catch (_: NetFailure) {
@@ -297,7 +297,7 @@ class TronSync internal constructor(
             val tron = address(walletId) ?: return
             val repo = repository(walletId, tron)
             val spent = senderTries.filterValues { it >= SENDER_TRIES }.keys
-            for (row in repo.sendersMissing(max, spent)) {
+            for (row in repo.sendersMissing(ChainKind.TRON, max, spent)) {
                 kotlin.coroutines.coroutineContext[ReadOrder]?.requireActive()
                 if (row.hash in spent || !TronJson.TXID.matches(row.hash)) continue
                 val call = try {
@@ -354,7 +354,7 @@ class TronSync internal constructor(
     private suspend fun recordSigner(repo: WalletRepository, tron: String, row: TxRow, call: TronTxCall): String? {
         if (call.owner != tron) {
             repo.setTxSender(row, call.owner)
-            repo.markNotSender(row.hash)
+            repo.markNotSender(row.hash, ChainKind.TRON)
             return call.owner
         }
         val borne = when (row.asset) {

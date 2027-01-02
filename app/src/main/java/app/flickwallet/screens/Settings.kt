@@ -147,6 +147,7 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
             onWallet = { id -> nav.push(Route.Wallet(id)) },
             onAddWallet = { nav.push(Route.AddWallet) },
             onLock = { lockSheet = true },
+            onDebug = { nav.push(Route.Debug) },
             onEndpoints = { nav.push(Route.Endpoints) },
             onVersionLongPress = { if (finality != null) finalitySheet = true },
             pinRows = { PinRows(nav, model, activity, lock == LockTimeout.OFF) },
@@ -158,7 +159,6 @@ fun SettingsScreen(nav: Nav, model: AppModel, activity: Activity) {
                 )
             },
         )
-        app.flickwallet.diag.Diagnostics.ExportCard()
         NavBarSpace()
     }
     if (lockSheet) {
@@ -211,6 +211,7 @@ internal fun SettingsContent(
     onLock: () -> Unit,
     onEndpoints: () -> Unit,
     onVersionLongPress: () -> Unit,
+    onDebug: () -> Unit = {},
     pinRows: @Composable () -> Unit = {},
     updateRows: (@Composable () -> Unit)? = null,
 ) {
@@ -246,6 +247,7 @@ internal fun SettingsContent(
             },
             leading = { RowTile(Icons.Endpoints, tone) },
         )
+        NavRow(AppText(R.string.diag_title), onClick = onDebug, leading = { RowTile(Icons.Gear) })
     }
     var contact by remember { mutableStateOf<AboutContact.Result?>(null) }
     var contactTap by remember { mutableIntStateOf(0) }
@@ -355,8 +357,10 @@ internal fun ContactFallback(result: AboutContact.Result?, tap: Int, onDone: () 
 @Composable
 internal fun VersionRow(onLongPress: () -> Unit) {
     var dialog by remember { mutableStateOf(false) }
+    val build = stringResource(R.string.settings_build_label).ifEmpty { null }
     NavRow(
-        stringResource(R.string.about_version), BuildConfig.VERSION_NAME, onClick = null, chevron = false,
+        stringResource(R.string.about_version), value = if (build == null) BuildConfig.VERSION_NAME else null,
+        sub = build, onClick = null, chevron = false,
         leading = { RowTile(Icons.Info) },
         modifier = Modifier.testTag(SettingsTags.VERSION)
             .combinedClickable(
@@ -367,7 +371,7 @@ internal fun VersionRow(onLongPress: () -> Unit) {
                 onClick = { dialog = true },
             ),
     )
-    if (dialog) VersionDialog(onDismiss = { dialog = false })
+    if (dialog) VersionDialog(onDismiss = { dialog = false }, build = build)
 }
 
 object SettingsWallets {
@@ -432,7 +436,7 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
         Gap(8.dp)
         Card {
             NavRow(AppText(R.string.wallet_rename), onClick = { nav.push(Route.Rename(groupId)) })
-            NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.openPhraseView(groupId) })
+            if (group?.watch != true) NavRow(AppText(R.string.recovery_phrase), onClick = { model.knownGoneAccount(groupId)?.let { openKeyChanged(nav, model, it) } ?: nav.openPhraseView(groupId) })
             var stranded by remember { mutableStateOf(false) }
             LaunchedEffect(list) { stranded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { model.walletAccounts(groupId).any { model.gate.stranded(it.id) } } }
             if (!stranded) NavRow(AppText(R.string.wallet_remove), onClick = {
@@ -464,7 +468,7 @@ fun WalletScreen(nav: Nav, model: AppModel, activity: Activity, groupId: Long) {
     }
     if (confirm) {
         val members = model.walletAccounts(groupId)
-        val only = list.filter { it.address != null }.all { it.groupId == groupId }
+        val only = list.filter { it.saved }.all { it.groupId == groupId }
         val body = AppText(if (only) R.string.wallet_remove_only_body else R.string.wallet_remove_body)
         val sheet = sheetRows.associateBy { it.id }
         val removed = members.map { it.name to (sheet[it.id]?.total ?: "—") }

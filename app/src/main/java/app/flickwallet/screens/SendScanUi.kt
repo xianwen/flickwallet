@@ -119,7 +119,18 @@ fun ScanDeniedLine(state: SendScanState, activity: Activity) {
 }
 
 @Composable
-fun ScannerWindow(p: SendPicker, onClose: () -> Unit, onTarget: (Scan.Target) -> Unit) {
+fun ScannerWindow(p: SendPicker, onClose: () -> Unit, onTarget: (Scan.Target) -> Unit) =
+    ScannerWindow(onClose) { text ->
+        when (val r = ScanPayload.read(text, p.network, p.asset)) {
+            is Scan.Target -> if (p.chain != null && r.evmChain != null && p.chain != r.evmChain) {
+                SendScan.refusal(Scan.Refused(app.flickwallet.model.ScanRefusal.OTHER_NETWORK), p.asset)
+            } else { onTarget(r); null }
+            is Scan.Refused -> SendScan.refusal(r, p.asset)
+        }
+    }
+
+@Composable
+fun ScannerWindow(onClose: () -> Unit, read: (String) -> String?) {
     var refusal by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     var scan by remember { mutableStateOf<app.flickwallet.screens.QrScan?>(null) }
@@ -134,12 +145,9 @@ fun ScannerWindow(p: SendPicker, onClose: () -> Unit, onTarget: (Scan.Target) ->
                                 val q = QrScan(
                                     ctx,
                                     onText = { text ->
-                                        when (val r = ScanPayload.read(text, p.network, p.asset)) {
-                                            is Scan.Target -> onTarget(r)
-                                            is Scan.Refused -> {
-                                                scan?.pause()
-                                                refusal = SendScan.refusal(r, p.asset)
-                                            }
+                                        read(text)?.let { line ->
+                                            scan?.pause()
+                                            refusal = line
                                         }
                                     },
                                     onFailure = { f ->

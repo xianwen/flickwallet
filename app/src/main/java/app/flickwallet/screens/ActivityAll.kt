@@ -114,7 +114,7 @@ import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.AddressText
-import app.flickwallet.ui.shortAddress
+import app.flickwallet.ui.NameWithAddress
 import app.flickwallet.model.spokenAmount
 import app.flickwallet.ui.AmountTxt
 
@@ -186,7 +186,9 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
     val loading = HistoryText.of(history, running, System.currentTimeMillis())
     val online by model.online.collectAsStateWithLifecycle()
     val status by model.walletStatus.collectAsStateWithLifecycle()
-    val slot = HistoryText.slot(!activity.isEmpty, status?.takeIf { it.walletId == walletId }?.chains)
+    val bnb = bnbCoverage(model, filter.asset?.let { bnbScopes(listOf(it)) } ?: setOf(app.flickwallet.data.sync.BnbScope.TOKENS, app.flickwallet.data.sync.BnbScope.NATIVE))
+    val slot = HistoryText.slot(!activity.isEmpty, HistoryText.withBnb(status?.takeIf { it.walletId == walletId }?.chains, bnb))
+    val bnbLine = HistoryText.line(!activity.isEmpty, bnb)
 
     val idle = !filter.searching && !filter.chipsActive
     val initial = remember { if (idle) activity.items else ActivityItems.filtered(rows, activity.hidden, filter, System.currentTimeMillis()) }
@@ -215,7 +217,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
         pull()
     })
     var openKeyboard by remember { mutableStateOf(false) }
-    val closeSearch = { filter = filter.copy(searching = false, query = "") }
+    val closeSearch = { filter = filter.copy(searching = false) }
 
     Screen(
         pane = AppText(R.string.activity_title),
@@ -245,7 +247,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                 onClearTime = { filter = filter.copy(time = TimeRange.ALL) },
                 onSearch = {
                     openKeyboard = true
-                    filter = filter.copy(searching = true, query = "")
+                    filter = filter.copy(searching = true)
                 },
             )
         }
@@ -255,6 +257,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
                     item(key = "sheet-top", contentType = "sheet-top") {
                         val slotModifier = Modifier.fillMaxWidth().heightIn(min = SLOT_HEIGHT).testTag(ActivityTags.STATE).padding(horizontal = Shapes.gutter, vertical = 12.dp)
+                        if (bnbLine == HistoryText.Line.STALE) StaleHistoryLine({ pull() }, online, Modifier.padding(horizontal = Shapes.gutter))
                         when (slot) {
                             HistoryText.Slot.LOADING -> Row(
                                 slotModifier.semantics { contentDescription = HistoryText.LOADING },
@@ -265,7 +268,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                             else -> Spacer(Modifier.height(0.dp))
                         }
                     }
-                    activityLines(shown, three, if (filter.searching) filter.query else "", expanded, { k -> expanded = if (k in expanded) expanded - k else expanded + k }) { id -> nav.push(Route.TxDetail(id)) }
+                    activityLines(shown, three, expanded, { k -> expanded = if (k in expanded) expanded - k else expanded + k }) { id -> nav.push(Route.TxDetail(id)) }
                     item(key = "sheet-end", contentType = "sheet-end") {
                         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
                             if (HistoryText.footer(!activity.isEmpty, history, loading, model.historyOn)) HistoryLoading(loading, online)
@@ -302,7 +305,7 @@ fun ActivityScreen(nav: Nav, model: AppModel) {
                     selected = filter.asset == a,
                     onClick = { filter = filter.copy(asset = a); close() },
                     said = HomeFormat.fullName(a, app.flickwallet.model.AppFormatWords.current),
-                    lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp, ring = colors.raised) },
+                    lead = { CoinIcon(HomeFormat.coin(a), size = 32.dp) },
                 ) {
                     Txt(HomeFormat.name(a), T.body, colors.ink, maxLines = 1)
                     HomeFormat.network(a)?.let {
@@ -351,17 +354,18 @@ private fun FilterBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val asset = filter.asset
+            val compact = asset?.pegged == true
             FilterChip(
-                label = asset?.let(ActivityFilters::label) ?: ActivityFilterText.ALL_ASSETS,
+                label = asset?.let { if (it.pegged) it.symbol else ActivityFilters.label(it) } ?: ActivityFilterText.ALL_ASSETS,
                 said = "${ActivityFilterText.ASSET}: ${asset?.let(HomeFormat::fullName) ?: ActivityFilterText.ALL_ASSETS}",
                 on = asset != null, clearSaid = ActivityFilterText.CLEAR_ASSET, onOpen = onAsset, onClear = onClearAsset,
-                modifier = Modifier.testTag(ActivityFilterTags.ASSET_CHIP),
+                modifier = Modifier.testTag(ActivityFilterTags.ASSET_CHIP), compact = compact,
             )
             FilterChip(
                 label = filter.time.chip,
                 said = "${ActivityFilterText.TIME}: ${filter.time.sheet}",
                 on = filter.time != TimeRange.ALL, clearSaid = ActivityFilterText.CLEAR_TIME, onOpen = onTime, onClear = onClearTime,
-                modifier = Modifier.testTag(ActivityFilterTags.TIME_CHIP),
+                modifier = Modifier.testTag(ActivityFilterTags.TIME_CHIP), compact = compact,
             )
         }
         Spacer(Modifier.width(4.dp))
@@ -370,7 +374,7 @@ private fun FilterBar(
 }
 
 @Composable
-internal fun FilterChip(label: String, said: String, on: Boolean, clearSaid: String, onOpen: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FilterChip(label: String, said: String, on: Boolean, clearSaid: String, onOpen: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     val c = colors
     val fill = if (on) c.mutedBg else Color.White.copy(alpha = 0.05f)
     val edge = if (on) c.accentText else c.line
@@ -397,10 +401,10 @@ internal fun FilterChip(label: String, said: String, on: Boolean, clearSaid: Str
                     if (on) stateDescription = ActivityFilterText.FILTER_ON
                     onClick { onOpen(); true }
                 }
-                .padding(start = 14.dp, end = if (on) 0.dp else 12.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = if (compact) 10.dp else 14.dp, end = if (on) 0.dp else if (compact) 8.dp else 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Txt(label, T.ui, fg, maxLines = 1)
+            Txt(label, if (compact) T.meta else T.ui, fg, maxLines = 1)
             if (!on) {
                 Spacer(Modifier.width(6.dp))
                 Icon(Icons.ChevronDown, fg, 18.dp * scale)
@@ -557,7 +561,7 @@ private fun BottomFade(on: Boolean, modifier: Modifier) {
 @Composable
 private fun threeLines(rows: List<RowUi>): Boolean {
     val density = LocalDensity.current
-    val conf = LocalConfiguration.current
+    if (density.fontScale >= 1.5f) return true
     val resolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     val widthPx = with(density) { (windowWidthDp() - Shapes.gutter * 2 - 52.dp).roundToPx() }
@@ -574,7 +578,9 @@ private fun threeLines(rows: List<RowUi>): Boolean {
                 widths.getOrPut(t to style.fontSize) { measurer.measure(t, style, maxLines = 1, softWrap = false).size.width }
             rows.any { r ->
                 val top = w(verbLine(r, c.ink, c.ink2), T.body) + gap + w(AnnotatedString(r.amount), T.body) > widthPx
-                val bottom = r.ownName == null && w(AnnotatedString(r.who), T.meta) + (r.usd?.let { gap + w(AnnotatedString(it), T.meta) } ?: 0) > widthPx
+                val shown = if (r.ownName == null) w(AnnotatedString(r.listLabel), T.meta)
+                else w(AnnotatedString(r.ownName), T.meta) + with(density) { (20.dp * fontScale).roundToPx() }
+                val bottom = shown + (r.usd?.let { gap + w(AnnotatedString(it), T.meta) } ?: 0) > widthPx
                 top || bottom
             }
         }
@@ -592,12 +598,12 @@ private fun verbLine(r: RowUi, verbColor: Color, timeColor: Color): AnnotatedStr
 }
 
 private fun LazyListScope.activityLines(
-    items: List<ActivityItem>, three: Boolean, query: String,
+    items: List<ActivityItem>, three: Boolean,
     expanded: Set<String>, onToggle: (String) -> Unit, onRow: (Long) -> Unit,
 ) {
     for (it in items) when (it) {
         is ActivityItem.Header -> item(key = it.key, contentType = "group") { DateHeader(RowUi.groupLabel(it.label), it.said) }
-        is ActivityItem.Tx -> item(key = it.row.id, contentType = "tx") { ActivityLine(it.row, three, query) { onRow(it.row.id) } }
+        is ActivityItem.Tx -> item(key = it.row.id, contentType = "tx") { ActivityLine(it.row, three) { onRow(it.row.id) } }
         is ActivityItem.HiddenLine -> item(key = it.key, contentType = "hidden") {
             HiddenLine(it.count, it.key in expanded) { onToggle(it.key) }
         }
@@ -612,7 +618,7 @@ internal val ExpandedSaver = androidx.compose.runtime.saveable.Saver<Set<String>
 private const val DASH = "—"
 
 @Composable
-internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -> Unit) {
+internal fun ActivityLine(r: RowUi, three: Boolean, onClick: () -> Unit) {
     val c = colors
     val verbColor = when (r.tone) {
         RowUi.Tone.NORMAL -> c.ink
@@ -631,12 +637,10 @@ internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -
     }
     val said = listOfNotNull(
         r.verb, spokenAmount(r.amount), r.usd?.takeIf { it != DASH }?.let(::spokenAmount),
-        if (r.ownName != null) AppText(R.string.ui_who_your_wallet, r.whoSaid, r.ownName) else if (r.spam) r.whoSaid.lowercase() else r.whoSaid.ifEmpty { null }, r.time.ifEmpty { null }, r.status,
+        if (r.ownName != null) AppText(R.string.ui_who_your_wallet, r.whoSaid, r.ownName) else if (r.spam) r.spokenLabel.lowercase() else r.spokenLabel.ifEmpty { null }, r.time.ifEmpty { null }, r.status,
     ).joinToString(", ")
     val pending = r.dir == Dir.PENDING
     val verb = verbLine(r, verbColor, c.ink2)
-    val short = r.counterparty?.let(::shortAddress)
-    val mark = query.isNotEmpty() && r.ownName == null && short != null && r.who.endsWith(short) && ActivityFilters.highlightsAddress(r.counterparty, query)
     val coords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val tap: () -> Unit = {
         android.os.Trace.beginAsyncSection("tap:detail", 0)
@@ -647,26 +651,17 @@ internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -
         if (r.ownName != null) {
             val scale = LocalDensity.current.fontScale
             Row(m, verticalAlignment = Alignment.CenterVertically) {
-                if (r.who.isNotEmpty()) {
-                    Txt(r.who, T.meta, c.ink2, maxLines = 1)
-                    Spacer(Modifier.width(6.dp))
-                }
                 Icon(Icons.Wallet, c.accentText, 16.dp * scale)
                 Spacer(Modifier.width(4.dp))
                 Txt(r.ownName, T.meta.copy(fontWeight = FontWeight.Medium), c.accentText, maxLines = 1)
             }
-        } else if (mark && short != null) {
-            val t = buildAnnotatedString {
-                append(r.who.removeSuffix(short))
-                pushStyle(SpanStyle(color = c.accentText, fontWeight = FontWeight.SemiBold)); append(short); pop()
-            }
-            AddressText(t, T.meta, c.ink2, m, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
         } else {
-            AddressText(r.who, T.meta, if (r.spam) c.warn else c.ink2, m, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            AddressText(r.listLabel, T.meta, if (r.spam) c.warn else c.ink2, m, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
         }
     }
     val lineH: Dp = with(LocalDensity.current) { T.body.lineHeight.toDp() }
-    val hasWho = r.ownName != null || r.who.isNotEmpty()
+    val hasWho = r.ownName != null || r.listLabel.isNotEmpty()
+    val pairStatus = !three && !pending && !hasWho && r.usd != null && r.status != null
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag(ActivityFilterTags.ROW)
             .onGloballyPositioned { coords[0] = it }
@@ -695,12 +690,16 @@ internal fun ActivityLine(r: RowUi, three: Boolean, query: String, onClick: () -
                     AmountTxt(r.amount, T.body.copy(textAlign = TextAlign.End), amountColor, Modifier.padding(start = 12.dp), strike = r.struck, maxLines = 1)
                 }
                 if (hasWho || r.usd != null) Row(verticalAlignment = Alignment.Bottom) {
-                    if (hasWho) whoLine(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                    when {
+                        hasWho -> whoLine(Modifier.weight(1f))
+                        pairStatus && r.status != null -> Txt(r.status, T.meta, statusColor, Modifier.weight(1f))
+                        else -> Spacer(Modifier.weight(1f))
+                    }
                     if (r.usd != null) Txt(r.usd, T.meta, c.ink2, Modifier.padding(start = 12.dp), maxLines = 1)
                 }
             }
             if (pending && r.time.isNotEmpty()) Txt(r.time.replaceFirstChar { it.uppercase() }, T.meta, c.ink2)
-            if (r.status != null) Txt(r.status, T.meta, statusColor)
+            if (r.status != null && !pairStatus) Txt(r.status, T.meta, statusColor)
         }
     }
 }

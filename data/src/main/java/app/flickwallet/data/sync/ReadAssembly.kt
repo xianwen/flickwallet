@@ -36,6 +36,7 @@ internal fun registerReads(
         override val backoffMaxMs get() = ReadCadence.BACKOFF_MAX_MS
         override suspend fun resolve(id: Long): ResolvedRead? {
             val entry = entries().firstOrNull { it.id == id } ?: return null
+            if (entry.watch && !reader.reads(entry)) return null
             return object : ResolvedRead {
                 override suspend fun available() = reader.reads(entry)
                 override suspend fun read() = reader.sync(entry)

@@ -27,9 +27,9 @@
     <string name="history_loading_now">Loading history now</string>
     <string name="history_next_try">Next try %1$s</string>
     <string name="history_checked_back">Checked back to %1$s</string>
-    <string name="history_checked_block">Checked back to block %1$s</string>
     <string name="history_starting">Starting</string>
     <string name="history_empty">No activity yet.</string>
+    <string name="history_stale">Couldn\'t update</string>
     <string name="home_pane">Home</string>
     <string name="home_found_one">1 more account found</string>
     <string name="home_found_many" tools:ignore="PluralsCandidate">%1$d more accounts found</string>
@@ -78,6 +78,7 @@
     <string name="activity_clear_time">Clear time filter</string>
     <string name="activity_network">Network</string>
     <string name="activity_all_networks">All networks</string>
+    <string name="asset_page_activities">Activities</string>
     <string name="activity_clear_network">Clear network filter</string>
     <string name="activity_pending">Pending</string>
     <string name="day_today">Today</string>

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="book_title">Agenda de endereços</string>
-    <string name="book_open">Endereços</string>
+    <string name="book_open">Agenda de endereços</string>
     <string name="book_choose_asset_first">Escolha o que enviar para ver os endereços dessa rede.</string>
-    <string name="book_search">Buscar por nome ou endereço</string>
-    <string name="book_empty">Nenhum endereço salvo nesta rede</string>
+    <string name="book_search">Buscar</string>
+    <string name="book_empty">Nenhum endereço ainda</string>
     <string name="book_no_match">Nenhum endereço encontrado</string>
     <string name="book_add">Adicionar endereço</string>
     <string name="book_suspended">O pagamento não confirma mais o endereço. Confira com o destinatário e adicione o endereço novamente.</string>
@@ -13,10 +13,9 @@
     <string name="book_save_title">Salvar endereço</string>
     <string name="book_address">Endereço</string>
     <string name="book_name">Nome</string>
-    <string name="book_name_hint">Por exemplo, Aluguel</string>
-    <string name="book_network">Rede: %s</string>
-    <string name="book_check_hint">Antes de salvar, confirme o endereço completo e a rede com o destinatário por um canal em que você já confia.</string>
-    <string name="book_save">Salvar endereço</string>
+    <string name="book_name_hint">Aluguel, Mãe, Exchange</string>
+    <string name="book_check_hint">Confirme o endereço e a rede com o destinatário.</string>
+    <string name="book_save">Salvar</string>
     <string name="book_cancel">Cancelar</string>
     <string name="book_bad_address">Não é um endereço de %s válido.</string>
     <string name="book_bad_checksum">Pode haver um erro no endereço. Confira com o destinatário.</string>
@@ -24,20 +23,19 @@
     <string name="book_name_long">Use %d caracteres ou menos.</string>
     <string name="book_name_hidden">O nome tem um caractere oculto ou que muda a direção do texto. Remova-o.</string>
     <string name="book_existing">Já salvo como %s.</string>
-    <string name="book_lookalike_title">Este é um endereço diferente</string>
+    <string name="book_lookalike_title">Não é o mesmo que %s</string>
     <string name="book_lookalike_body">Este endereço se parece com o salvo como %s. Confira cada caractere com o destinatário.</string>
-    <string name="book_lookalike_spoken">Endereço diferente. Parece com o endereço salvo como %1$s. Diferenças: %2$d. Confira cada caractere com o destinatário.</string>
-    <string name="book_lookalike_new">Endereço novo</string>
-    <string name="book_lookalike_saved">Salvo como %s</string>
-    <string name="book_save_different">Salvar como endereço separado</string>
+    <string name="book_lookalike_spoken">Não é o mesmo que o endereço salvo como %1$s. Diferenças: %2$d. Confira os caracteres marcados com o destinatário.</string>
+    <string name="book_lookalike_new">Novo</string>
+    <string name="book_lookalike_saved">Salvo</string>
+    <string name="book_save_different">Salvar separado</string>
     <string name="book_payment_gone">Este pagamento não pode mais confirmar o destinatário. Nada foi salvo.</string>
     <string name="book_save_from_sent">Salvar endereço</string>
     <string name="book_saved_as">Salvo como %s</string>
     <string name="book_picked">%1$s, %2$s</string>
     <string name="book_picked_change">Alterar</string>
     <string name="book_network_changed">%1$s foi salvo para %2$s. Escolha um endereço de %3$s.</string>
-    <string name="book_label_not_proof">O nome salvo não comprova que você já enviou um pagamento para este endereço.</string>
-    <string name="book_payment_identity">Um pagamento anterior não comprova a quem pertence este endereço.</string>
     <string name="book_change_spoken">Alterar destinatário</string>
     <string name="book_close_spoken">Fechar agenda de endereços</string>
+    <string name="book_lookalike_cue">Confira os caracteres marcados com o destinatário.</string>
 </resources>

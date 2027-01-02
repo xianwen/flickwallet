@@ -42,12 +42,12 @@ internal class ActivityRows(
     private val solw: SolanaWiring,
     private val homeState: HomeState,
 ) {
-    fun recentOf(id: Long, address: String): kotlinx.coroutines.flow.Flow<List<RowUi>> =
+    fun recentOf(id: Long, address: String?): kotlinx.coroutines.flow.Flow<List<RowUi>> =
         recentRows(id, address).distinctUntilChanged().flowOn(Dispatchers.Default)
 
-    private fun recentRows(id: Long, address: String): kotlinx.coroutines.flow.Flow<List<RowUi>> {
+    private fun recentRows(id: Long, address: String?): kotlinx.coroutines.flow.Flow<List<RowUi>> {
         val r = accounts.repoFor(id, address)
-        val eth = combine(r.observeRecent(RECENT_READ), r.observeActivityRows(), liveSync.head, minutes, combine(checkedMsOf(id), ownNames, rowUsd, ::Triple)) { rows, view, h, now, (checked, nameOf, usd) ->
+        val eth = if (address == null) kotlinx.coroutines.flow.flowOf(emptyList()) else combine(r.observeRecent(RECENT_READ), r.observeActivityRows(), liveSync.head, minutes, combine(checkedMsOf(id), ownNames, rowUsd, ::Triple)) { rows, view, h, now, (checked, nameOf, usd) ->
             val info = VisibleRows.info(view.rows, checked)
             rows.map { it to RowUi.of(it, h, now, info[it.id], Unsent.of(it, view.withPeers), nameOf, usd) }
         }
@@ -72,7 +72,7 @@ internal class ActivityRows(
     internal val rowUsd: kotlinx.coroutines.flow.Flow<AmountUsd.Inputs> get() = savedUsd.filterNotNull()
 
     private val ownNames: kotlinx.coroutines.flow.Flow<(String) -> String?>
-        get() = combine(accounts.walletList, btcw.own) { list, btc -> { a: String -> WalletRules.ownWalletAt(a, list, btc)?.name } }
+        get() = combine(accounts.walletList, accounts.walletGroups, btcw.own) { list, groups, btc -> AccountNames.Names(list, groups).let { n -> { a: String -> n.at(a, btc) } } }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activityRows: StateFlow<StoreActivityRows> by lazy {
@@ -121,14 +121,18 @@ internal class ActivityRows(
             val eth = combine(accounts.repoFor(id, a).observeActivityRows(), liveSync.head, minutes, checkedMsOf(id), combine(ownNames, rowUsd, ::Pair)) { view, h, now, checked, (nameOf, usd) ->
                 val all = view.rows
                 val info = VisibleRows.info(all, checked)
-                val shown = VisibleRows.of(all).filter { (asset == null || it.asset.token == asset) && !(it.direction == Direction.IN && it.amount.signum() == 0) }
-                    .map { it to RowUi.of(it, h, now, info[it.id], Unsent.of(it, view.withPeers), nameOf, usd) }
-                val hidden = view.hidden.filter { (asset == null || it.row.asset.token == asset) && !(it.row.direction == Direction.IN && it.row.amount.signum() == 0) }.map { it.row to ActivityItems.hiddenRow(RowUi.of(it.row, h, now, nameOf = nameOf, usd = usd), spam = it.reason.spam) }
+                fun ui(t: TxRow) = t to RowUi.of(t, h, now, info[t.id], Unsent.of(t, view.withPeers), nameOf, usd)
+                val listed = VisibleRows.of(all).filter { !(it.direction == Direction.IN && it.amount.signum() == 0) }
+                val pairs = if (asset == null) emptyMap() else TxPairs.partners(listed)
+                val shown = if (asset == null) listed.map(::ui)
+                    else TxPairs.merge(listed.filter { t -> AssetPages.covers(asset, t.asset) || pairs[t.id]?.let { AssetPages.covers(asset, it.asset) } == true }.map(::ui), asset)
+                        .filter { AssetPages.covers(asset, it.first.asset) }
+                val hidden = view.hidden.filter { (asset == null || AssetPages.covers(asset, it.row.asset)) && !(it.row.direction == Direction.IN && it.row.amount.signum() == 0) }.map { it.row to ActivityItems.hiddenRow(RowUi.of(it.row, h, now, nameOf = nameOf, usd = usd), spam = it.reason.spam) }
                 shown to hidden
             }
             combine(eth, chainInputsOf(id, btcw, tronw, solw), btcw.btcTip, minutes, combine(ownNames, rowUsd, ::Pair)) { (e, eHidden), chains, tip, now, (nameOf, usd) ->
                 val only = asset
-                fun TxRow.on() = listed && (only == null || this.asset.token == only)
+                fun TxRow.on() = listed && (only == null || AssetPages.covers(only, this.asset))
                 val chainRows = chains.flatMap { c -> c.activity.filter { it.on() }.map { it to c.rowUi(it, tip, now, nameOf, usd) } }
                 val rows = RowUi.ordered((e + chainRows).sortedWith(NEWEST_FIRST).map { it.second })
                 val chainHidden = chains.flatMap { c -> c.hidden.filter { it.on() }.map { it to ActivityItems.hiddenRow(c.rowUi(it, tip, now, nameOf, usd), spam = it.id !in c.notSpam) } }

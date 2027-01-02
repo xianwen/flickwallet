@@ -120,10 +120,13 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
 
     fun needsPhrase(accountId: Long): Boolean {
         testAbsorb()
+        if (watchOnly(accountId)) return false
         return vault.seedStatus(vaultIdOf(accountId)) != PinVault.SeedStatus.CURRENT
     }
 
-    fun stranded(accountId: Long): Boolean = testAbsorb().let { vault.seedStatus(vaultIdOf(accountId)) == PinVault.SeedStatus.OLD }
+    fun stranded(accountId: Long): Boolean = testAbsorb().let { !watchOnly(accountId) && vault.seedStatus(vaultIdOf(accountId)) == PinVault.SeedStatus.OLD }
+
+    fun watchOnly(accountId: Long): Boolean = accounts._walletList.value.any { it.id == accountId && it.watch }
 
     fun openSeed(key: VaultKey, accountId: Long): WalletSecret = vault.openSeed(key, vaultIdOf(accountId))
 
@@ -154,6 +157,7 @@ internal class KeyGate(private val app: FlickApp, private val accounts: AccountS
     }
 
     suspend fun openSecret(accountId: Long, title: String, line: String? = null, kind: PadKind = PadKind.ACTION, bar: String? = null): WalletSecret? {
+        if (watchOnly(accountId)) return null
         if (withContext(Dispatchers.IO) { needsPhrase(accountId) }) throw VaultException.KeyInvalidated(null)
         val key = unlock(title, line, kind, bar) ?: return null
         return key.use { k -> withOwned(WalletSecret::close) { openSeed(k, accountId) } }

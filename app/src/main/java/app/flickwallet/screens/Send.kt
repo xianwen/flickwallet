@@ -104,6 +104,7 @@ import app.flickwallet.model.UnsentText
 import app.flickwallet.screens.GroupTitle
 import app.flickwallet.ui.Card
 import app.flickwallet.ui.CoinIcon
+import app.flickwallet.ui.coinReach
 import app.flickwallet.ui.Dir
 import app.flickwallet.ui.LabelBar
 import app.flickwallet.ui.OwnWalletPill
@@ -122,6 +123,7 @@ internal fun ErrorLine(text: String, color: Color = colors.danger, icon: Boolean
 
 @Composable
 fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
+    val names by f.appModel.accountNames.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
         android.os.Trace.endAsyncSection("tap:review", 0)
@@ -136,11 +138,12 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
     val reviewed = f.reviewed
     val match = f.lookAlike
     val pane = stringResource(if (match != null) R.string.review_pane_warning else R.string.review_title)
-    val label = stringResource(R.string.review_send_amount, Money.reviewWithUnit(amt, f.asset))
+    val amountLabel = Money.review(amt, f.asset) + " " + f.asset.ticker
+    val label = stringResource(R.string.review_send_amount, amountLabel)
     LaunchedEffect(Unit) { f.keepFresh() }
     val exit = f.reviewActions.exit { nav.back() }
     androidx.compose.runtime.DisposableEffect(f) { onDispose { f.reviewActions.invalidate() } }
-    val status = rememberSendStatus(f.appModel, ChainKind.ETH, onRefresh = { f.requote() }, shown = f.phase == null, read = f)
+    val status = rememberSendStatus(f.appModel, f.chain, onRefresh = { f.requote() }, shown = f.phase == null, read = f)
     val unavailable = status.unavailable
     ReviewFrame(
         pane = pane,
@@ -150,6 +153,8 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
         onBack = exit,
         sendError = f.sendError,
         keyInvalidated = f.keyInvalidated,
+        checking = f.checking && f.phase == null,
+        showFailure = f.phase == null,
         buttons = {
             val command = reviewed?.let { plan -> f.reviewActions.command(plan, match != null) { r ->
                 f.launchSend(activity, r) {
@@ -163,59 +168,68 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
             val noFee = q != null && f.noEthForFee
             if (noFee) {
                 val o = f.option!!
-                val maxUsd = f.usd(o.maxCost, AssetId.ETH)
+                val maxUsd = f.usd(o.maxCost, f.native)
                 Txt(
-                    SendText.noEthForFee(o.maxCost, f.ethSpendable, feeUsd = maxUsd), T.uiRegular, colors.danger,
-                    Modifier.semantics { contentDescription = SendText.noEthForFee(o.maxCost, f.ethSpendable, ::spokenAmount, maxUsd) },
+                    SendText.noEthForFee(o.maxCost, f.ethSpendable, feeUsd = maxUsd, native = f.native), T.uiRegular, colors.danger,
+                    Modifier.semantics { contentDescription = SendText.noEthForFee(o.maxCost, f.ethSpendable, ::spokenAmount, maxUsd, f.native) },
                 )
                 Gap(8.dp)
             }
+            val checking = f.checking && f.phase == null
             when {
+                checking && match == null -> PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, disabledReason = stringResource(R.string.review_checking_network), round = true)
                 unavailable != null && match == null -> PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, round = true, unavailable = unavailable, onUnavailable = status.blocked)
                 q == null && match == null -> PrimaryButton(label, {}, Modifier.fillMaxWidth(), enabled = false, disabledReason = if (f.quote is QuoteResult.FeeOverLimit) SendText.FEE_OVER_LIMIT else f.waitingText(), round = true)
                 match != null -> LookAlikeButtons(
                     Money.reviewWithUnit(amt, f.asset), command, signing = f.phase == Phase.SIGNING,
-                    canSend = f.phase == null && !noFee && unavailable == null && canSign,
+                    canSend = f.phase == null && !checking && !noFee && unavailable == null && canSign,
                     onEdit = exit, unavailable = unavailable, onUnavailable = status.blocked,
                 )
-                else -> PrimaryButton(label, command?.run ?: app.flickwallet.ui.NoAction, Modifier.fillMaxWidth(), enabled = f.phase == null && !noFee && canSign, disabledReason = if (noFee) stringResource(R.string.fee_no_eth_short) else null, round = true)
+                else -> PrimaryButton(label, command?.run ?: app.flickwallet.ui.NoAction, Modifier.fillMaxWidth(), enabled = f.phase == null && !noFee && canSign, disabledReason = if (noFee) stringResource(if (f.native == AssetId.BNB) R.string.fee_no_bnb_short else R.string.fee_no_eth_short) else null, round = true)
             }
         },
     ) {
         val la = match?.let { m ->
             val known = f.known(m)
             val day = known?.lastAt?.takeIf { it > 0 }?.let { HomeFormat.day(it, System.currentTimeMillis(), words = AppFormatWords.current) }
-            ReviewLookAlike(to, m, f.from.address, if (known?.sentTo == true) setOf(m) else emptySet(), ChainKind.ETH, day) { a -> f.ownWalletName(a) }
+            ReviewLookAlike(to, m, f.from.address, if (known?.sentTo == true) setOf(m) else emptySet(), f.chain, day) { a -> f.ownWalletName(a, names) }
         }
         Section {
-            Txt(Money.reviewWithUnit(amt, f.asset), T.big)
+            if (f.chain == ChainKind.BNB) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoinIcon(HomeFormat.coin(f.asset), size = 28.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Txt(HomeFormat.name(f.asset), T.title)
+                }
+                Gap(8.dp)
+            }
+            Txt(amountLabel, if (f.chain == ChainKind.BNB && amountLabel.length > 14) T.title else T.big)
             f.usd(amt, f.asset)?.let { UsdText.usd(it).let { u -> Txt(u, T.body, colors.ink2, Modifier.speaksAmount(u)) } }
-            Gap(24.dp)
+            Gap(if (f.chain == ChainKind.BNB) 12.dp else 24.dp)
             LookAlikeNote(la)
         }
-        val groups = match?.let { LookAlike.differingGroups(to, it, ChainKind.ETH) } ?: emptyList()
-        AddressFieldBlock(
-            label = stringResource(R.string.label_to),
-            spokenLabel = stringResource(R.string.review_to_eth_address),
-            address = to,
-            ownName = if (match == null && !f.isOwnAddress) f.ownWallet?.name else null,
-            activity = null,
-            highlight = groups.toSet(),
-            selectable = true,
-            oneNode = false,
-            bright = match == null,
-        )
+        val groups = match?.let { LookAlike.differingGroups(to, it, f.chain) } ?: emptyList()
+        ReviewRoute(from = if (f.manyWallets || f.chain == ChainKind.BNB) f.fromName(names) else null, network = f.networkName) {
+            AddressFieldBlock(
+                label = stringResource(R.string.label_to),
+                spokenLabel = stringResource(if (f.native == AssetId.BNB) R.string.review_to_bnb_address else R.string.review_to_eth_address),
+                address = to,
+                ownName = if (match == null && !f.isOwnAddress) f.ownWallet?.let(names::of) else null,
+                activity = null,
+                highlight = groups.toSet(),
+                selectable = true,
+                oneNode = false,
+                bright = match == null,
+                inset = false,
+            )
+            Column(Modifier.padding(end = app.flickwallet.ui.Shapes.rail)) { LookAlikeCompare(la) }
+        }
         Section {
-            ReviewToNotes(la, f.isOwnAddress, known = !f.firstTime, saved = f.appModel.addressBook.pickedFor(ChainKind.ETH, to))
+            ReviewToNotes(la, f.isOwnAddress, known = !f.firstTime, saved = f.appModel.addressBook.pickedFor(f.chain, to), compare = false)
             if (q?.recipientIsContract == true) {
                 Gap(16.dp)
                 Note(stringResource(R.string.send_contract_check, f.asset.symbol), colors.warnSoft, colors.warn, Icons.Alert)
             }
-            Gap(20.dp)
-        }
-        Card(rowPad = 16.dp) {
-            if (f.manyWallets) LabelValue(stringResource(R.string.label_from), listOfNotNull(f.fromWalletName, f.from.name).joinToString(", "), centered = true)
-            LabelValue(stringResource(R.string.label_network), f.networkName, centered = true)
         }
         q?.replaces?.let { old ->
             Section {
@@ -249,22 +263,22 @@ fun ReviewScreen(nav: Nav, f: SendFlow, activity: Activity) {
             FeeTierCard(
                 SendText.TRANSACTION_FEE,
                 shown.map { o ->
-                    val eth = FeeTiers.eth6(o.expectedCost)
+                    val eth = FeeTiers.evm6(o.expectedCost, f.native)
                     val usd = f.feeUsd(o)?.takeIf { it.signum() > 0 }?.let { SendText.feeUsd(it) }
                     FeeTier(o.speed, SendText.speedName(o.speed), FeeTiers.gwei(o.expectedCost, o.gasLimit), o.wait?.let(SendText::waitText), usd ?: eth, if (usd != null) eth else null, timeSpoken = o.wait?.let(SendText::waitSpoken))
                 },
                 pick.speed, { f.speed = it; f.speedMovedFrom = null }, enabled = f.phase == null,
             )
             val o = f.option!!
-            val pct = FeeMath.highFeePercent(o.expectedCost, if (f.asset == AssetId.ETH) amt else null, f.feeUsd(o), f.usd(amt, f.asset))
+            val pct = FeeMath.highFeePercent(o.expectedCost, if (f.asset == f.native) amt else null, f.feeUsd(o), f.usd(amt, f.asset))
             if (pct != null) {
                 Section { ErrorLine(BtcFeeText.highFee(pct), colors.warn) }
             }
-            if (FeeMath.feeAboveWarn(o.expectedCost)) Section { ErrorLine(SendText.highFee(o.expectedCost, f.feeUsd(o)), colors.warn) }
+            if (FeeMath.feeAboveWarn(o.expectedCost)) Section { ErrorLine(SendText.highFee(o.expectedCost, f.feeUsd(o), f.native), colors.warn) }
             Gap(12.dp)
             LeftAfterCard(
                 ReviewRows.leftAfter(
-                    f.asset, if (f.asset == AssetId.ETH) f.ethSpendable else f.spendable, amt, AssetId.ETH, f.ethSpendable, o.maxCost,
+                    f.asset, if (f.asset == f.native) f.ethSpendable else f.spendable, amt, f.native, f.ethSpendable, o.maxCost,
                     usd = f::usd,
                 ),
             )
@@ -282,18 +296,19 @@ internal fun LeftAfterCard(rows: List<ReviewRows.Row>) {
 
 @Composable
 private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
+    val names by f.appModel.accountNames.collectAsStateWithLifecycle()
     val amt = f.amount ?: return
     val q = f.okQuote
     val res = f.speedUpResult
     val reviewed = f.reviewed
     val o = f.option
     LaunchedEffect(Unit) { f.keepFresh() }
-    fun fee(wei: BigInteger): String = Money.feeEth(wei).replace(' ', ' ') + (f.usd(wei, AssetId.ETH)?.let { " (${UsdText.usd(it)})" } ?: "")
+    fun fee(wei: BigInteger): String = Money.amountWithUnit(wei, f.native).replace(' ', ' ') + (f.usd(wei, f.native)?.let { " (${UsdText.usd(it)})" } ?: "")
     val went = res is SpeedUpQuote.Done
     val loading = res == null || (q == null && f.quoting && res !is SpeedUpQuote.Unavailable)
     val blocked: String? = when (res) {
         is SpeedUpQuote.OverLimit -> SpeedUpText.OVER_LIMIT
-        is SpeedUpQuote.NoEth -> SpeedUpText.NO_ETH
+        is SpeedUpQuote.NoEth -> if (f.native == AssetId.BNB) stringResource(R.string.speedup_no_bnb) else SpeedUpText.NO_ETH
         is SpeedUpQuote.NotPending -> SpeedUpText.NOT_PENDING
         is SpeedUpQuote.Unavailable -> f.waitingText() ?: SpeedUpText.NO_FEE
         else -> null
@@ -304,7 +319,7 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
         f.close()
         nav.back()
     }
-    val status = rememberSendStatus(f.appModel, ChainKind.ETH, onRefresh = { f.requote() }, shown = !went)
+    val status = rememberSendStatus(f.appModel, f.chain, onRefresh = { f.requote() }, shown = !went)
     val chip = status.chip
     Screen(
         pane = SpeedUpText.PANE,
@@ -353,7 +368,7 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
         },
     ) {
         Section {
-            f.fromWallet?.let { FromBlock(it.name, it.address, f.fromWalletName); Gap(16.dp) }
+            f.fromWallet?.let { w -> w.address?.let { FromBlock(f.fromName(names), it); Gap(16.dp) } }
             Txt(Money.reviewWithUnit(amt, f.asset), T.big)
             f.usd(amt, f.asset)?.let { Txt(UsdText.usd(it), T.body, colors.ink2) }
             Gap(16.dp)
@@ -395,7 +410,7 @@ private fun SpeedUpReview(nav: Nav, f: SendFlow, activity: Activity) {
         }
         Section {
             Gap(16.dp)
-            Txt(stringResource(R.string.review_to_eth_address), T.meta, colors.ink2)
+            Txt(stringResource(if (f.native == AssetId.BNB) R.string.review_to_bnb_address else R.string.review_to_eth_address), T.meta, colors.ink2)
             Gap(8.dp)
             AddressBlock(f.recipient ?: f.speedUpOf?.counterparty ?: "", selectable = true)
             Gap(20.dp)
@@ -461,7 +476,7 @@ fun OutcomeScreen(
                 })
                 Phase.REJECTED -> ButtonPair(close, onDone, stringResource(R.string.outcome_back_to_review), {
                     f.backToReview()
-                    nav.replaceTop(Route.Send(f.asset, fixed = model.sendPicker?.fixed != null, token = model.sendPicker?.scope))
+                    nav.replaceTop(Route.Send(f.asset, fixed = model.sendPicker?.fixed != null, token = model.sendPicker?.scope, chain = model.sendPicker?.chain))
                     nav.push(Route.Review)
                 })
                 Phase.NO_ANSWER -> ButtonPair(close, onDone, stringResource(R.string.outcome_send_now), { f.sendNow() }, rightEnabled = nav.idle)
@@ -489,8 +504,8 @@ fun OutcomeScreen(
                 Phase.REJECTED -> if (nothing) null else if (f.isSpeedUp) Dir.PENDING else Dir.FAILED
                 else -> Dir.PENDING
             }
-            CoinIcon(HomeFormat.coin(asset), dir, Tight.coin(), colors.page)
-            Gap(Tight.gap(16.dp))
+            CoinIcon(HomeFormat.coin(asset), dir, Tight.coin())
+            Gap(Tight.gap(16.dp) + coinReach(HomeFormat.coin(asset), Tight.coin()))
             Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Heading(title, modifier = if (u != null) Modifier.semantics { contentDescription = "${u.title}. ${u.explanation}" } else Modifier)
             }
@@ -502,7 +517,9 @@ fun OutcomeScreen(
             val uiWords = app.flickwallet.ui.LocalUiWords.current
             val toSaid = if (usd != null) stringResource(R.string.outcome_amount_to, spokenAmount(UsdText.usd(usd)), spokenShortAddress(to, uiWords)) else stringResource(R.string.outcome_to, spokenShortAddress(to, uiWords))
             val ownTo = f.ownWalletAt(to)
-            val ownSaid = ownTo?.let { stringResource(R.string.outcome_to_own_wallet, toSaid, it.name) }
+            val names by model.accountNames.collectAsStateWithLifecycle()
+            val ownName = ownTo?.let(names::of)
+            val ownSaid = ownName?.let { stringResource(R.string.outcome_to_own_wallet, toSaid, it) }
             if (ownTo == null) {
                 Txt(toLine, T.body, colors.ink2, Modifier.semantics { contentDescription = toSaid })
             } else {
@@ -510,7 +527,7 @@ fun OutcomeScreen(
                     Modifier.clearAndSetSemantics { contentDescription = ownSaid!! }
                         .padding(end = Shapes.rail - Shapes.gutter),
                     minHeight = 0.dp,
-                    trailing = { OwnWalletPill(ownTo.name) },
+                    trailing = { OwnWalletPill(ownName!!) },
                 ) { Txt(toLine, T.body, colors.ink2) }
             }
             if (u != null) {
@@ -522,7 +539,7 @@ fun OutcomeScreen(
         val signedT = HomeFormat.timeAlone(f.signedAtMs, now, words = AppFormatWords.current)
         val signed = stringResource(R.string.step_signed)
         val waiting = stringResource(R.string.step_waiting)
-        val stopped = stringResource(if (f.stoppedHere) R.string.step_stopped_here else R.string.step_rejected_eth)
+        val stopped = stringResource(if (f.stoppedHere) R.string.step_stopped_here else if (f.native == AssetId.BNB) R.string.step_rejected_bnb else R.string.step_rejected_eth)
         when (f.phase) {
             Phase.REJECTED if nothing -> {
                 StepRow(signed, StepState.DONE, signedT)
@@ -598,9 +615,9 @@ fun OutcomeScreen(
 }
 
 @Composable
-internal fun FromBlock(name: String, address: String, wallet: String? = null) {
+internal fun FromBlock(name: String, address: String) {
     val short = shortAddress(address)
-    val said = stringResource(R.string.from_block_spoken, listOfNotNull(wallet, name).joinToString(", "), address.take(6), address.takeLast(4))
+    val said = stringResource(R.string.from_block_spoken, name, address.take(6), address.takeLast(4))
     androidx.compose.foundation.layout.Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .clearAndSetSemantics { contentDescription = said }
@@ -612,7 +629,7 @@ internal fun FromBlock(name: String, address: String, wallet: String? = null) {
         androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
         androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
             val bold = T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            if (wallet != null) WalletAccountName(wallet, name, T.body, bold, big = false, Modifier) else Txt(name, bold, maxLines = 1)
+            Txt(name, bold, maxLines = 1)
             Txt(short, T.meta, colors.ink2)
         }
     }

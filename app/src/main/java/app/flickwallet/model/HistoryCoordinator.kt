@@ -142,8 +142,8 @@ internal class HistoryCoordinator(
 
     private fun historyQueue(): List<Pair<Long, String>> {
         val active = accounts._wallet.value
-        val rest = accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && !it.hidden }.map { it.id to it.address!! }
-        return pass.ordered(PassRegistration.queue(active?.let { it.id to it.address }, rest))
+        val rest = accounts._walletList.value.mapNotNull { e -> e.address?.takeIf { e.id !in accounts.removedIds && !e.hidden }?.let { e.id to it } }
+        return pass.ordered(PassRegistration.queue(active?.address?.let { active.id to it }, rest))
     }
 
     private val _historyOf = MutableStateFlow<Map<Long, WalletHistory>>(emptyMap())
@@ -193,7 +193,7 @@ internal class HistoryCoordinator(
             val found = pass.page(historyQueue(), activeId, ::backfillFor)
             val pagedRunnable = if (found?.recentOnly == true && gate.hostWaitLeftMs() <= 0) false
                 else pagedPass(deadline, elapsedDeadline)
-            accounts._wallet.value?.let { w -> backfillFor(w.id, w.address)?.let { hb -> runCatching { hb.state() }.getOrNull()?.let { _history.value = it } } }
+            accounts._wallet.value?.let { w -> w.address?.let { a -> backfillFor(w.id, a) }?.let { hb -> runCatching { hb.state() }.getOrNull()?.let { _history.value = it } } }
             finishHistoryWaiters()
             if (gate.hostWaitLeftMs() > 0) return@withLock false
             stepRan = found != null
@@ -240,9 +240,9 @@ internal class HistoryCoordinator(
         if (clock.nowMs() >= deadline || gate.hostWaitLeftMs() > 0 || !device.online.value) return
         pass.betweenPages(id, deadline, {
             accounts._wallet.value?.takeIf {
-                it.id !in accounts.removedIds && accounts.addressOf(it.id) == it.address &&
+                it.address != null && it.id !in accounts.removedIds && accounts.addressOf(it.id) == it.address &&
                     device.online.value && clock.nowMs() < deadline && gate.hostWaitLeftMs() == 0L
-            }?.let { it.id to it.address }
+            }?.let { w -> w.address?.let { w.id to it } }
         }, ::backfillFor, ::openCatchUp) { settleCatchUp(also = it) }
     }
 
@@ -378,7 +378,7 @@ internal class HistoryCoordinator(
         loopIdle = false
         historyLoop = scope.launch(Dispatchers.IO) {
             val me = coroutineContext[Job]
-            val first = backfillFor(w.id, w.address)?.state()
+            val first = w.address?.let { backfillFor(w.id, it) }?.state()
             _history.value = first
             if (first == null) return@launch
             while (device._foreground.value) {

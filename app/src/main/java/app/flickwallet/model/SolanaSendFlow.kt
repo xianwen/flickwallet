@@ -29,10 +29,12 @@ class SolanaSendFlow(model: AppModel, scope: CoroutineScope, entry: WalletEntry,
     private var plan by ReviewInput<SolanaSendPlan?>(null) { reviewActions.retirePlan() }
     var loading by mutableStateOf(false)
         private set
+
+    override val checking: Boolean get() = loading
     private var job: Job? = null
     private val cache = launch {
         val (previous, paid) = withContext(Dispatchers.IO) {
-            repo.balances().mapValues { it.value.units } to repo.counterparties().filter { it.sentTo }.map { it.address }.toSet()
+            repo.balances().mapValues { it.value.units } to repo.counterparties(ChainKind.SOLANA).filter { it.sentTo }.map { it.address }.toSet()
         }
         if (balances.isEmpty()) balances = previous
         sentTo = paid

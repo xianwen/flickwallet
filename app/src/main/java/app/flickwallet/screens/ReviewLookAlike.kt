@@ -53,18 +53,18 @@ internal fun LookAlikeNote(la: ReviewLookAlike?) {
 }
 
 @Composable
-internal fun ReviewToNotes(la: ReviewLookAlike?, isOwn: Boolean, known: Boolean, saved: app.flickwallet.data.store.BookEntry? = null) {
+internal fun ReviewToNotes(
+    la: ReviewLookAlike?,
+    isOwn: Boolean,
+    known: Boolean,
+    saved: app.flickwallet.data.store.BookEntry? = null,
+    compare: Boolean = true,
+) {
     if (saved != null) {
         Gap(12.dp)
         Txt(stringResource(R.string.book_picked, saved.name, app.flickwallet.model.DetailRows.network(saved.chain, saved.network)), T.uiRegular, colors.ink2)
     }
-    if (la != null) {
-        Gap(16.dp)
-        Txt(la.label, T.meta, colors.ink2)
-        Gap(8.dp)
-        AddressBlock(la.match, color = colors.ink2, highlight = la.groups.toSet())
-        if (la.groups.isNotEmpty()) Txt(stringResource(R.string.lookalike_groups_differ, la.groups.first() + 1, la.groups.last() + 1), T.uiRegular, colors.danger)
-    }
+    if (compare) LookAlikeCompare(la)
     if (isOwn) {
         Gap(16.dp)
         Note(SendText.SELF_SEND, colors.warnSoft, colors.warn, Icons.Alert)
@@ -72,6 +72,16 @@ internal fun ReviewToNotes(la: ReviewLookAlike?, isOwn: Boolean, known: Boolean,
         Gap(16.dp)
         Note(stringResource(R.string.review_new_address), colors.warnSoft, colors.warn, Icons.Alert)
     }
+}
+
+@Composable
+internal fun LookAlikeCompare(la: ReviewLookAlike?) {
+    if (la == null) return
+    Gap(16.dp)
+    Txt(la.label, T.meta, colors.ink2)
+    Gap(8.dp)
+    AddressBlock(la.match, color = colors.ink2, highlight = la.groups.toSet())
+    if (la.groups.isNotEmpty()) Txt(stringResource(R.string.lookalike_groups_differ, la.groups.first() + 1, la.groups.last() + 1), T.uiRegular, colors.danger)
 }
 
 @Composable

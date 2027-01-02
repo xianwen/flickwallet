@@ -22,11 +22,11 @@ object ReviewRows {
         return changes.map { row(it, usd) }
     }
 
-    fun label(a: AssetId): String = AppText(app.flickwallet.R.string.review_left, a.symbol)
+    fun label(a: AssetId): String = AppText(app.flickwallet.R.string.review_left, a.ticker)
 
     private fun row(c: Change, usd: (BigInteger, AssetId) -> java.math.BigDecimal?): Row {
         val left = c.balance?.let { (it - c.amount - c.fee).max(BigInteger.ZERO) }
-        val value = left?.let { Money.amountWithUnit(it, c.asset) } ?: AmountUsd.DASH
+        val value = left?.let { Money.amount(it, c.asset) + Money.NBSP + c.asset.ticker } ?: AmountUsd.DASH
         return Row(label(c.asset), value, if (left == null) AppText(app.flickwallet.R.string.review_left_unknown_spoken) else spokenAmount(value), left?.let { usd(it, c.asset) }?.let(UsdText::usd))
     }
 }

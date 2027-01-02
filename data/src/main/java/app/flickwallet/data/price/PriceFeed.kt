@@ -20,7 +20,7 @@ import okhttp3.Request
 import app.flickwallet.data.net.FailureGate
 import app.flickwallet.data.net.ResumeGrace
 import app.flickwallet.data.net.SlowRule
-enum class PricePair(val key: String) { BTC_USD("BTC/USD"), ETH_USD("ETH/USD"), TRX_USD("TRX/USD"), SOL_USD("SOL/USD"), USDC_USD("USDC/USD"), USDT_USD("USDT/USD") }
+enum class PricePair(val key: String) { BTC_USD("BTC/USD"), ETH_USD("ETH/USD"), TRX_USD("TRX/USD"), SOL_USD("SOL/USD"), BNB_USD("BNB/USD"), USDC_USD("USDC/USD"), USDT_USD("USDT/USD") }
 
 data class PriceQuote(val answer: BigInteger, val updatedAtSec: Long)
 

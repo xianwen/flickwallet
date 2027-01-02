@@ -121,6 +121,7 @@ object ActivityFilters {
     }
 
     fun network(a: AssetId): String = when (a.chain) {
+        ChainKind.BNB -> ChainKind.BNB_NAME
         ChainKind.ETH -> "Ethereum"
         ChainKind.BTC -> "Bitcoin"
         ChainKind.SOLANA -> "Solana"

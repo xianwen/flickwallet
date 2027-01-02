@@ -461,7 +461,7 @@ const CHAINS: [ChainId; 4] = [ChainId::Eth, ChainId::Btc, ChainId::Tron, ChainId
 
 fn random_address_for(rng: &mut Rng, chain: ChainId, net: Network) -> String {
     match chain {
-        ChainId::Eth => eth_address::to_checksum(&rng.bytes::<20>()),
+        ChainId::Eth | ChainId::Bnb => eth_address::to_checksum(&rng.bytes::<20>()),
         ChainId::Btc => random_btc_address(rng).display(net),
         ChainId::Tron => {
             let mut a = rng.bytes::<21>();

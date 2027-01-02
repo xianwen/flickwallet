@@ -3,7 +3,7 @@ package app.flickwallet.data.sync
 import app.flickwallet.core.AddressCheck
 import app.flickwallet.core.FlickCore
 import app.flickwallet.data.eth.EthParse
-import app.flickwallet.data.eth.EthReads
+import app.flickwallet.data.eth.EvmSendReads
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.model.Hex
 import app.flickwallet.data.rpc.RpcResult
@@ -12,13 +12,13 @@ import app.flickwallet.data.store.WalletRepository
 
 import app.flickwallet.data.rpc.RpcCall
 class TxBackfill(
-    private val reads: EthReads,
+    private val reads: EvmSendReads,
     private val repo: WalletRepository,
     private val account: String,
     private val lane: RpcLane,
 ) {
     suspend fun backfillFees(hashes: Set<String>? = null, max: Int = 10) {
-        val rows = repo.feeMissing(500).filter { (hashes == null || it.hash in hashes) && TX_HASH.matches(it.hash) && it.hash !in feeTried }
+        val rows = repo.feeMissing(500, reads.net.native.chain).filter { (hashes == null || it.hash in hashes) && TX_HASH.matches(it.hash) && it.hash !in feeTried }
             .distinctBy { it.hash }.take(max)
         if (rows.isEmpty()) return
         feeTried += rows.map { it.hash }
@@ -27,9 +27,9 @@ class TxBackfill(
             val v = r[i].okValue()?.takeIf { !it.isNull } ?: return@forEachIndexed
             val sender = signerOf(v, row.hash) ?: return@forEachIndexed
             corroboratedSigner(row, v, null)?.let { repo.setTxSender(row, it); senderTried += row.hash }
-            if (!sender.equals(account, ignoreCase = true)) { repo.markNotSender(row.hash); return@forEachIndexed }
+            if (!sender.equals(account, ignoreCase = true)) { repo.markNotSender(row.hash, reads.net.native.chain); return@forEachIndexed }
             val fee = runCatching { EthParse.receipt(v)?.fee }.getOrNull() ?: return@forEachIndexed
-            repo.setFee(row.hash, fee)
+            repo.setFee(row.hash, fee, reads.net.native.chain)
         }
     }
 
@@ -39,7 +39,7 @@ class TxBackfill(
     }
 
     private suspend fun senderPass(max: Int, handled: MutableSet<String>): Boolean {
-        val found = repo.sendersMissing(max, handled + senderTried)
+        val found = repo.sendersMissing(reads.net.native.chain, max, handled + senderTried)
             .filter { it.hash !in senderTried && it.hash !in handled }
         handled += found.map { it.hash }
         val rows = found.filter { TX_HASH.matches(it.hash) }
@@ -68,7 +68,7 @@ class TxBackfill(
             if (sender == null) return@forEach
             borne += row.hash
             repo.setTxSender(row, sender)
-            if (!sender.equals(account, ignoreCase = true)) repo.markNotSender(row.hash)
+            if (!sender.equals(account, ignoreCase = true)) repo.markNotSender(row.hash, reads.net.native.chain)
         }
         rows.map { it.hash }.distinct().forEach { hash ->
             if (hash in borne) senderTried += hash else noAnswer(hash)

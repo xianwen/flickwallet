@@ -306,6 +306,18 @@ You can add your own server for two networks:
 A server without encryption is accepted only at a private home-network or local address. The
 app cannot reach `.onion` addresses.
 
+### Debug
+
+In Settings, open Advanced → Debug to read or select recent diagnostic messages. Opening
+Debug creates no shared file. Tap Export logs to choose a name and location in Android’s
+save dialog. The suggested name includes the local date and time, for example
+`flick-wallet-logs-2027-01-01-205600.txt`. Cancel to leave without saving.
+
+The app keeps about 1 MB of recent events (syncs, new transactions, notification
+decisions, the type of each error) and the last crash. The app writes no keys, recovery phrases, PINs, addresses or
+amounts to it, and it removes text that looks like one before it saves a line. That check works
+by the shape of the text, so it cannot recognize a short number written without a label.
+
 ### About
 
 - Check for updates checks for a newer version. When one exists, Update available opens
@@ -315,13 +327,6 @@ app cannot reach `.onion` addresses.
   email app, the app copies the address. If it cannot copy it either, it shows the address.
 - Version shows the installed version. A tap opens a dialog with the version line, the license,
   and links to the GitHub repository and flickwallet.app. The version line cannot be copied.
-- Export logs, the last card under About, saves a copy of the app's diagnostic log to Downloads
-  as flick-wallet-log.txt and opens the share sheet. Nothing is sent unless you pick where to send
-  it. The copy stays in Downloads until you delete it; the next export replaces it. The log itself
-  stays on the phone: about 1 MB of recent events (syncs, new transactions, notification
-  decisions, the type of each error) and the last crash. The app writes no keys, recovery phrases, PINs, addresses or
-  amounts to it, and it removes text that looks like one before it saves a line. That check works
-  by the shape of the text, so it cannot recognize a short number written without a label.
 
 ## Notifications
 

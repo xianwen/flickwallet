@@ -25,8 +25,17 @@ data class WalletEntry(
     val groupPosition: Long? = null,
     val nameN: Int? = null,
     val gen: Long = 0,
+    val nameAuto: Boolean = false,
+    val watch: Boolean = false,
+    val target: WatchTarget? = null,
 ) {
-    val stored: WalletRules.StoredName get() = WalletRules.StoredName(name, nameN)
+    val saved: Boolean get() = address != null || watch
+
+    val hasEth: Boolean get() = !address.isNullOrEmpty()
+
+    val stored: WalletRules.StoredName get() = WalletRules.StoredName(name, nameN, nameAuto)
+
+    val customName: Boolean get() = nameN == null && !nameAuto
 }
 
 data class WalletRows(val at: Long, val list: List<WalletEntry>, val groups: List<WalletGroup>, val gen: Long = 0)
@@ -48,15 +57,17 @@ class Wallets(private val store: Store) {
     private fun readList(db: SQLiteDatabase): List<WalletEntry> {
         val all = readAll(db)
         val pending = pendingOf(db, all).map { it.id }.toSet()
-        return all.filter { it.address != null && it.id !in pending }
+        return all.filter { it.saved && it.id !in pending }
     }
 
     suspend fun all(): List<WalletEntry> = store.read(::readAll)
 
     private fun readAll(db: SQLiteDatabase): List<WalletEntry> =
         db.rawQuery(
-            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position, w.name_n " +
-                "FROM wallets w LEFT JOIN wallet_group g ON g.id = w.group_id ORDER BY w.position, w.id",
+            "SELECT w.id, w.name, w.address, w.account_index, w.phrase_id, w.position, w.btc_xpub, w.btc_address, w.group_id, w.hidden, w.key_mismatch, g.position, w.name_n, w.name_auto, w.watch, t.chain, t.kind, t.value " +
+                "FROM wallets w LEFT JOIN wallet_group g ON g.id = w.group_id " +
+                "LEFT JOIN watch_target t ON w.watch = 1 AND t.group_id = w.group_id AND t.chain = (SELECT MIN(x.chain) FROM watch_target x WHERE x.group_id = w.group_id) " +
+                "ORDER BY w.position, w.id",
             null,
         ).use { c ->
             buildList {
@@ -77,6 +88,10 @@ class Wallets(private val store: Store) {
                             groupPosition = if (c.isNull(11)) null else c.getLong(11),
                             nameN = WalletRules.accountN(if (c.isNull(1)) null else c.getString(1), if (c.isNull(12)) null else c.getInt(12), if (c.isNull(3)) null else c.getInt(3)),
                             gen = store.generation,
+                            nameAuto = !c.isNull(1) && c.getInt(13) != 0,
+                            watch = c.getInt(14) != 0,
+                            target = if (c.isNull(15)) null else app.flickwallet.core.ChainKind.entries.firstOrNull { it.name == c.getString(15) }
+                                ?.let { WatchTarget(it, c.getString(16) == WalletGroups.TARGET_ACCOUNT_KEY, c.getString(17)) },
                         ),
                     )
                 }
@@ -177,8 +192,10 @@ class Wallets(private val store: Store) {
         private const val NEXT_ID = "next_wallet_id"
         private const val RECOVERED = "recovered_wallet_ids"
 
+        const val SAVED = "(w.address IS NOT NULL OR w.watch = 1)"
+
         fun btcOwners(db: SQLiteDatabase): Map<String, Long> =
-            db.rawQuery("SELECT o.wallet_id, o.address FROM btc_own o JOIN wallets w ON w.id = o.wallet_id AND w.address IS NOT NULL", null)
+            db.rawQuery("SELECT o.wallet_id, o.address FROM btc_own o JOIN wallets w ON w.id = o.wallet_id AND $SAVED", null)
                 .use { c -> buildMap { while (c.moveToNext()) put(c.getString(1).lowercase(), c.getLong(0)) } }
 
         const val BTC_RECEIVE = "SELECT w.id, COALESCE(s.receive_address, CASE WHEN s.wallet_id IS NULL OR s.used_receive = '' THEN w.btc_address END) " +
@@ -188,7 +205,7 @@ class Wallets(private val store: Store) {
     }
 
     suspend fun rename(id: Long, name: String) = store.write(setOf(Table.WALLET)) { db ->
-        db.update("wallets", ContentValues().apply { put("name", name); putNull("name_n") }, "id = $id", null)
+        db.update("wallets", ContentValues().apply { put("name", name); putNull("name_n"); put("name_auto", 0) }, "id = $id", null)
     }
 
     suspend fun setBtcKey(id: Long, xpub: String, address: String) = store.write(setOf(Table.WALLET)) { db ->
@@ -383,7 +400,7 @@ object WalletRules {
 
     enum class NameKind { ACCOUNT, WALLET }
 
-    data class StoredName(val text: String, val n: Int?)
+    data class StoredName(val text: String, val n: Int?, val auto: Boolean = false)
 
     fun generatedText(kind: NameKind, n: Int): String = when (kind) {
         NameKind.ACCOUNT -> "Account $n"
@@ -417,7 +434,7 @@ object WalletRules {
 
     fun newAccountName(walletText: String?, index: Int, siblings: Collection<StoredName>): StoredName =
         when (val a = WalletNaming.account(walletText, index, taken(NameKind.ACCOUNT, siblings))) {
-            is WalletNaming.AccountName.Typed -> StoredName(a.name, null)
+            is WalletNaming.AccountName.Typed -> StoredName(a.name, null, auto = true)
             WalletNaming.AccountName.Generated -> poolAccountN(index, siblings).let { StoredName(generatedText(NameKind.ACCOUNT, it), it) }
         }
 

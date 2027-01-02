@@ -1,3 +1,6 @@
 [bindings.kotlin]
 package_name = "app.flickwallet.core.rust"
 cdylib_name = "flick_core"
+
+[bindings.swift]
+module_name = "FlickCore"

@@ -5,6 +5,7 @@ import java.math.BigInteger
 import java.math.RoundingMode
 
 import app.flickwallet.core.BtcPlan
+import app.flickwallet.data.model.AssetId
 object FeeTiers {
     fun <T> shown(tiers: List<T>, rate: (T) -> Any?): List<T> = tiers.filterIndexed { i, t ->
         val r = rate(t) ?: return@filterIndexed true
@@ -43,12 +44,15 @@ object FeeTiers {
         return (if (s.signum() == 0) "0" else s.toPlainString()) + " gwei"
     }
 
-    fun eth6(wei: BigInteger): String {
+    fun eth6(wei: BigInteger): String = evm6(wei, AssetId.ETH)
+
+    fun evm6(wei: BigInteger, native: AssetId): String {
+        require(native == AssetId.ETH || native == AssetId.BNB)
         val nb = "\u00A0"
-        if (wei.signum() > 0 && wei < ETH6_FLOOR) return "<${nb}0.000001${nb}ETH"
+        if (wei.signum() > 0 && wei < ETH6_FLOOR) return "<${nb}0.000001${nb}${native.symbol}"
         val v = BigDecimal(wei, 18).setScale(6, RoundingMode.UP)
         val text = java.text.DecimalFormat("#,##0.000000", java.text.DecimalFormatSymbols(java.util.Locale.US)).format(v)
-        return (if (v.signum() == 0) "0" else text) + nb + "ETH"
+        return (if (v.signum() == 0) "0" else text) + nb + native.symbol
     }
 
     val ETH6_FLOOR: BigInteger = BigInteger.TEN.pow(12)

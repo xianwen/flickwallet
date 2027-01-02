@@ -7,6 +7,7 @@ pub enum ChainId {
     Btc,
     Tron,
     Solana,
+    Bnb,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

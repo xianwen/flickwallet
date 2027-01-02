@@ -92,8 +92,8 @@ internal class LiveSync(
         }
 
     private fun readWallets() =
-        accounts._walletList.value.filter { it.address != null && it.id !in accounts.removedIds && (!it.hidden || it.id == accounts._wallet.value?.id) }
-            .map { SyncWallet(it.id, it.address!!, app.flickwallet.data.store.WalletRules.storedText(app.flickwallet.data.store.WalletRules.NameKind.ACCOUNT, it.name, it.nameN), it.accountIndex ?: 0) }
+        accounts._walletList.value.filter { it.saved && it.id !in accounts.removedIds && (!it.hidden || it.id == accounts._wallet.value?.id) }
+            .map { SyncWallet(it.id, it.address.orEmpty(), app.flickwallet.data.store.WalletRules.storedText(app.flickwallet.data.store.WalletRules.NameKind.ACCOUNT, it.name, it.nameN), it.accountIndex ?: 0, watched = it.target?.chain?.name?.takeIf { _ -> it.watch }) }
 
     @Synchronized
     internal fun syncWallets(build: Boolean = true) {
@@ -131,13 +131,13 @@ internal class LiveSync(
     @Synchronized
     fun pull(id: Long, address: String): Boolean {
         val selected = accounts._wallet.value ?: return false
-        return PassRegistration.matches(id, address, selected.id to selected.address) && startTap(selected) != null
+        return PassRegistration.matches(id, address, selected.id to selected.address.orEmpty()) && startTap(selected) != null
     }
 
     @Synchronized
     fun checkSend(original: WalletInfo) {
         val selected = accounts._wallet.value ?: return
-        if (PassRegistration.matches(original.id, original.address, selected.id to selected.address)) startTap(selected)
+        if (PassRegistration.matches(original.id, original.address.orEmpty(), selected.id to selected.address.orEmpty())) startTap(selected)
     }
 
     @Synchronized
@@ -148,7 +148,7 @@ internal class LiveSync(
         if (!scope.isActive) return null
         syncWallets()
         val tap = flights.accept(id, timer, refreshBoundMs, chainsOf()) ?: return null
-        history.capture(id, address)
+        if (address != null) history.capture(id, address)
         _refresh.update { it.copy(refreshing = it.refreshing + id, ethPending = it.ethPending + id, chainResults = it.chainResults + (id to emptyMap())) }
         val priceRead = market.refreshPrices()
         fun record(kind: ChainKind, ok: Boolean) = synchronized(this) {
@@ -156,17 +156,18 @@ internal class LiveSync(
                 r.copy(chainResults = r.chainResults + (id to (r.chainResults[id].orEmpty() + (kind to ok))))
             }
         }
+        val decides = decides(id, address)
         val chainRead = scope.launch {
             deliverResults(tap.registered, ::record)
         }
         val terminal = scope.launch {
             history.resetHistoryEpisode(id)
             history.restartHistory()
-            history.openCaptured(id, address)
+            if (address != null) history.openCaptured(id, address)
             tap.registered.settle(
                 this@LiveSync, _refresh, priceRead, chainRead, refreshHoldMs,
-                checked, { history.awaitNewest(id, address) }, flights.requests, { id in accounts.removedIds },
-                after = ChainKind.ETH, record = ::record,
+                checked, { address == null || history.awaitNewest(id, address) }, flights.requests, { id in accounts.removedIds },
+                after = decides, record = ::record,
             )
         }
         return chainRead to terminal
@@ -174,8 +175,11 @@ internal class LiveSync(
 
     private val deliverResults: suspend (ChainRegistry.Registration,
         (ChainKind, Boolean) -> Unit) -> Unit = { registered, record ->
-        chainsOf().refreshEach(registered, skip = ChainKind.ETH, onResult = record)
+        chainsOf().refreshEach(registered, skip = decides(registered.walletId), onResult = record)
     }
+
+    private fun decides(id: Long, address: String? = accounts._walletList.value.firstOrNull { it.id == id }?.address): ChainKind =
+        if (address != null) ChainKind.ETH else accounts._walletList.value.firstOrNull { it.id == id }?.target?.chain ?: ChainKind.ETH
 
     @Synchronized internal fun forget(id: Long) {
         flights.forget(id)

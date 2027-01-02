@@ -19,12 +19,25 @@ jobs:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # push-proof reads the push run's jobs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - id: proof
+        uses: ./.github/actions/push-proof
+        with:
+          job: Rust unit tests
+          workflow: tests.yml
+          runner: ubuntu-24.04
+          wait: '900'
 
       - name: Rust toolchain
+        if: steps.proof.outputs.reused != 'true'
         run: |
           set -euo pipefail
           rustup toolchain install
@@ -32,10 +45,12 @@ jobs:
           rustc --version
 
       - name: cargo test
+        if: steps.proof.outputs.reused != 'true'
         working-directory: rust/core
         run: cargo test --locked
 
       - name: cargo clippy
+        if: steps.proof.outputs.reused != 'true'
         working-directory: rust/core
         run: cargo clippy --locked --all-targets -- -D warnings
 
@@ -44,18 +59,131 @@ jobs:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # push-proof reads the push run's jobs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - id: proof
+        uses: ./.github/actions/push-proof
+        with:
+          job: Release APK and build checks
+          workflow: tests.yml
+          runner: ubuntu-24.04
+          wait: '1800'
 
       - uses: ./.github/actions/android-build-setup
+        if: steps.proof.outputs.reused != 'true'
 
       - name: Build the unsigned release APK and run the build checks
-        run: ./gradlew --no-daemon --console=plain :app:assembleRelease :app:buildChecks -Pflick.unsigned=true
+        if: steps.proof.outputs.reused != 'true' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v'))
+        run: ./gradlew --no-daemon --no-build-cache --console=plain :app:assembleRelease :app:buildChecks -Pflick.unsigned=true
+
+      - name: Build the canonical unsigned release APK (compared with the Forgejo build) and run the build checks
+        if: steps.proof.outputs.reused != 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')
+        run: ./gradlew --no-daemon --no-parallel --no-build-cache --console=plain :app:assembleRelease :app:buildChecks -Pflick.unsigned=true
 
       - name: APK digest
+        if: steps.proof.outputs.reused != 'true'
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Canonical unsigned APK of the release branch push
+        id: canonical
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v') && steps.proof.outputs.reused != 'true'
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" =~ ^refs/heads/release/(v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]] || { echo "::error::$GITHUB_REF is not release/vX.Y.Z"; exit 1; }
+          tag="${BASH_REMATCH[1]}"
+          version="$(tr -d '[:space:]' < VERSION)"
+          [ "$tag" = "v$version" ] || { echo "::error::The branch is $tag but VERSION is $version"; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "::error::The checkout is not $GITHUB_SHA"; exit 1; }
+          code="$(tr -d '[:space:]' < VERSION_CODE)"
+          [[ "$code" =~ ^[1-9][0-9]*$ ]] || { echo "::error::VERSION_CODE is not a number"; exit 1; }
+          apk="flick-wallet-mainnet-$tag-release-unsigned.apk"
+          dir="$RUNNER_TEMP/canonical"; mkdir "$dir"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$dir/$apk"
+          java .github/actions/apk-payload/ApkPayload.java unsigned "$dir/$apk" || { echo "::error::The canonical APK is not an unsigned APK"; exit 1; }
+          badging="$(aapt2 dump badging "$dir/$apk")" || { echo "::error::aapt2 cannot read the canonical APK"; exit 1; }
+          line="$(sed -n '/^package:/p' <<< "$badging")"
+          want="package: name='app.flickwallet' versionCode='$code' versionName='$version' "
+          case "$line" in "$want"*) ;; *) echo "::error::The canonical APK's package or version differ: $line"; exit 1 ;; esac
+          (cd "$dir" && sha256sum "$apk" > "$apk.sha256")
+          {
+            echo "apk=$dir/$apk"
+            echo "sha256_file=$dir/$apk.sha256"
+            echo "sha256=$(cut -d' ' -f1 "$dir/$apk.sha256")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: steps.canonical.outcome == 'success'
+        with:
+          path: ${{ steps.canonical.outputs.apk }}
+          archive: false
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload-sha256
+        if: steps.upload.outcome == 'success'
+        with:
+          path: ${{ steps.canonical.outputs.sha256_file }}
+          archive: false
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+
+      - name: Canonical artifact identity
+        if: steps.upload-sha256.outcome == 'success'
+        env:
+          APK_SHA256: ${{ steps.canonical.outputs.sha256 }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          SHA256_ARTIFACT_ID: ${{ steps.upload-sha256.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ARTIFACT_ID" ] || [ -z "$SHA256_ARTIFACT_ID" ]; then echo "::error::upload-artifact gave no artifact id"; exit 1; fi
+          if [ "${ARTIFACT_DIGEST#sha256:}" != "$APK_SHA256" ]; then echo "::error::The artifact digest $ARTIFACT_DIGEST is not the APK's SHA-256 $APK_SHA256"; exit 1; fi
+          {
+            echo "## Canonical unsigned APK"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| APK artifact id | \`$ARTIFACT_ID\` |"
+            echo "| APK SHA-256 (= artifact digest) | \`$APK_SHA256\` |"
+            echo "| .sha256 artifact id | \`$SHA256_ARTIFACT_ID\` |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            echo "| Run, attempt | \`$GITHUB_RUN_ID\`, \`$GITHUB_RUN_ATTEMPT\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Canonical build record (mapping digest, settings and run identity, no mapping text)
+        id: canonical-record
+        if: always() && steps.canonical.outcome == 'success'
+        continue-on-error: true
+        env:
+          APK: ${{ steps.canonical.outputs.apk }}
+        run: |
+          set -uo pipefail
+          out="$(mktemp -d "$RUNNER_TEMP/canonical-record.XXXXXX")/record"
+          rc=0
+          .github/actions/mismatch-evidence/collect.sh record --out "$out" --commit "$GITHUB_SHA" --tree "$(git rev-parse 'HEAD^{tree}')" \
+            --apk "$APK" --label "canonical release push build" --mapping app/build/outputs/mapping/release/mapping.txt || rc=$?
+          case "$rc" in 0|3) echo "dir=$out" >> "$GITHUB_OUTPUT" ;; *) echo "::warning::No canonical build record (exit $rc)" ;; esac
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.canonical-record.outputs.dir != ''
+        continue-on-error: true
+        with:
+          name: canonical-build-record-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.canonical-record.outputs.dir }}/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90

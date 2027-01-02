@@ -13,6 +13,9 @@ import app.flickwallet.data.price.PricePair
 import app.flickwallet.data.price.PriceSource
 import app.flickwallet.data.history.HistoryHostConfig
 object DebugEndpoints {
+    fun bnbEndpoints(defaults: List<EndpointConfig>) = if (benchRpc == null) defaults
+        else listOf(defaults.first().copy(httpUrl = "http://127.0.0.1:9"))
+
     fun solanaNetwork(default: SolanaNetwork): SolanaNetwork = default
 
     const val noAuthVault: Boolean = false

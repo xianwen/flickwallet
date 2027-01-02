@@ -66,7 +66,7 @@ class IncomingNotices(
         val now = clock()
         val fresh = if (Diag.on) runCatching { traceNewRows(db) }.getOrDefault(emptyList()) else emptyList()
         val decided = HashSet<Long>()
-        val wallets = db.rawQuery("SELECT id FROM wallets WHERE address IS NOT NULL", null).use { c ->
+        val wallets = db.rawQuery("SELECT w.id FROM wallets w WHERE ${Wallets.SAVED}", null).use { c ->
             buildList { while (c.moveToNext()) add(c.getLong(0)) }
         }
         val hidden = db.rawQuery("SELECT id FROM wallets WHERE hidden = 1", null).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
@@ -218,7 +218,7 @@ class IncomingNotices(
             while (c.moveToNext()) own[c.getString(1).lowercase()] = c.getLong(0)
         }
         own.putAll(Wallets.btcOwners(db))
-        db.rawQuery("SELECT DISTINCT t.wallet_id, t.address FROM tx t JOIN wallets w ON w.id = t.wallet_id AND w.address IS NOT NULL", null).use { c ->
+        db.rawQuery("SELECT DISTINCT t.wallet_id, t.address FROM tx t JOIN wallets w ON w.id = t.wallet_id AND ${Wallets.SAVED}", null).use { c ->
             while (c.moveToNext()) own.putIfAbsent(c.getString(1).lowercase(), c.getLong(0))
         }
         db.rawQuery("SELECT w.id, k.address FROM account_key k JOIN wallets w ON w.group_id = k.group_id AND w.account_index = k.account_index", null).use { c ->
@@ -230,7 +230,7 @@ class IncomingNotices(
     private fun ownTransfer(db: SQLiteDatabase, id: Long, cand: Candidate, own: Map<String, Long>): Boolean {
         if (cand.from?.let { own[it.lowercase()] }?.let { it != id } == true) return true
         return db.rawQuery(
-            "SELECT 1 FROM tx t JOIN wallets w ON w.id = t.wallet_id AND w.address IS NOT NULL " +
+            "SELECT 1 FROM tx t JOIN wallets w ON w.id = t.wallet_id AND ${Wallets.SAVED} " +
                 "WHERE t.hash = ? AND t.asset = ? AND t.direction = 'IN' AND t.wallet_id <> ? LIMIT 1",
             arrayOf(cand.hash, cand.asset.name, id.toString()),
         ).use { it.moveToFirst() }

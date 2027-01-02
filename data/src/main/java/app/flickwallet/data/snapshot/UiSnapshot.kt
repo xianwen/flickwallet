@@ -1,6 +1,7 @@
 package app.flickwallet.data.snapshot
 
 import app.flickwallet.data.model.AssetId
+import app.flickwallet.data.store.AssetSort
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -16,8 +17,18 @@ data class UiSnapshot(
     val address: String = "",
     val checkedMs: Long = 0L,
     val nameN: Int = -1,
+    val wallet: String = "",
+    val walletN: Int = -1,
 ) {
-    data class AssetLine(val name: String, val amount: String, val usd: String, val inFlight: String, val asset: AssetId? = null, val underOneUntilMs: Long = 0L) {
+    data class AssetLine(
+        val name: String,
+        val amount: String,
+        val usd: String,
+        val inFlight: String,
+        val asset: AssetId? = null,
+        val underOneUntilMs: Long = 0L,
+        val kind: AssetSort.Amount? = null,
+    ) {
         fun underOneAt(nowMs: Long): Boolean = nowMs <= underOneUntilMs
     }
 
@@ -38,14 +49,35 @@ data class UiSnapshot(
                 out.writeUTF(it.inFlight)
                 out.writeUTF(it.asset?.name ?: "")
                 out.writeLong(it.underOneUntilMs)
+                out.writeByte(kindCode(it.kind))
             }
             out.writeLong(checkedMs)
             out.writeInt(nameN)
+            out.writeUTF(wallet)
+            out.writeInt(walletN)
         }
     }.toByteArray()
 
     companion object {
-        const val VERSION = 8
+        const val VERSION = 10
+
+        private const val V9 = 9
+
+        private fun kindCode(k: AssetSort.Amount?): Int = when (k) {
+            AssetSort.Amount.ZERO -> 1
+            AssetSort.Amount.POSITIVE -> 2
+            AssetSort.Amount.UNKNOWN -> 3
+            null -> 0
+        }
+
+        private fun kindOf(code: Int): AssetSort.Amount? = when (code) {
+            1 -> AssetSort.Amount.ZERO
+            2 -> AssetSort.Amount.POSITIVE
+            3 -> AssetSort.Amount.UNKNOWN
+            else -> null
+        }
+
+        private const val V8 = 8
 
         private const val V7 = 7
 
@@ -62,7 +94,7 @@ data class UiSnapshot(
         fun decode(bytes: ByteArray): UiSnapshot? = runCatching {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 val version = input.readUnsignedByte()
-                if (version != VERSION && version != V7 && version != V6 && version != V047) return null
+                if (version != VERSION && version != V9 && version != V8 && version != V7 && version != V6 && version != V047) return null
                 val total = input.readUTF()
                 val totalLabel = input.readUTF().let { if (it.startsWith("Total")) "Total" else it }
                 val name = input.readUTF()
@@ -75,11 +107,15 @@ data class UiSnapshot(
                     val line = AssetLine(input.readUTF(), input.readUTF(), input.readUTF(), input.readUTF())
                     val id = if (version == V047) "" else input.readUTF()
                     val withId = line.copy(asset = if (version == V047) legacyAsset(line.name) else AssetId.stored(id))
-                    (if (version >= V7) withId.copy(underOneUntilMs = input.readLong()) else withId).takeIf { id.isEmpty() || it.asset != null }
+                    val timed = if (version >= V7) withId.copy(underOneUntilMs = input.readLong()) else withId
+                    val kinded = if (version >= VERSION) timed.copy(kind = kindOf(input.readUnsignedByte())) else timed
+                    kinded.takeIf { id.isEmpty() || it.asset != null }
                 }.filterNotNull()
                 val checkedMs = input.readLong()
-                val nameN = if (version == VERSION) input.readInt().takeIf { it > 0 } ?: -1 else -1
-                UiSnapshot(total, checked, assets, totalLabel, name, address, checkedMs, nameN)
+                val nameN = if (version >= V8) input.readInt().takeIf { it > 0 } ?: -1 else -1
+                val wallet = if (version >= V9) input.readUTF() else ""
+                val walletN = if (version >= V9) input.readInt().takeIf { it > 0 } ?: -1 else -1
+                UiSnapshot(total, checked, assets, totalLabel, name, address, checkedMs, nameN, wallet, walletN)
             }
         }.getOrNull()
     }

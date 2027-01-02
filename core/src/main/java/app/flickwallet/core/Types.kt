@@ -2,10 +2,18 @@ package app.flickwallet.core
 
 import java.math.BigInteger
 
-enum class ChainKind { ETH, BTC, TRON, SOLANA }
+enum class ChainKind {
+    ETH, BTC, TRON, SOLANA, BNB;
+
+    companion object {
+        const val BNB_NAME = "BNB"
+    }
+}
 
 object NetworkOrder {
-    val DISPLAY: List<ChainKind> = listOf(ChainKind.BTC, ChainKind.ETH, ChainKind.TRON, ChainKind.SOLANA)
+    val DISPLAY: List<ChainKind> = listOf(ChainKind.BTC, ChainKind.ETH, ChainKind.TRON, ChainKind.SOLANA, ChainKind.BNB)
+
+    fun supported(network: Network): List<ChainKind> = if (network == Network.MAINNET) DISPLAY else DISPLAY - ChainKind.BNB
 
     fun rank(chain: ChainKind): Int = DISPLAY.indexOf(chain).also { check(it >= 0) { "No display place for $chain" } }
 
@@ -62,6 +70,10 @@ sealed interface CorePlan {
         val create: Boolean, val blockhash: String, val units: Int, val price: Long,
     ) : CorePlan {
         override val chain get() = ChainKind.SOLANA
+    }
+
+    data class Bnb(val request: SendRequest) : CorePlan {
+        override val chain get() = ChainKind.BNB
     }
 
     data class Eth(val request: SendRequest) : CorePlan {

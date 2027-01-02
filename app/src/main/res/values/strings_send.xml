@@ -25,7 +25,7 @@
     <string name="send_address_eth">Ethereum address</string>
     <string name="send_address_sol">Solana address</string>
     <string name="send_address_tron">Tron address</string>
-    <string name="send_not_address">Not a Bitcoin, Ethereum, Tron or Solana address.</string>
+    <string name="send_not_address">Not a Bitcoin, Ethereum, Tron, Solana or BNB address.</string>
     <string name="send_cant_go_btc">%s can\'t go to a Bitcoin address.</string>
     <string name="send_cant_go_eth">%s can\'t go to an Ethereum address.</string>
     <string name="send_cant_go_sol">%s can\'t go to a Solana address.</string>
@@ -52,8 +52,11 @@
     <string name="fee_high">Fee %1$s%2$s is high. Check it.</string>
     <string name="fee_less_than_cent_spoken">less than 1 cent</string>
     <string name="fee_no_eth">Not enough ETH. Fee %1$s, you have %2$s.</string>
+    <string name="fee_no_bnb">Not enough BNB. Fee %1$s, you have %2$s.</string>
     <string name="fee_no_eth_about">Not enough ETH. Fee about %1$s, you have %2$s.</string>
+    <string name="fee_no_bnb_about">Not enough BNB. Fee about %1$s, you have %2$s.</string>
     <string name="fee_no_eth_short">Not enough ETH for the fee.</string>
+    <string name="fee_no_bnb_short">Not enough BNB for the fee.</string>
     <string name="fee_none">Couldn\'t get the fee</string>
     <string name="fee_over_limit">Fee above safety limit. Try later.</string>
     <string name="tron_fee_up_to">Fee up to %s</string>
@@ -68,8 +71,10 @@
     <string name="review_edit_address">Edit address</string>
     <string name="review_to_address">To, %s address</string>
     <string name="review_to_eth_address">To, Ethereum address</string>
+    <string name="review_to_bnb_address">To, BNB address</string>
     <string name="review_replaces_unsent">Replaces your unsent %s. Only one can go through.</string>
     <string name="review_new_address">New address</string>
+    <string name="review_checking_network">Checking network</string>
     <string name="lookalike_own">Middle differs from your own address.</string>
     <string name="lookalike_sent">Middle differs from an address you sent to.</string>
     <string name="lookalike_wallet">Middle differs from your wallet.</string>
@@ -99,6 +104,7 @@
     <string name="step_waiting">Waiting for confirmation</string>
     <string name="step_stopped_here">Stopped on this phone</string>
     <string name="step_rejected_eth">Rejected by Ethereum</string>
+    <string name="step_rejected_bnb">Rejected by BNB</string>
     <string name="step_details">Details</string>
     <string name="step_hide_details">Hide details</string>
     <string name="outcome_view_activity">View activity</string>
@@ -130,11 +136,15 @@
     <string name="recipient_tron_is_btc">This is a Bitcoin address. Paste a Tron address, T…</string>
     <string name="recipient_tron_not">This is not a Tron address. Paste one that starts with T.</string>
     <string name="recipient_eth_space">This address has a space in it. An Ethereum address has none.</string>
+    <string name="recipient_bnb_space">This address has a space in it. A BNB address has none.</string>
     <string name="recipient_eth_hidden">This address has hidden or unusual characters. Copy it again from where you got it.</string>
     <string name="recipient_eth_not">This is not an Ethereum address. Paste one that starts with 0x.</string>
+    <string name="recipient_bnb_not">This is not a BNB address. Paste one that starts with 0x.</string>
     <string name="recipient_eth_hex">This address has a character that is not 0 to 9 or a to f.</string>
     <string name="recipient_eth_length" tools:ignore="PluralsCandidate">This address has %d characters after 0x. An Ethereum address has 40.</string>
+    <string name="recipient_bnb_length" tools:ignore="PluralsCandidate">This address has %d characters after 0x. A BNB address has 40.</string>
     <string name="recipient_eth_length_one">This address has 1 character after 0x. An Ethereum address has 40.</string>
+    <string name="recipient_bnb_length_one">This address has 1 character after 0x. A BNB address has 40.</string>
     <string name="recipient_eth_zero">This is the zero address. Anything sent to it is lost.</string>
     <string name="recipient_eth_unusable">This is not a usable Ethereum address.</string>
     <string name="recipient_eth_reason">This is not an Ethereum address: %s.</string>
@@ -222,6 +232,7 @@
     <string name="speedup_big_font_line">Replaces your earlier send. New fee %s</string>
     <string name="speedup_over_limit">The new fee is above Flick Wallet\'s safety limit. Your send keeps waiting.</string>
     <string name="speedup_no_eth">Not enough ETH to speed up. Your send keeps waiting.</string>
+    <string name="speedup_no_bnb">Not enough BNB to speed up. Your send keeps waiting.</string>
     <string name="speedup_no_fee">Couldn\'t get a fee from Ethereum.</string>
     <string name="speedup_not_pending">This send can\'t be sped up now.</string>
     <string name="speedup_loading_reason">Getting the new fee.</string>
@@ -252,4 +263,11 @@
     <string name="send_scan_use_amount_title">Use %1$s %2$s?</string>
     <string name="send_scan_use_amount">Use amount</string>
     <string name="send_scan_camera_failed">Camera not available.</string>
+    <string name="send_address_bnb">BNB address</string>
+    <string name="send_cant_go_bnb">%s cannot go to a BNB address.</string>
+    <string name="send_needs_bnb">%s needs a BNB address.</string>
+    <string name="send_none_on_bnb">No %s on BNB.</string>
+    <string name="receive_for_bnb">For BNB, Binance-Peg USDT and Binance-Peg USDC on BNB</string>
+    <string name="bnb_receive_only">Use the BNB network only. Ethereum uses the same address on a different network.</string>
+    <string name="bnb_checking_fee">Checking fee…</string>
 </resources>

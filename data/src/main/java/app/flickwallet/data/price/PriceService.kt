@@ -33,6 +33,7 @@ object PriceCatalog {
         PricedAsset(AssetId.ETH, PricePair.ETH_USD, listOf(SourceKind.COINBASE, SourceKind.KRAKEN, SourceKind.CHAINLINK), coinbaseProduct = "ETH-USD", krakenPair = "ETHUSD", krakenResultKey = "XETHZUSD", chainlinkFeed = { it.ethUsdFeed }),
         PricedAsset(AssetId.TRX, PricePair.TRX_USD, listOf(SourceKind.COINBASE, SourceKind.KRAKEN), coinbaseProduct = "TRX-USD", krakenPair = "TRXUSD", krakenResultKey = "TRXUSD"),
         PricedAsset(AssetId.SOL, PricePair.SOL_USD, listOf(SourceKind.KRAKEN, SourceKind.COINBASE), coinbaseProduct = "SOL-USD", krakenPair = "SOLUSD", krakenResultKey = "SOLUSD"),
+        PricedAsset(AssetId.BNB, PricePair.BNB_USD, listOf(SourceKind.KRAKEN, SourceKind.COINBASE), coinbaseProduct = "BNB-USD", krakenPair = "BNBUSD", krakenResultKey = "BNBUSD"),
         PricedAsset(AssetId.USDC_ETH, PricePair.USDC_USD, listOf(SourceKind.KRAKEN), krakenPair = "USDCUSD", krakenResultKey = "USDCUSD"),
         PricedAsset(AssetId.USDT_ETH, PricePair.USDT_USD, listOf(SourceKind.KRAKEN, SourceKind.COINBASE), coinbaseProduct = "USDT-USD", krakenPair = "USDTUSD", krakenResultKey = "USDTZUSD"),
     )
@@ -68,7 +69,7 @@ class PriceService(
                 if (list.isNotEmpty()) put(a.pair, list)
             }
         },
-    )
+    ).filterKeys { it != PricePair.BNB_USD || net.network == Network.MAINNET }
 
     private val feed = PriceFeed(routes, save = { pair, row -> table.savePrice(pair.key, row) }, now = now, countedPairs = routes.keys - StablePrice.pairs)
 

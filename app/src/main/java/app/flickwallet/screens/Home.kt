@@ -94,6 +94,7 @@ import app.flickwallet.model.StatusChips
 import app.flickwallet.model.WalletSheet
 import app.flickwallet.ui.CoinIcon
 object HomeTags {
+    const val VALUE_PENDING = "value-pending"
     const val ASSETS_CARD = "assets-card"
     const val RECENT_CARD = "recent-card"
     const val ZERO_TOGGLE = "assets-zero-toggle"
@@ -209,9 +210,16 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         scroll = false,
         gradient = true,
     ) {
-        val snapshotName = snapshot?.let { s -> if (s.nameN > 0) app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, s.nameN) else s.name.takeIf { it.isNotEmpty() } }
-        val groupsForName by model.groupsNow.collectAsStateWithLifecycle()
-        val names = usable.map { app.flickwallet.model.WalletLabels.homeName(it, walletList, groupsForName) }.ifEmpty { listOf(wallet?.name ?: snapshotName ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
+        val snapshotName = snapshot?.let { s ->
+            when {
+                s.walletN > 0 -> app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.WALLET, s.walletN)
+                s.wallet.isNotEmpty() -> s.wallet
+                s.nameN > 0 -> app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, s.nameN)
+                else -> s.name.takeIf { it.isNotEmpty() }
+            }
+        }
+        val shown = model.observedNames()
+        val names = usable.map { shown.of(it) }.ifEmpty { listOf(wallet?.let { shown.of(it.id) } ?: snapshotName ?: wallet?.name ?: app.flickwallet.model.GeneratedNames.shown(WalletRules.NameKind.ACCOUNT, 1)) }
         WalletBar(
             names = names,
             active = activeIndex.coerceAtMost(names.lastIndex),
@@ -226,14 +234,14 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         )
         val walletPage: @Composable (WalletEntry?) -> Unit = { e ->
         val isActive = e == null || (e.id == wallet?.id && e.gen == wallet?.gen)
-        val h: HomeUi? = if (e?.address == null) h else androidx.compose.runtime.key(e.id, e.gen) {
+        val h: HomeUi? = if (e?.saved != true) h else androidx.compose.runtime.key(e.id, e.gen) {
             val first = remember(e.id, e.gen) { model.cachedHome(e.id, e.gen) }
-            remember(e.id, e.gen) { model.homeOf(e.id, e.address!!, e.gen) }.collectAsStateWithLifecycle(first).value
+            remember(e.id, e.gen) { model.homeOf(e.id, e.address, e.gen) }.collectAsStateWithLifecycle(first).value
                 ?.takeIf { it.walletId == e.id && it.walletGen == e.gen }
         }
         val snapshot = if (isActive) snapshot else e?.id?.let { model.cachedSnapshot(it) }
-        val recent: List<RowUi>? = if (e?.address == null) recent else androidx.compose.runtime.key(e.id, e.gen) {
-            remember(e.id, e.gen) { model.recentOf(e.id, e.address!!) }.collectAsStateWithLifecycle(null).value
+        val recent: List<RowUi>? = if (e?.saved != true) recent else androidx.compose.runtime.key(e.id, e.gen) {
+            remember(e.id, e.gen) { model.recentOf(e.id, e.address) }.collectAsStateWithLifecycle(null).value
         }
         val newIds by model.newAccounts.collectAsStateWithLifecycle()
         val pageTimes by model.checked.times.collectAsStateWithLifecycle()
@@ -241,9 +249,12 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         val tronAddresses by model.tronAddresses.collectAsStateWithLifecycle()
         val solana = model.solanaAddresses.collectAsStateWithLifecycle().value[e?.id ?: wallet?.id]
         val tronAddr = tronAddresses[e?.id ?: wallet?.id]
-        val lineChains = NetworkOrder.DISPLAY.filter { c ->
-            c.linesBeforeKey || (c == ChainKind.SOLANA && solana != null) || (c == ChainKind.TRON && tronAddr != null)
+        val lineChains = e?.takeIf { it.watch }?.target?.let { listOf(it.chain) } ?: NetworkOrder.DISPLAY.filter { c ->
+            c.linesBeforeKey || (c == ChainKind.BNB && model.coreNetwork == app.flickwallet.core.Network.MAINNET) || (c == ChainKind.SOLANA && solana != null) || (c == ChainKind.TRON && tronAddr != null)
         }
+        val addressOnly = e?.takeIf { it.watch }?.target?.let { app.flickwallet.model.WatchChecks.addressOnly(it) } == true
+        val face = RowFace.home(e?.watch == true)
+        val watched = e?.takeIf { it.watch }?.target?.chain
         val fs = LocalConfiguration.current.fontScale
         val scroll = rememberScrollState()
         val refreshing = isActive && h?.refreshing == true
@@ -329,26 +340,27 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         HomeCard(HomeTags.ASSETS_CARD) {
             if (dash) {
                 placeholder.forEach { a ->
-                    DashRow(RowFace.TOKEN.name(a), RowFace.TOKEN.coin(a))
+                    DashRow(face.name(a), face.coin(RowFace.own(a, watched)))
                 }
             } else if (loaded) {
                 visible.forEach { line ->
                     androidx.compose.runtime.key(line.asset) {
-                        AssetRow(line, display.forAsset(line.asset), RowFace.TOKEN) { nav.push(Route.Asset(line.asset)) }
+                        AssetRow(line.copy(asset = RowFace.own(line.asset, watched)), display.forAsset(line.asset), face, sub = if (addressOnly && line.asset == AssetId.BTC) app.flickwallet.model.AppText(R.string.watch_this_address_only) else null) { nav.push(Route.Asset(line.asset)) }
                     }
                 }
             } else if (snapshot != null && h == null) {
                 snapZeros.rows.forEach { a ->
                     val asset = a.asset ?: AssetId.entries.firstOrNull { it.symbol == symbolOf(a.name) } ?: AssetId.ETH
                     val line = AssetLine(asset, a.name, a.amount, a.inFlight, a.usd, java.math.BigInteger.ZERO)
-                    AssetRow(line, display.forAsset(asset), RowFace.TOKEN) {}
+                    AssetRow(line.copy(asset = RowFace.own(asset, watched)), display.forAsset(asset), face) {}
                 }
             } else {
-                placeholder.forEach { SkeletonRow(RowFace.TOKEN.name(it), RowFace.TOKEN.coin(it)) }
+                placeholder.forEach { SkeletonRow(face.name(it), face.coin(RowFace.own(it, watched))) }
             }
         }
         }
-        RecentPanel(pageId, if (fresh) emptyList() else recent, pageStatus, isActive, model.spinnerMemory, onSeeAll = { model.openActivity(nav) }, onRow = { nav.push(Route.TxDetail(it)) }, onRetry = { pull() }, fresh = fresh)
+        val bnb = bnbCoverage(model, pageId, e?.address ?: wallet?.address?.takeIf { e == null }, setOf(app.flickwallet.data.sync.BnbScope.TOKENS, app.flickwallet.data.sync.BnbScope.NATIVE))
+        RecentPanel(pageId, if (fresh) emptyList() else recent, pageStatus, isActive, model.spinnerMemory, onSeeAll = { model.openActivity(nav) }, onRow = { nav.push(Route.TxDetail(it)) }, onRetry = { pull() }, fresh = fresh, bnb = bnb)
         Box(Modifier.fillMaxWidth().layout { m, c ->
             val pad = endPad.intValue
             val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, pad))
@@ -364,6 +376,7 @@ fun HomeScreen(nav: Nav, model: AppModel, startSnapshot: UiSnapshot?, activity: 
         val context = androidx.compose.ui.platform.LocalContext.current
         HomeDock(
             endPad = endPad,
+            watchOnly = activeEntry?.watch == true,
             sendEnabled = reason == null,
             sendReason = reason?.text,
             receiveEnabled = !SendReasons.receiveOff(reason?.reason),
@@ -556,7 +569,7 @@ internal fun RefreshAnnouncer(end: RefreshStates.End?, message: (Boolean) -> Str
     )
 }
 
-internal fun snapshotAmount(a: UiSnapshot.AssetLine): AssetSort.Amount = when {
+internal fun snapshotAmount(a: UiSnapshot.AssetLine): AssetSort.Amount = a.kind ?: when {
     a.inFlight.isNotEmpty() || a.amount.none { it.isDigit() } -> AssetSort.Amount.UNKNOWN
     zeroAmount(a.amount) -> AssetSort.Amount.ZERO
     else -> AssetSort.Amount.POSITIVE

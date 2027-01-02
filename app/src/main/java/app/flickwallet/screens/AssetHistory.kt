@@ -34,24 +34,23 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.flickwallet.model.ActivityItem
 import app.flickwallet.model.HistoryText
 import app.flickwallet.model.RowUi
-import app.flickwallet.ui.AddressForm
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
-import app.flickwallet.ui.LocalCoinRing
 import app.flickwallet.ui.LocalInCard
 import app.flickwallet.ui.Shapes
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.colors
 import app.flickwallet.ui.homeCard
-import app.flickwallet.ui.homeCardSolid
 
 internal object AssetCards {
     sealed interface Piece {
@@ -83,14 +82,20 @@ internal object AssetCards {
         networks > 1 && (chosen || anyHistory)
 }
 
-internal fun assetAddressColumn(screenWidth: Dp): Dp = screenWidth - Shapes.homeAxis * 2 - 52.dp
-
 object AssetHistoryTags {
     const val DAY = "asset-day"
     const val CARD = "asset-day-card"
+    const val HEADING = "asset-activities-heading"
 }
 
 internal val DAY_BASELINE_UP = SECTION_BASELINE_UP
+
+internal val LIST_FIRST_DATE_BASELINE = 20.dp
+internal val LIST_DATE_BASELINE = 23.dp
+internal val LIST_DATE_BELOW = 7.dp
+private val LIST_DATE_LEAD = 4.dp
+
+internal val QUIET_DATE: TextStyle = T.meta.copy(fontSize = 14.sp, fontWeight = FontWeight.Normal, lineHeight = 14.sp * 1.35f)
 
 internal val FIRST_DAY_SLOT = SECTION_SLOT
 
@@ -102,10 +107,12 @@ fun LazyListScope.assetActivityItems(
     items: List<ActivityItem>,
     expanded: Set<String>,
     onToggle: (String) -> Unit,
-    form: AddressForm,
     filter: (@Composable () -> Unit)?,
+    heading: String? = null,
+    quietDates: Boolean = false,
     onRow: (Long) -> Unit,
 ) {
+    if (heading != null) return oneList(items, expanded, onToggle, filter, heading, quietDates, onRow)
     for (p in AssetCards.pieces(items)) {
         when (p) {
             is AssetCards.Day -> item(key = p.key, contentType = "day") {
@@ -118,7 +125,7 @@ fun LazyListScope.assetActivityItems(
             }
             is AssetCards.Row -> when (val it = p.item) {
                 is ActivityItem.Tx -> item(key = p.key, contentType = "tx") {
-                    CardRow(p.top, p.bottom) { ActivityRow(it.row, form) { onRow(it.row.id) } }
+                    CardRow(p.top, p.bottom) { ActivityRow(it.row) { onRow(it.row.id) } }
                 }
                 is ActivityItem.HiddenLine -> item(key = p.key, contentType = "hidden") {
                     CardRow(p.top, p.bottom) { HiddenLine(it.count, it.key in expanded) { onToggle(it.key) } }
@@ -129,11 +136,64 @@ fun LazyListScope.assetActivityItems(
     }
 }
 
+internal const val HEADING_KEY = "activities"
+
+private fun LazyListScope.oneList(
+    items: List<ActivityItem>,
+    expanded: Set<String>,
+    onToggle: (String) -> Unit,
+    filter: (@Composable () -> Unit)?,
+    title: String,
+    quietDates: Boolean,
+    onRow: (Long) -> Unit,
+) {
+    val pieces = AssetCards.pieces(items)
+    if (pieces.isEmpty()) return
+    item(key = HEADING_KEY, contentType = "day") {
+        DaySlot(
+            FIRST_DAY_SLOT,
+            Modifier.then(if (filter != null) Modifier.zIndex(1f) else Modifier),
+            title = { Txt(title, T.ui, colors.ink, Modifier.testTag(AssetHistoryTags.HEADING).semantics { heading() }, maxLines = 1) },
+            action = filter,
+        )
+    }
+    pieces.forEachIndexed { i, p ->
+        val top = i == 0
+        val bottom = i == pieces.lastIndex
+        when (p) {
+            is AssetCards.Day -> item(key = p.key, contentType = "list-day") {
+                CardRow(top, bottom) { ListDate(RowUi.groupLabel(p.label), p.said, top, quietDates) }
+            }
+            is AssetCards.Row -> when (val it = p.item) {
+                is ActivityItem.Tx -> item(key = p.key, contentType = "tx") {
+                    CardRow(top, bottom) { ActivityRow(it.row) { onRow(it.row.id) } }
+                }
+                is ActivityItem.HiddenLine -> item(key = p.key, contentType = "hidden") {
+                    CardRow(top, bottom) { HiddenLine(it.count, it.key in expanded) { onToggle(it.key) } }
+                }
+                is ActivityItem.Header -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListDate(text: String, said: String?, first: Boolean, quiet: Boolean = false) {
+    val up = if (first) LIST_FIRST_DATE_BASELINE else LIST_DATE_BASELINE
+    Layout(content = { DayLabel(text, said, if (quiet) QUIET_DATE else T.group) }, modifier = Modifier.fillMaxWidth().padding(horizontal = Shapes.cardPad)) { ms, cs ->
+        val t = ms.first().measure(cs.copy(minWidth = 0, minHeight = 0))
+        val base = t[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: t.height
+        val line = maxOf(up.roundToPx(), base - LIST_DATE_LEAD.roundToPx())
+        val h = line + maxOf(LIST_DATE_BELOW.roundToPx(), t.height - base)
+        layout(cs.maxWidth, h) { t.place(0, line - base) }
+    }
+}
+
 @Composable
 internal fun CardRow(top: Boolean, bottom: Boolean, content: @Composable () -> Unit) {
     val r = Shapes.card
     val shape = RoundedCornerShape(topStart = if (top) r else 0.dp, topEnd = if (top) r else 0.dp, bottomStart = if (bottom) r else 0.dp, bottomEnd = if (bottom) r else 0.dp)
-    CompositionLocalProvider(LocalInCard provides true, LocalCoinRing provides colors.homeCardSolid) {
+    CompositionLocalProvider(LocalInCard provides true) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Shapes.homeCardInset).testTag(AssetHistoryTags.CARD)
                 .clip(shape).background(colors.homeCard)
@@ -143,9 +203,9 @@ internal fun CardRow(top: Boolean, bottom: Boolean, content: @Composable () -> U
 }
 
 @Composable
-private fun DayLabel(text: String, said: String?) {
+private fun DayLabel(text: String, said: String?, style: TextStyle = T.group) {
     val a11y = if (said == null) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics { heading(); contentDescription = said }
-    Txt(text, T.group, colors.ink2, Modifier.testTag(AssetHistoryTags.DAY).then(a11y), maxLines = 1)
+    Txt(text, style, colors.ink2, Modifier.testTag(AssetHistoryTags.DAY).then(a11y), maxLines = 1)
 }
 
 @Composable

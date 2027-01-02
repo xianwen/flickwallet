@@ -87,7 +87,7 @@ private val LicenseStyle = TextStyle(fontFamily = Plex, fontSize = 15.sp)
 private val LinkStyle = TextStyle(fontFamily = Plex, fontSize = 16.sp, fontWeight = FontWeight.Medium)
 
 @Composable
-internal fun VersionDialog(onDismiss: () -> Unit) {
+internal fun VersionDialog(onDismiss: () -> Unit, build: String? = null) {
     val name = stringResource(R.string.about_name)
     app.flickwallet.ui.ModalWindow(onDismiss = onDismiss) {
         Column(
@@ -102,7 +102,7 @@ internal fun VersionDialog(onDismiss: () -> Unit) {
             Orbit()
             Spacer(Modifier.height(7.dp))
             Txt(name, TitleStyle, colors.ink)
-            VersionLine(VersionInfo.line())
+            VersionLine(build ?: VersionInfo.line())
             Txt(stringResource(R.string.about_license), LicenseStyle, colors.ink2)
             Spacer(Modifier.height(20.dp))
             Box(Modifier.padding(horizontal = 28.dp).fillMaxWidth().height(0.8.dp).background(Hairline))

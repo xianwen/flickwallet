@@ -11,13 +11,13 @@ internal object ChainRules {
     }
 
     fun notice(c: ChainKind): Notice = when (c) {
-        ChainKind.ETH -> Notice.BLOCK
+        ChainKind.ETH, ChainKind.BNB -> Notice.BLOCK
         ChainKind.SOLANA, ChainKind.TRON -> Notice.BLOCK
         ChainKind.BTC -> Notice.SEEN
     }
 
     fun foldsCase(c: ChainKind): Boolean = when (c) {
-        ChainKind.ETH -> true
+        ChainKind.BNB, ChainKind.ETH -> true
         ChainKind.BTC -> true
         ChainKind.SOLANA, ChainKind.TRON -> false
     }
@@ -25,7 +25,7 @@ internal object ChainRules {
     fun norm(c: ChainKind, address: String): String = if (foldsCase(c)) address.lowercase() else address
 
     fun account(c: ChainKind): Regex = when (c) {
-        ChainKind.ETH -> ETH_ACCOUNT
+        ChainKind.ETH, ChainKind.BNB -> ETH_ACCOUNT
         ChainKind.BTC -> BTC_ACCOUNT
         ChainKind.SOLANA -> Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$")
         ChainKind.TRON -> TRON_ACCOUNT
@@ -40,7 +40,7 @@ internal object ChainRules {
     fun minusOneIsOwnSend(c: ChainKind): Boolean = when (c) {
         ChainKind.ETH -> true
         ChainKind.BTC -> true
-        ChainKind.SOLANA, ChainKind.TRON -> false
+        ChainKind.SOLANA, ChainKind.TRON, ChainKind.BNB -> false
     }
 
     fun assetsSql(pick: (ChainKind) -> Boolean): String =

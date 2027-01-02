@@ -67,10 +67,11 @@ internal fun ColumnScope.RecentPanel(
     onSeeAll: () -> Unit,
     onRow: (Long) -> Unit,
     onRetry: () -> Unit = {},
+    bnb: app.flickwallet.data.sync.HistoryCoverage? = null,
     fresh: Boolean = false,
     nowMs: Long = System.currentTimeMillis(),
 ) {
-    val slot = HistoryText.slot(rows?.let { it.isNotEmpty() }, status?.chains)
+    val slot = HistoryText.slot(rows?.let { it.isNotEmpty() }, HistoryText.withBnb(status?.chains, bnb))
     val spinner = spinnerShown(walletId, if (slot == HistoryText.Slot.BLANK) null else slot == HistoryText.Slot.LOADING, mem)
     val v = HistoryText.recent(slot, spinner)
     SectionSlot(
@@ -90,19 +91,16 @@ internal fun ColumnScope.RecentPanel(
     }
     when (v.slot) {
         HistoryText.Slot.NONE -> Unit
-        HistoryText.Slot.BLANK -> SlotLine { Txt(" ", T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
+        HistoryText.Slot.BLANK, HistoryText.Slot.PARTIAL -> SlotLine { Txt(" ", T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
         HistoryText.Slot.LOADING -> SlotLine(center = true) { LoadingArc() }
-        HistoryText.Slot.EMPTY -> SlotLine { Txt(HistoryText.EMPTY, T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
+        HistoryText.Slot.EMPTY -> SlotLine { Txt(v.spoken, T.body, colors.ink2, Modifier.clearAndSetSemantics { }) }
         HistoryText.Slot.UNAVAILABLE -> SlotLine { UnavailableLine(onRetry, Modifier.clearAndSetSemantics { }, online = status?.online != false) }
     }
     val list = rows.orEmpty()
     val now = nowMs
     val zone = java.time.ZoneId.systemDefault()
     val shown = remember(list, now / 60_000, zone) { recentRows(list, now, zone, java.util.Locale.getDefault()) }
-    val form = addressForm(
-        shown, windowWidthDp() - (Shapes.homeCardInset * 2 + Shapes.cardPad * 2 + 52.dp), uiMemos().home,
-    )
-    shown.forEach { r -> ActivityRow(r, form) { onRow(r.id) } }
+    shown.forEach { r -> ActivityRow(r) { onRow(r.id) } }
     }
 }
 

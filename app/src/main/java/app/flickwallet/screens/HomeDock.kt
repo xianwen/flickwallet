@@ -64,6 +64,7 @@ import app.flickwallet.ui.DarkColors
 object DockTags {
     const val SEND = "home-send"
     const val RECEIVE = "home-receive"
+    const val WATCH_ONLY = "home-watch-only"
     const val SNACK = "home-snack"
     const val SNACK_ACTION = "home-snack-action"
     const val CONFIRMED = "confirmed-snack"
@@ -128,6 +129,8 @@ internal fun HomeDock(
     snackAction: SnackAction? = null,
     snackTag: String? = null,
     prompt: (@Composable () -> Unit)?,
+    watchOnly: Boolean = false,
+    fadeAbove: androidx.compose.ui.unit.Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     val page = colors.bgBottom
@@ -139,11 +142,14 @@ internal fun HomeDock(
             content,
             {
                 Box(
-                    Modifier.testTag(DockTags.FADE).drawBehind { drawRect(pillFade(page, dockHeight.floatValue, size.height)) },
+                    Modifier.testTag(DockTags.FADE).drawBehind {
+                        drawRect(if (fadeAbove > 0.dp) leadFade(page, fadeAbove.toPx(), size.height) else pillFade(page, dockHeight.floatValue, size.height))
+                    },
                 )
             },
             {
-                Pill(AppText(R.string.send_title), Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND,
+                if (watchOnly) WatchLabel()
+                else Pill(AppText(R.string.send_title), Icons.SendE1, if (sendEnabled) PillLooks.send else PillLooks.off, DockTags.SEND,
                     ButtonAction.of(sendEnabled, onSend, sendReason, sendReason?.let { onSendOff }))
                 Pill(AppText(R.string.receive), Icons.ReceiveE1, if (receiveEnabled) PillLooks.receive else PillLooks.off, DockTags.RECEIVE,
                     ButtonAction.of(receiveEnabled, onReceive))
@@ -169,7 +175,7 @@ internal fun HomeDock(
         val placed = pills.map { it.measure(loose.copy(minWidth = fit.pillW, maxWidth = fit.pillW)) }
         val dockH = if (stacked) placed.sumOf { it.height } + gap * (placed.size - 1).coerceAtLeast(0) else placed.maxOfOrNull { it.height } ?: 0
         val top = bottom - dockH
-        val fadeTop = top.coerceIn(0, h)
+        val fadeTop = (top - fadeAbove.roundToPx()).coerceIn(0, h)
         val fd = fade.map { it.measure(loose.copy(minWidth = w, maxWidth = w, minHeight = h - fadeTop, maxHeight = h - fadeTop)) }
         val sn = snacks.map { it.measure(loose.copy(minWidth = w, maxWidth = w)) }.firstOrNull()?.takeIf { it.height > 0 }
         endPad.intValue = h - top + PILL_CLEAR.roundToPx() + (sn?.height ?: 0)
@@ -199,6 +205,11 @@ internal fun pillFade(page: Color, dockH: Float, height: Float): Brush {
         1f to page,
         startY = 0f, endY = height,
     )
+}
+
+internal fun leadFade(page: Color, lead: Float, height: Float): Brush {
+    val solid = (lead / height).coerceIn(0f, 1f)
+    return Brush.verticalGradient(0f to page.copy(alpha = 0f), solid to page, 1f to page, startY = 0f, endY = height)
 }
 
 @Composable
@@ -250,6 +261,19 @@ private fun Pill(text: String, icon: ImageVector, look: PillLook, tag: String, a
         Icon(icon, look.arrow, 18.dp)
         Spacer(Modifier.width(8.dp))
         Txt(text, T.ui.copy(fontWeight = FontWeight.SemiBold), look.ink, maxLines = 1)
+    }
+}
+
+@Composable
+private fun WatchLabel() {
+    Row(
+        Modifier.heightIn(min = PILL_H).testTag(DockTags.WATCH_ONLY).padding(horizontal = PILL_PAD),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Eye, colors.ink2, 20.dp)
+        Spacer(Modifier.width(8.dp))
+        Txt(AppText(R.string.watch_only), T.ui.copy(fontWeight = FontWeight.SemiBold), colors.ink2, maxLines = 1)
     }
 }
 

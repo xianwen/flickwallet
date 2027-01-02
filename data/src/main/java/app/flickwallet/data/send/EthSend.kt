@@ -10,7 +10,7 @@ import app.flickwallet.core.Signed
 import app.flickwallet.core.SignedTx
 import app.flickwallet.core.WalletSecret
 import app.flickwallet.data.model.AssetId
-import app.flickwallet.data.model.EthNetwork
+import app.flickwallet.data.model.EvmNetwork
 import app.flickwallet.data.rpc.BroadcastResult
 import app.flickwallet.data.store.TxStatus
 
@@ -27,14 +27,20 @@ class EthSendPlan(
     val quote: SendQuote,
     val option: FeeOption,
 ) : SendPlan {
-    override val chain get() = ChainKind.ETH
+    override val chain get() = asset.chain
     override val fee: BigInteger get() = option.expectedCost
     override val validity get() = Validity.Open
     override val replaces: String? get() = quote.replaces?.hash
 
     override fun core(): CorePlan {
-        if (asset != AssetId.ETH && token == null) throw CoreFailure.UnknownToken()
-        return CorePlan.Eth(
+        val net = when (chain) {
+            ChainKind.ETH -> app.flickwallet.data.model.EthNetwork.of(network)
+            ChainKind.BNB -> app.flickwallet.data.model.BnbNetwork
+            else -> throw CoreFailure.UnknownToken()
+        }
+        if (network != net.network || chainId != net.chainId) throw CoreFailure.WrongChainId(chainId)
+        if (asset != net.native && token == null || !net.tokenContract(asset).equals(token, true)) throw CoreFailure.UnknownToken()
+        return net.plan(
             SendRequest(
                 chainId = chainId, nonce = quote.nonce,
                 maxFeePerGas = option.maxFeePerGas, maxPriorityFeePerGas = option.maxPriorityFeePerGas,
@@ -52,13 +58,13 @@ class EthSendPlan(
     override fun toString() = "EthSendPlan($asset $amount to $to, nonce ${quote.nonce})"
 
     companion object {
-        fun of(net: EthNetwork, walletId: Long, accountIndex: Int, from: String, to: String, asset: AssetId, amount: BigInteger, network: Network, quote: SendQuote, option: FeeOption) =
-            EthSendPlan(walletId, accountIndex, from, to, asset, amount, network, net.chainId, if (asset == AssetId.ETH) null else net.tokenContract(asset), quote, option)
+        fun of(net: EvmNetwork, walletId: Long, accountIndex: Int, from: String, to: String, asset: AssetId, amount: BigInteger, network: Network, quote: SendQuote, option: FeeOption) =
+            EthSendPlan(walletId, accountIndex, from, to, asset, amount, network, net.chainId, net.tokenContract(asset), quote, option)
     }
 }
 
 class EthSendAdapter(private val service: SendService) : SendAdapter<EthSendPlan> {
-    override val chain get() = ChainKind.ETH
+    override val chain get() = service.net.native.chain
 
     override suspend fun signAndStore(secret: WalletSecret, plan: EthSendPlan, nowMs: Long): Signed =
         service.signAndStore(secret, plan.accountIndex, plan.asset, plan.to, plan.amount, plan.quote, plan.option, nowMs).let { Signed(it.hash, it.raw) }

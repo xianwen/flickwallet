@@ -1,0 +1,37 @@
+name: Push proof
+description: >-
+  In a release pull request, reuse the same-named job's success from the release branch push run
+  at the same tree (proof.py has the checks). Output reused is true only then; otherwise the job
+  runs its own steps. Needs a checkout with fetch-depth 2 and the job permission actions read.
+
+inputs:
+  job:
+    description: The job's name, as GitHub shows it
+    required: true
+  workflow:
+    description: The workflow file name, for example tests.yml
+    required: true
+  runner:
+    description: The job's runs-on label; the push job must have run on exactly this label
+    required: true
+  wait:
+    description: Seconds to wait at most for a push job that is still running
+    required: true
+
+outputs:
+  reused:
+    description: true when the push job's success is reused
+    value: ${{ steps.proof.outputs.reused }}
+
+runs:
+  using: composite
+  steps:
+    - id: proof
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PROOF_JOB: ${{ inputs.job }}
+        PROOF_WORKFLOW: ${{ inputs.workflow }}
+        PROOF_RUNNER: ${{ inputs.runner }}
+        PROOF_WAIT: ${{ inputs.wait }}
+      run: bash "$GITHUB_ACTION_PATH/proof.sh"

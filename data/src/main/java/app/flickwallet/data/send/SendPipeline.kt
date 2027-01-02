@@ -14,6 +14,8 @@ import app.flickwallet.data.rpc.BroadcastResult
 import kotlin.coroutines.cancellation.CancellationException
 
 interface SendKeys {
+    fun watchOnly(): Boolean = false
+
     fun check()
 
     fun open(unlocked: AutoCloseable): WalletSecret
@@ -42,6 +44,7 @@ class SendPipeline<P : SendPlan>(
         if (reviewed.network != network) return SignOutcome.NothingSent(NothingSentReason.OTHER_NETWORK)
         session.changed(reviewed)?.let { return SignOutcome.NothingSent(it) }
         try {
+            if (keys.watchOnly()) return SignOutcome.NothingSent(NothingSentReason.WATCH_ONLY)
             withContext(io) { keys.check() }
         } catch (e: CancellationException) {
             throw e

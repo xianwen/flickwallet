@@ -96,6 +96,16 @@ object Icons {
 
     val AddressList = line("address-list", "M9 6 H20", "M9 12 H20", "M9 18 H20", "M4.5 6 H4.6", "M4.5 12 H4.6", "M4.5 18 H4.6")
 
+    val Book = line(
+        "book",
+        "M6 3.5 H17 A1.5 1.5 0 0 1 18.5 5 V20.5 H7.5 A2 2 0 0 1 5.5 18.5 V4 Z",
+        "M5.5 18.5 A2 2 0 0 1 7.5 16.5 H18.5",
+        "M13.9 8.6 A1.9 1.9 0 1 1 10.1 8.6 A1.9 1.9 0 1 1 13.9 8.6 Z",
+        "M8.8 13.6 C9.3 12.1 10.5 11.4 12 11.4 C13.5 11.4 14.7 12.1 15.2 13.6",
+    )
+
+    val Search = line("search", "M17.5 11 A6.5 6.5 0 1 1 4.5 11 A6.5 6.5 0 1 1 17.5 11 Z", "M16 16 L20.5 20.5")
+
     val External = line("external", "M17 13 V19 H5 V7 H11", "M14 4 H20 V10", "M19 5 L12 12")
     val Paste = line("paste", "M8 5 H6 V21 H18 V5 H16", "M9 3 H15 V7 H9 Z")
     val Share = line("share", "M12 3 L12 15", "M7 8 L12 3 L17 8", "M5 13 V20 H19 V13")

@@ -36,7 +36,7 @@ internal class KeyFill(
 
     @Volatile var afterNoAuthCheckForTest: (suspend () -> Unit)? = null
 
-    private val chains = ChainKind.entries
+    private val chains = app.flickwallet.core.NetworkOrder.supported(coreNetwork)
 
     suspend fun keyMissing(chain: ChainKind): Boolean = withContext(Dispatchers.IO) { accounts.groups.missingChainKey(chain).isNotEmpty() }
 

@@ -900,6 +900,27 @@ internal fun SetPinRoute(nav: Nav, model: AppModel, purpose: Route.SetPinPurpose
                 }
             },
         )
+        Route.SetPinPurpose.WATCH -> SetPinSteps(
+            onBack = { model.dropPendingPin(); nav.back() },
+            onDone = { pin ->
+                model.holdPin(pin)
+                val t = model.watchDraft.value
+                when (val r = if (t == null) AppModel.SaveResult.Cancelled else model.addWatchNow(t, model.walletNameDraft.value)) {
+                    AppModel.SaveResult.Ok -> {
+                        model.walletNameDraft.value = ""
+                        PinHaptics.confirm(view)
+                        nav.reset(Route.Home)
+                        model.watchDraft.value = null
+                        null
+                    }
+                    AppModel.SaveResult.Cancelled -> {
+                        nav.back()
+                        null
+                    }
+                    is AppModel.SaveResult.Failed -> r.message
+                }
+            },
+        )
         Route.SetPinPurpose.IMPORT -> SetPinSteps(
             onBack = { model.dropPendingPin(); nav.back() },
             onDone = { pin ->
@@ -1001,7 +1022,7 @@ internal fun RekeyScreen(nav: Nav, model: AppModel, activity: Activity) {
     val stranded by model.stranded.collectAsStateWithLifecycle()
     val notice by model.importNotice.collectAsStateWithLifecycle()
     PhraseEntry(
-        heading = wallet?.name?.let { stringResource(R.string.phrase_enter_named, it) } ?: PinText.PHRASE,
+        heading = wallet?.let { w -> stringResource(R.string.phrase_enter_named, model.shownName(w.id, w.name)) } ?: PinText.PHRASE,
         activity = activity,
         onBack = { model.consumeImportNotice(); nav.back() },
         onSubmit = { text -> model.submitRekey(nav, activity, text) },

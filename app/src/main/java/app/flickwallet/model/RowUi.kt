@@ -42,6 +42,7 @@ data class RowUi(
     val whoSaid: String = who,
     val address: String? = null,
     val searchAmount: String = amount,
+    val second: RowUi? = null,
 ) {
     enum class Tone { NORMAL, WARN, DANGER }
 
@@ -66,9 +67,9 @@ data class RowUi(
             val out = t.direction == Direction.OUT
             val own = t.counterparty?.let(nameOf)
             val who = if (own != null) "" else t.counterparty?.let(::shortAddress)
-            val address = t.counterparty.takeIf { own == null }
+            val address = t.counterparty
             val to = who?.let { AppText(R.string.row_to, it) } ?: ""
-            val value = Money.listWithUnit(t.amount, t.asset)
+            val value = Money.list(t.amount, t.asset) + Money.NBSP + t.asset.ticker
             val movedNothing = unsent != null || t.status == TxStatus.REJECTED
             val amount = if (Money.isLess(t.amount, t.asset) || (out && movedNothing)) value else (if (out) "−" else "+") + value
             val known = t.shownAt(info?.earliestMs)
@@ -102,11 +103,11 @@ data class RowUi(
                 t.counterparty == BtcLedger.DATA_OUTPUT -> AppText(R.string.row_data_output)
                 else -> t.counterparty?.let(::shortAddress)
             }
-            val value = Money.listWithUnit(t.amount, t.asset)
+            val value = Money.list(t.amount, t.asset) + Money.NBSP + t.asset.ticker
             val rejected = t.status == TxStatus.REJECTED
             val amount = if (out && rejected) value else (if (out) "−" else "+") + value
             val pending = t.status == TxStatus.SIGNED || t.status == TxStatus.PENDING || t.status == TxStatus.UNSEEN
-            val address = t.counterparty.takeIf { own == null && many == null && it != BtcLedger.DATA_OUTPUT }
+            val address = t.counterparty.takeIf { many == null && it != BtcLedger.DATA_OUTPUT }
             val p = RowParts.of(t, own, amount, usd, pending, now, who.orEmpty(), address)
             val since = p.since
             fun r(verb: String, whoLine: String, status: String? = null, tone: Tone = Tone.NORMAL, struck: Boolean = false, dir: Dir = Dir.OUT, time: String = p.clock) =
@@ -125,7 +126,7 @@ data class RowUi(
             val out = t.direction == Direction.OUT
             val own = t.counterparty?.let(nameOf)
             val who = if (own != null) "" else t.counterparty?.let(::shortAddress) ?: ""
-            val address = t.counterparty.takeIf { own == null }
+            val address = t.counterparty
             val value = Money.listWithUnit(t.amount, t.asset)
             val ended = t.status == TxStatus.REJECTED || t.status == TxStatus.EXPIRED
             val amount = if (Money.isLess(t.amount, t.asset) || (out && ended)) value else (if (out) "−" else "+") + value

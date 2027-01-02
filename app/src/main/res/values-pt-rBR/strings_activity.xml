@@ -27,9 +27,9 @@
     <string name="history_loading_now">Carregando histórico agora</string>
     <string name="history_next_try">Próxima tentativa %1$s</string>
     <string name="history_checked_back">Verificado até %1$s</string>
-    <string name="history_checked_block">Verificado até o bloco %1$s</string>
     <string name="history_starting">Iniciando</string>
     <string name="history_empty">Ainda sem atividade.</string>
+    <string name="history_stale">Não foi possível atualizar</string>
     <string name="home_pane">Início</string>
     <string name="home_found_one">Mais 1 conta encontrada</string>
     <string name="home_found_many">Mais %1$d contas encontradas</string>
@@ -78,6 +78,7 @@
     <string name="activity_clear_time">Limpar filtro de período</string>
     <string name="activity_network">Rede</string>
     <string name="activity_all_networks">Todas as redes</string>
+    <string name="asset_page_activities">Atividades</string>
     <string name="activity_clear_network">Limpar filtro de rede</string>
     <string name="activity_pending">Pendente</string>
     <string name="day_today">Hoje</string>

@@ -43,13 +43,13 @@ object WalletSheet {
         prices: Map<PricePair, PriceRow?>,
         net: EthNetwork,
         nowMs: Long,
-    ): List<SheetRow> = list.filter { it.address != null }.map { e ->
+    ): List<SheetRow> = list.filter { it.saved }.map { e ->
         val t = totals[e.id]
         val view = t?.takeIf { it.balances.isNotEmpty() }?.let { HomeFormat.build(AssetId.all(net), it.balances, prices, it.inFlight, net.showUsd, nowMs, usdSymbol = UsdText.symbol, words = AppFormatWords.current) }
         SheetRow(
             id = e.id,
-            name = e.name,
-            shortAddress = uiShortAddress(e.address!!),
+            name = GeneratedNames.of(e).name,
+            shortAddress = uiShortAddress(e.address ?: e.target?.value ?: e.btcAddress.orEmpty()),
             total = view?.total,
             pending = t?.let { pending(it) },
             active = e.id == activeId,
@@ -60,7 +60,7 @@ object WalletSheet {
     }
 
     fun order(list: List<WalletEntry>, keep: Long? = null, withHidden: Boolean = false): List<WalletEntry> {
-        val usable = list.filter { it.address != null && (withHidden || !it.hidden || it.id == keep) }
+        val usable = list.filter { it.saved && (withHidden || !it.hidden || it.id == keep) }
         val groupAt = HashMap<Long, Long>()
         list.forEach { e -> e.groupId?.let { g -> groupAt[g] = e.groupPosition ?: minOf(groupAt[g] ?: Long.MAX_VALUE, e.position) } }
         return usable.sortedWith(compareBy<WalletEntry>({ e -> e.groupId?.let { groupAt[it] } ?: e.position }, { it.groupId ?: -it.id }, { it.position }, { it.id }))
@@ -99,22 +99,24 @@ object WalletSheet {
     sealed interface Item {
         val key: String
 
-        data class Header(val groupId: Long, val name: String) : Item { override val key get() = "h$groupId" }
+        data class Header(val groupId: Long, val name: String, val watch: Boolean = false) : Item { override val key get() = "h$groupId" }
 
-        data class Account(val row: SheetRow, val walletName: String) : Item { override val key get() = "a${row.id}" }
+        data class Account(val row: SheetRow, val walletName: String, val shown: String = row.name) : Item { override val key get() = "a${row.id}" }
     }
 
     fun items(rows: List<SheetRow>, list: List<WalletEntry>, groups: List<WalletGroup>): List<Item> {
         val ordered = order(list)
         val rowOf = rows.associateBy { it.id }
-        val names = groups.associate { it.id to it.name }
+        val names = groups.associate { it.id to GeneratedNames.of(it).name }
         val headers = groups.size >= 2
+        val shownNames = AccountNames.Names(list, groups)
+        val entryOf = list.associateBy { it.id }
         val out = ArrayList<Item>()
         for (g in ordered.map { it.groupId }.distinct()) {
             val walletName = g?.let { names[it] } ?: ""
-            if (headers && g != null) out += Item.Header(g, walletName)
+            if (headers && g != null) out += Item.Header(g, walletName, watch = groups.any { it.id == g && it.watch })
             val shown = ordered.filter { it.groupId == g }.mapNotNull { rowOf[it.id] }
-            shown.forEach { r -> out += Item.Account(r, walletName) }
+            shown.forEach { r -> out += Item.Account(r, walletName, entryOf[r.id]?.let(shownNames::of) ?: r.name) }
         }
         return out
     }
@@ -136,7 +138,7 @@ object WalletSheet {
     fun editItems(rows: List<SheetRow>, list: List<WalletEntry>, groups: List<WalletGroup>, removable: Set<Long>): List<EditItem> {
         val ordered = order(list, withHidden = true)
         val rowOf = rows.associateBy { it.id }
-        val names = groups.associate { it.id to it.name }
+        val names = groups.associate { it.id to GeneratedNames.of(it).name }
         val out = ArrayList<EditItem>()
         for (g in ordered.map { it.groupId }.distinct()) {
             val members = ordered.filter { it.groupId == g }
@@ -154,7 +156,7 @@ object WalletSheet {
                 }
                 out += EditItem.Account(r, walletName, e.hidden, keysOk = !e.keyMismatch, action = action)
             }
-            if (g != null) out += EditItem.AddAccount(g, walletName)
+            if (g != null && members.none { it.watch }) out += EditItem.AddAccount(g, walletName)
         }
         return out
     }

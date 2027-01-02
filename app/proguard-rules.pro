@@ -9,3 +9,5 @@
 }
 
 -processkotlinnullchecks remove
+
+-keepclassmembers,allowobfuscation class kotlinx.coroutines.flow.FlowKt__ErrorsKt { static java.lang.Object catchImpl(kotlinx.coroutines.flow.Flow,kotlinx.coroutines.flow.FlowCollector,kotlin.coroutines.Continuation); }

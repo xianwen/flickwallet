@@ -106,7 +106,7 @@ private val QR_INK = Color(0xFF15191E)
 internal const val QR_QUIET = 4
 
 @Composable
-fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, rotates: Boolean = false, onClose: () -> Unit) {
+fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, rotates: Boolean = false, watch: String? = null, onClose: () -> Unit) {
     HeaderSheet(
         label = stringResource(R.string.receive_title, c.name),
         onClose = onClose,
@@ -114,10 +114,10 @@ fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, rotate
     ) {
         var qr by remember { mutableStateOf<QrCode?>(null) }
         LaunchedEffect(c.address) { qr = withContext(Dispatchers.Default) { FlickCore.qr(c.address) } }
-        if (rotates) {
+        if (rotates || watch != null) {
             Spacer(Modifier.height(4.dp))
             Txt(
-                stringResource(R.string.receive_btc_rotates), ROTATES_STYLE, colors.ink2,
+                watch ?: stringResource(R.string.receive_btc_rotates), ROTATES_STYLE, colors.ink2,
                 Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter).testTag(ReceiveTags.ROTATES), maxLines = 2,
             )
         }
@@ -126,6 +126,11 @@ fun ReceiveQrSheet(walletName: String, c: ChainAddress, testnet: String?, rotate
         Spacer(Modifier.height(24.dp))
         GroupedAddress(c.address, Modifier.padding(horizontal = Shapes.gutter).testTag(ReceiveTags.ADDRESS))
         Spacer(Modifier.height(28.dp))
+        if (c.chain == app.flickwallet.core.ChainKind.BNB) {
+            Txt(stringResource(R.string.bnb_receive_only), ROTATES_STYLE, colors.warn,
+                Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter))
+            Spacer(Modifier.height(16.dp))
+        }
         SheetActions(c)
     }
 }
@@ -169,13 +174,13 @@ private fun QrCard(qr: QrCode?, symbol: String) {
                     }
                 }
             }
-            Canvas(Modifier.size(200.dp)) {
+            Canvas(Modifier.size(200.dp).testTag("receive-qr-modules")) {
                 val mod = size.width / (qr.size + 2 * QR_QUIET)
                 val off = mod * QR_QUIET
                 withTransform({ translate(off, off); scale(mod, mod, androidx.compose.ui.geometry.Offset.Zero) }) { drawPath(path, QR_INK) }
             }
             Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                CoinIcon(symbol, size = 36.dp, ring = Color.White)
+                CoinIcon(symbol, size = 36.dp)
             }
         }
     }
@@ -230,7 +235,7 @@ private fun SheetActions(c: ChainAddress) {
         if (android.os.Build.VERSION.SDK_INT <= 32) view.announceForAccessibility(copiedText)
     }
     val share = {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, c.address)
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, if (c.chain == app.flickwallet.core.ChainKind.BNB || c.chain == app.flickwallet.core.ChainKind.ETH) "${c.name}\n${c.address}" else c.address)
         context.startActivity(Intent.createChooser(send, null).addFlags(if (context is android.app.Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     Layout(

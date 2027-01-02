@@ -1,0 +1,3 @@
+ALTER TABLE asset_pref ADD COLUMN shown TEXT;
+
+ALTER TABLE asset_pref ADD COLUMN hide_small INTEGER NOT NULL DEFAULT 0;

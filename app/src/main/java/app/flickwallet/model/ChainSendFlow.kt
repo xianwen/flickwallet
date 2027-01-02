@@ -37,6 +37,8 @@ interface OpenSend {
 
     val readFailed: Boolean
 
+    val checking: Boolean
+
     fun close()
 }
 
@@ -69,6 +71,24 @@ sealed class ChainSendFlow<P : SendPlan>(
 
     var phase by mutableStateOf<Phase?>(null)
         private set
+
+    private var checkRunning by mutableStateOf(false)
+    private var checkToken: Any? = null
+    override open val checking: Boolean get() = checkRunning
+
+    protected suspend fun <T> networkCheck(block: suspend () -> T): T {
+        val token = Any()
+        checkToken = token
+        checkRunning = true
+        try {
+            return block()
+        } finally {
+            if (checkToken === token) {
+                checkToken = null
+                checkRunning = false
+            }
+        }
+    }
 
     var sendError by mutableStateOf<String?>(null)
         private set
@@ -240,7 +260,7 @@ sealed class ChainSendFlow<P : SendPlan>(
 
         const val LOAD_RETRY_MS = 15_000L
 
-        internal fun start(model: AppModel, scope: CoroutineScope, e: WalletEntry, asset: AssetId): ChainSendFlow<*>? = when (asset.chain) {
+        internal fun start(model: AppModel, scope: CoroutineScope, e: WalletEntry, asset: AssetId): ChainSendFlow<*>? = if (e.watch) null else when (asset.chain) {
             ChainKind.BTC -> if (e.btcXpub == null) null else BtcSendFlow(model, scope, e).also { it.load() }
             ChainKind.TRON -> {
                 val from = model.tronAddresses.value[e.id]
@@ -248,7 +268,7 @@ sealed class ChainSendFlow<P : SendPlan>(
                 if (from == null || sync == null) null else TronSendFlow(model, scope, e, from, sync, asset).also { it.start() }
             }
             ChainKind.SOLANA -> model.solanaAddresses.value[e.id]?.let { SolanaSendFlow(model, scope, e, it, asset) }
-            ChainKind.ETH -> null
+            ChainKind.ETH, ChainKind.BNB -> null
         }
     }
 }
@@ -263,6 +283,7 @@ internal fun <P : SendPlan> AppModel.sendPipeline(
 ): SendPipeline<P> = SendPipeline(
     adapter = adapter,
     keys = object : SendKeys {
+        override fun watchOnly() = gate.watchOnly(walletId)
         override fun check() {
             if (gate.needsPhrase(walletId)) throw VaultException.KeyInvalidated(null)
         }

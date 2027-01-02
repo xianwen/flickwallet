@@ -24,8 +24,8 @@ Related: [secure design and cryptography](security-design.md) (design principles
   sync and notification events and the last crash, at most 1 MiB of lines plus 32,000 characters
   of crash text ([Diag.kt](../../data/src/main/java/app/flickwallet/data/diag/Diag.kt),
   [Diagnostics.kt](../../app/src/main/java/app/flickwallet/diag/Diagnostics.kt)). The app never
-  sends it. Export logs in Settings copies it to Downloads/flick-wallet-log.txt, where it stays
-  until deleted, and opens the share sheet. Lines name wallets by number, shorten transaction
+  sends it. Settings → Advanced → Debug displays a selectable snapshot. Export logs writes that
+  snapshot only to a document the user chooses in Android’s save dialog. Lines name wallets by number, shorten transaction
   hashes to their first 6 and last 4 characters and name an error by its exception class only,
   never its message. No call writes a key, phrase, PIN, address or amount. The last crash is the
   exception's full stack trace, messages included. Each line also passes a pattern filter before it is written. The filter removes the
@@ -282,7 +282,7 @@ Electrum plain TCP follows the same private-address rule
 | Swapped or poisoned recipient address | Review shows the full recipient address. It warns, and needs a second tap, when an address has the same first 4 and last 4 characters as one of your own addresses, or as an address the sending account sent to before, but a different middle ([ReviewLookAlike.kt](../../app/src/main/java/app/flickwallet/screens/ReviewLookAlike.kt)). |
 | A malicious or faulty public server | Transactions are built and signed locally. A server can hide or misreport balances and history, or refuse to broadcast. It cannot sign or change a signed transaction. |
 | Network eavesdropping | Built-in servers use TLS with the system trust store. Plain HTTP only to private or loopback addresses. |
-| Leaking secrets through logs | Release builds strip `android.util.Log` calls; the Rust core does not log. The on-device diagnostic log's lines get no keys, phrases, PINs, addresses or amounts from the code, and its last crash keeps exception messages. A pattern filter removes text shaped like those from both before anything is written; it cannot catch a short number without a label. The log leaves the phone only through Export logs, and the exported copy stays in Downloads until deleted ([Overview](#overview)). |
+| Leaking secrets through logs | Release builds strip `android.util.Log` calls; the Rust core does not log. The on-device diagnostic log's lines get no keys, phrases, PINs, addresses or amounts from the code, and its last crash keeps exception messages. A pattern filter removes text shaped like those from both before anything is written; it cannot catch a short number without a label. The user can copy selected text or save the snapshot to a chosen document ([Overview](#overview)). |
 
 ### What Flick does not defend against
 

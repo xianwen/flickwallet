@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.flickwallet.R
 import app.flickwallet.model.AppModel
+import app.flickwallet.ui.LinkButton
 import app.flickwallet.model.DebugEndpoints
 import app.flickwallet.model.PhraseCheck
 import app.flickwallet.model.PhraseMask
@@ -77,6 +78,13 @@ fun WelcomeScreen(nav: Nav, model: AppModel, activity: Activity) {
             }, Modifier.fillMaxWidth())
             Gap(12.dp)
             SecondaryButton(stringResource(R.string.welcome_import_existing), { if (skipPin()) nav.openImport() else nav.push(Route.SetPin(Route.SetPinPurpose.IMPORT)) }, Modifier.fillMaxWidth())
+            Gap(8.dp)
+            LinkButton(stringResource(R.string.watch_only_wallet), {
+                if (nav.top == Route.Welcome) {
+                    model.watchDraft.value = null
+                    nav.push(Route.AddWatch(first = true))
+                }
+            }, modifier = Modifier.fillMaxWidth().testTag(app.flickwallet.screens.WatchTags.WELCOME))
         },
     ) {
         Spacer(Modifier.weight(1f))

@@ -11,7 +11,7 @@ data class ChainFacts(
     val history: HistoryRead = HistoryRead.LOADING,
 )
 
-enum class HistoryRead { READ, LOADING, FAILED }
+enum class HistoryRead { READ, LOADING, FAILED, PARTIAL }
 
 enum class Net { OK, UNKNOWN, FAILED }
 

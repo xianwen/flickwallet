@@ -72,6 +72,7 @@ object SendText {
         NothingSentReason.EXPIRED -> CHANGED
         NothingSentReason.OTHER_NETWORK -> OTHER_NETWORK
         NothingSentReason.FAILED -> error?.let(::failure)
+        NothingSentReason.WATCH_ONLY -> AppText(R.string.watch_only_no_send)
         NothingSentReason.CANCELLED,
         NothingSentReason.KEY_INVALIDATED -> null
     }
@@ -91,15 +92,15 @@ object SendText {
             ?: AppText(R.string.unsent_signing_failed)
     }
 
-    fun noEthForFee(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String = { it }, feeUsd: BigDecimal? = null): String =
-        feeAndHave(feeWei, ethHaveWei, say, feeUsd)
+    fun noEthForFee(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String = { it }, feeUsd: BigDecimal? = null, native: AssetId = AssetId.ETH): String =
+        feeAndHave(feeWei, ethHaveWei, say, feeUsd, native)
 
     fun feeUsdSuffix(v: BigDecimal?): String = v?.takeIf { it.signum() > 0 }?.let { " (${feeUsd(it)})" }.orEmpty()
 
-    fun highFee(feeWei: BigInteger, feeUsd: BigDecimal?): String = AppText(R.string.fee_high, FeeTiers.eth6(feeWei), feeUsdSuffix(feeUsd))
+    fun highFee(feeWei: BigInteger, feeUsd: BigDecimal?, native: AssetId = AssetId.ETH): String = AppText(R.string.fee_high, FeeTiers.evm6(feeWei, native), feeUsdSuffix(feeUsd))
 
     fun feeLine(feeWei: BigInteger, asset: AssetId, feeUsd: BigDecimal?, priceFrom: String?): String {
-        val eth = FeeTiers.eth6(feeWei)
+        val eth = FeeTiers.evm6(feeWei, if (asset.chain == AssetId.BNB.chain) AssetId.BNB else AssetId.ETH)
         val native = AppText(if (feeWei.signum() > 0 && feeWei < FeeTiers.ETH6_FLOOR) R.string.fee_exact else R.string.fee_about, eth)
         if (feeUsd == null || feeUsd.signum() <= 0) return native
         val usd = if (isUnderCent(feeUsd)) AppText(R.string.fee_under_cent) else feeUsd(feeUsd)
@@ -114,10 +115,11 @@ object SendText {
 
     private fun isUnderCent(v: BigDecimal): Boolean = v.signum() > 0 && v.setScale(2, RoundingMode.HALF_UP).signum() == 0
 
-    private fun feeAndHave(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String, feeUsd: BigDecimal?): String {
-        val fee = say(FeeTiers.eth6(feeWei)) + feeUsdSuffix(feeUsd)
-        val have = say(Money.ethHave(ethHaveWei))
+    private fun feeAndHave(feeWei: BigInteger, ethHaveWei: BigInteger, say: (String) -> String, feeUsd: BigDecimal?, native: AssetId): String {
+        val fee = say(FeeTiers.evm6(feeWei, native)) + feeUsdSuffix(feeUsd)
+        val have = say(Money.amountWithUnit(ethHaveWei, native))
         val under = feeWei.signum() > 0 && feeWei < FeeTiers.ETH6_FLOOR
+        if (native == AssetId.BNB) return AppText(if (under) R.string.fee_no_bnb else R.string.fee_no_bnb_about, fee, have)
         return AppText(if (under) R.string.fee_no_eth else R.string.fee_no_eth_about, fee, have)
     }
 

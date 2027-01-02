@@ -187,11 +187,14 @@ fun AccountsSheet(model: AppModel, onClose: () -> Unit, onSwitch: (Long) -> Unit
         ) {
             items(items, key = { it.key }) { item ->
                 when (item) {
-                    is WalletSheet.Item.Header -> Txt(
-                        item.name, T.group, colors.ink2,
+                    is WalletSheet.Item.Header -> Row(
                         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)
                             .semantics(mergeDescendants = true) { heading() },
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Txt(item.name, T.group, colors.ink2, Modifier.weight(1f, fill = false))
+                        if (item.watch) { Spacer(Modifier.width(8.dp)); WatchPill() }
+                    }
                     is WalletSheet.Item.Account -> AccountRow(item) { onSwitch(item.row.id) }
                 }
             }
@@ -219,7 +222,7 @@ internal suspend fun revealAtFoot(state: androidx.compose.foundation.lazy.LazyLi
 
 @Composable
 private fun AccountRow(item: WalletSheet.Item.Account, onClick: () -> Unit) {
-    val r = item.row
+    val r = item.row.copy(name = item.shown)
     val big = LocalConfiguration.current.fontScale >= 1.5f
     val checkTop = with(LocalDensity.current) { (T.body.lineHeight.toDp() + T.meta.lineHeight.toDp() - 24.dp) / 2 }.coerceAtLeast(0.dp)
     Row(
@@ -393,7 +396,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                             item,
                             eth = e?.address,
                             btc = btcReceive?.get(item.row.id),
-                            tron = tron[item.row.id], sol = solana[item.row.id],
+                            tron = tron[item.row.id], sol = solana[item.row.id], bnb = model.coreNetwork == app.flickwallet.core.Network.MAINNET,
                             bring = added == item.row.id,
                             editing = target == t,
                             rename = rename,
@@ -423,7 +426,7 @@ fun EditAccountsScreen(nav: Nav, model: AppModel, activity: Activity?) {
                                 if (r == AppModel.AccountAdd.NeedsAuth && activity != null) r = model.addAccountWithAuth(activity, item.groupId, activate = false, subtitle = item.walletName)
                                 if (r is AppModel.AccountAdd.Added) {
                                     added = r.id
-                                    val name = model.walletList.value.firstOrNull { it.id == r.id }?.name
+                                    val name = model.walletList.value.firstOrNull { it.id == r.id }?.let { app.flickwallet.model.GeneratedNames.of(it).name }
                                     if (name != null) view.announceForAccessibility(AppText(R.string.accounts_added_said, name))
                                 }
                             } finally {
@@ -475,7 +478,7 @@ private fun EditRow(
     item: WalletSheet.EditItem.Account,
     eth: String?,
     btc: String?,
-    tron: String?, sol: String?,
+    tron: String?, sol: String?, bnb: Boolean,
     bring: Boolean,
     editing: Boolean,
     rename: RenameState,
@@ -519,7 +522,7 @@ private fun EditRow(
                     if (addresses) {
                         Box(Modifier.onSizeChanged { addressH = it.height }) {
                             Txt(r.shortAddress.replace("…", "…\u200B"), T.uiRegular, colors.ink2)
-                            if (open) AddressesPopover(mapOf(ChainKind.ETH to eth, ChainKind.BTC to btc, ChainKind.TRON to tron, ChainKind.SOLANA to sol), addressH) { open = false }
+                            if (open) AddressesPopover(mapOf(ChainKind.ETH to eth, ChainKind.BTC to btc, ChainKind.TRON to tron, ChainKind.SOLANA to sol, ChainKind.BNB to eth.takeIf { bnb }), addressH) { open = false }
                         }
                     }
                     r.pending?.let { Txt(it, T.uiRegular, colors.warn, speak = false) }
@@ -653,6 +656,16 @@ private fun PlainPair(onCancel: () -> Unit, onHide: () -> Unit, name: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SecondaryButton(AppText(R.string.action_cancel), onCancel, Modifier.weight(1f))
         Box(Modifier.weight(1f).semantics { contentDescription = AppText(R.string.accounts_hide_named, name) }) { SecondaryButton(AppText(R.string.accounts_hide), onHide, Modifier.fillMaxWidth()) }
+    }
+}
+
+@Composable
+fun WatchOnlyScreen(nav: Nav, title: String, line: String) {
+    Screen(pane = title, title = title, onBack = { nav.back() }) {
+        Section {
+            Gap(8.dp)
+            Txt(line, T.body, colors.ink2)
+        }
     }
 }
 

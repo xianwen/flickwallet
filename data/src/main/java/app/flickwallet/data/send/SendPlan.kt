@@ -64,6 +64,8 @@ enum class NothingSentReason {
     EXPIRED,
 
     FAILED,
+
+    WATCH_ONLY,
 }
 
 sealed interface SignOutcome<out P : SendPlan> {

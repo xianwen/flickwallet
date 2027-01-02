@@ -2,7 +2,7 @@ package app.flickwallet.data.sync
 
 import app.flickwallet.core.CoreFailure
 import app.flickwallet.data.eth.EthParse
-import app.flickwallet.data.eth.EthReads
+import app.flickwallet.data.eth.EvmSendReads
 import app.flickwallet.data.eth.Receipt
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.model.Hex
@@ -19,7 +19,7 @@ import app.flickwallet.data.store.WalletRepository
 
 import app.flickwallet.core.FlickCore
 internal class PendingCheck(
-    private val reads: EthReads,
+    private val reads: EvmSendReads,
     private val lane: RpcLane,
     private val repo: WalletRepository,
     private val account: String,
@@ -87,7 +87,7 @@ internal class PendingCheck(
         }
         val before = DropRules.Streak(tx.unknownChecks, tx.unknownMs, tx.unknownAt)
         if (DropRules.dropNow(before, verdict, inFlight.any { (it.nonce ?: -1) > nonce }, now, policy) &&
-            repo.markDropped(tx.hash, now, before.checks, before.ms)
+            repo.markDropped(tx.hash, now, before.checks, before.ms, reads.net.native.chain)
         ) {
             return
         }
@@ -145,6 +145,6 @@ internal class PendingCheck(
                 }
             }
         }
-        DropRules.deadHorizon(finalNonce, open)?.let { repo.raiseDeadHorizon(it) }
+        DropRules.deadHorizon(finalNonce, open)?.let { repo.raiseDeadHorizon(it, reads.net.native.chain) }
     }
 }

@@ -35,7 +35,7 @@ internal class AccountPool(
         val e = try {
             accounts.groups.addFromPool(groupId, id, System.currentTimeMillis())
         } catch (_: android.database.sqlite.SQLiteConstraintException) {
-            return@withContext AppModel.AccountAdd.Duplicate(accounts._walletList.value.firstOrNull { it.groupId == groupId }?.name ?: "")
+            return@withContext AppModel.AccountAdd.Duplicate(accounts._walletList.value.firstOrNull { it.groupId == groupId }?.let { GeneratedNames.of(it).name } ?: "")
         } catch (e: android.database.SQLException) {
             android.util.Log.w("FlickAccounts", "add account: not stored (${e.javaClass.simpleName})")
             return@withContext AppModel.AccountAdd.Failed(AppText(R.string.account_add_failed))
@@ -46,7 +46,7 @@ internal class AccountPool(
     suspend fun restoreAccount(r: AppModel.RemovedAccount): AppModel.AccountAdd = withContext(Dispatchers.IO) {
         val id = accounts.newWalletId()
         val e = try {
-            accounts.groups.addFromPool(r.groupId, id, System.currentTimeMillis(), name = r.name, index = r.index, position = r.position, nameN = r.nameN)
+            accounts.groups.addFromPool(r.groupId, id, System.currentTimeMillis(), name = r.name, index = r.index, position = r.position, nameN = r.nameN, nameAuto = r.nameAuto)
         } catch (_: android.database.sqlite.SQLiteConstraintException) {
             null
         } catch (e: android.database.SQLException) {

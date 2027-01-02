@@ -8,16 +8,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,35 +35,58 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.BasicText
 import app.flickwallet.R
+import app.flickwallet.model.SendPick
 import app.flickwallet.core.AddressBookCore
 import app.flickwallet.core.ChainKind
+import app.flickwallet.core.Network
 import app.flickwallet.data.store.AddressBook
 import app.flickwallet.data.store.BookEntry
 import app.flickwallet.data.store.TxRow
+import app.flickwallet.model.AddressBookModel
 import app.flickwallet.model.AppModel
 import app.flickwallet.model.DetailRows
+import app.flickwallet.ui.CoinIcon
 import app.flickwallet.ui.FlickTextField
 import app.flickwallet.ui.Gap
+import app.flickwallet.ui.Icon
+import app.flickwallet.ui.IconButton
+import app.flickwallet.ui.Icons
 import app.flickwallet.ui.ModalWindow
 import app.flickwallet.ui.PrimaryButton
-import app.flickwallet.ui.SecondaryButton
 import app.flickwallet.ui.T
 import app.flickwallet.ui.Txt
 import app.flickwallet.ui.address
@@ -76,42 +104,73 @@ object BookTags {
     const val SAVE_DIFFERENT = "book-editor-save-different"
     const val SAVE_FROM_SENT = "book-save-from-sent"
     const val PICKED = "book-picked"
+    const val PICKED_CHANGE = "book-picked-change"
     const val PASTE = "book-editor-paste"
+    const val CLEAR = "book-editor-clear"
+    const val LOOKALIKE = "book-lookalike"
+    const val EMPTY = "book-empty"
     fun row(id: Long) = "book-row-$id"
 }
 
+internal fun chainSymbol(chain: ChainKind): String = when (chain) {
+    ChainKind.BNB -> "BNB"
+    ChainKind.ETH -> "ETH"
+    ChainKind.BTC -> "BTC"
+    ChainKind.TRON -> "TRX"
+    ChainKind.SOLANA -> "SOL"
+}
+
 @Composable
-internal fun BookLink(onClick: () -> Unit) {
-    val label = stringResource(R.string.book_open)
-    Box(
-        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onClick).testTag(BookTags.OPEN).padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) { Txt(label, T.ui.copy(fontWeight = FontWeight.SemiBold), colors.accentText) }
+internal fun BookNetworkLine(chain: ChainKind, network: Network, modifier: Modifier = Modifier) {
+    val mark = 16.dp * LocalDensity.current.fontScale
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        CoinIcon(chainSymbol(chain), size = mark)
+        Spacer(Modifier.width(8.dp))
+        Txt(DetailRows.network(chain, network), T.meta, colors.ink2)
+    }
+}
+
+@Composable
+internal fun BookEntryRow(onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick)
+            .testTag(BookTags.OPEN).padding(start = 16.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Book, colors.accentText, 22.dp)
+        Spacer(Modifier.width(14.dp))
+        Txt(stringResource(R.string.book_open), T.ui, colors.ink, Modifier.weight(1f))
+        Icon(Icons.Chevron, colors.ink3, 20.dp)
+    }
 }
 
 @Composable
 internal fun BookPickedCard(entry: BookEntry, onChange: () -> Unit, onClear: () -> Unit) {
-    val network = DetailRows.network(entry.chain, entry.network)
+    val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.field)
-            .border(1.dp, colors.handle, RoundedCornerShape(14.dp)).testTag(BookTags.PICKED)
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().clip(shape).background(colors.field)
+            .border(1.dp, colors.handle, shape).testTag(BookTags.PICKED),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(entry.name, T.body.copy(fontWeight = FontWeight.SemiBold), colors.ink, Modifier.weight(1f).semantics { heading() })
-            val changeLabel = stringResource(R.string.book_change_spoken)
-            Box(
-                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button, onClick = onChange).semantics { contentDescription = changeLabel }.padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) { Txt(stringResource(R.string.book_picked_change), T.ui.copy(fontWeight = FontWeight.SemiBold), colors.accentText, speak = false) }
-            app.flickwallet.ui.IconButton(app.flickwallet.ui.Icons.Close, stringResource(R.string.send_clear_recipient), onClear)
+            IconButton(Icons.Close, stringResource(R.string.send_clear_recipient), onClear)
         }
-        Column(Modifier.padding(end = 12.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
             Txt(evenLines(entry.address), T.uiRegular.address(), colors.ink)
-            Gap(4.dp)
-            Txt(network, T.meta, colors.ink2)
+            Gap(8.dp)
+            BookNetworkLine(entry.chain, entry.network)
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(colors.handle))
+        val changeLabel = stringResource(R.string.book_change_spoken)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .clickable(role = Role.Button, onClick = onChange)
+                .semantics { contentDescription = changeLabel }
+                .testTag(BookTags.PICKED_CHANGE).padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Txt(stringResource(R.string.book_picked_change), T.ui.copy(fontWeight = FontWeight.SemiBold), colors.accentText, Modifier.weight(1f), speak = false)
+            Icon(Icons.Chevron, colors.ink3, 20.dp)
         }
     }
 }
@@ -122,8 +181,31 @@ internal fun evenLines(address: String): String {
     return address.substring(0, half) + "\n" + address.substring(half)
 }
 
+internal object EvenLinesInput : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val n = text.length
+        if (n <= 24) return TransformedText(text, OffsetMapping.Identity)
+        val half = (n + 1) / 2
+        val out = buildAnnotatedString {
+            append(text.subSequence(0, half))
+            append("\n")
+            append(text.subSequence(half, n))
+        }
+        return TransformedText(out, object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = if (offset < half) offset else offset + 1
+            override fun transformedToOriginal(offset: Int) = if (offset <= half) offset else offset - 1
+        })
+    }
+}
+
 @Composable
-internal fun AddressBookWindow(model: AppModel, chain: ChainKind, onPick: (BookEntry) -> Unit, onClose: () -> Unit) {
+internal fun AddressBookWindow(
+    model: AppModel,
+    chain: ChainKind,
+    onPick: (BookEntry) -> Unit,
+    onClose: () -> Unit,
+    onScan: ((onAddress: (String) -> Unit) -> Unit)? = null,
+) {
     val book = model.addressBook
     val title = stringResource(R.string.book_title)
     val chainAddress = remember(chain) { book.chainAddress(chain) }
@@ -132,32 +214,49 @@ internal fun AddressBookWindow(model: AppModel, chain: ChainKind, onPick: (BookE
     var query by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     if (adding) {
-        BookEditorWindow(model, BookEditorMode.Manual(chain), onDone = { adding = false }, onClose = { adding = false })
+        BookEditorWindow(model, BookEditorMode.Manual(chain), onDone = { adding = false }, onClose = { adding = false }, onScan = onScan)
         return
     }
     ModalWindow(onDismiss = onClose) {
         Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding().imePadding().testTag(BookTags.WINDOW).semantics { paneTitle = title }) {
             WindowBar(title, onClose, stringResource(R.string.book_close_spoken))
             Column(Modifier.padding(horizontal = 20.dp)) {
-                Txt(stringResource(R.string.book_network, DetailRows.network(chain, book.network)), T.uiRegular, colors.ink2)
-                Gap(12.dp)
+                BookNetworkLine(chain, book.network)
+                Gap(16.dp)
                 if (entries.isNotEmpty()) {
-                    BoxField(query, { query = it }, stringResource(R.string.book_search), stringResource(R.string.book_search), Modifier.testTag(BookTags.SEARCH), address = false)
+                    SearchField(query, { query = it }, Modifier.testTag(BookTags.SEARCH))
                     Gap(12.dp)
                 }
             }
             val q = query.trim()
             val shown = if (q.isEmpty()) entries else entries.filter { it.name.contains(q, ignoreCase = true) || it.address.contains(q, ignoreCase = true) }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-                if (entries.isEmpty()) {
-                    Gap(24.dp)
-                    Txt(stringResource(R.string.book_empty), T.body, colors.ink)
-                } else if (shown.isEmpty()) {
-                    Gap(24.dp)
-                    Txt(stringResource(R.string.book_no_match), T.body, colors.ink2)
+            if (entries.isEmpty()) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).testTag(BookTags.EMPTY),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(Modifier.size(72.dp).clip(CircleShape).background(colors.sunk), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Book, colors.ink3, 30.dp)
+                    }
+                    Gap(16.dp)
+                    Txt(stringResource(R.string.book_empty), T.body.copy(textAlign = TextAlign.Center), colors.ink2)
                 }
-                for (e in shown) { BookRow(e) { if (e.selectable) onPick(e) }; Gap(12.dp) }
-                Gap(16.dp)
+            } else {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+                    if (shown.isEmpty()) {
+                        Gap(24.dp)
+                        Txt(stringResource(R.string.book_no_match), T.body, colors.ink2)
+                    } else {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.sunk)) {
+                            shown.forEachIndexed { i, e ->
+                                if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(colors.line))
+                                BookRow(e) { if (e.selectable) onPick(e) }
+                            }
+                        }
+                    }
+                    Gap(16.dp)
+                }
             }
             Column(Modifier.padding(20.dp)) {
                 PrimaryButton(stringResource(R.string.book_add), { adding = true }, Modifier.fillMaxWidth().testTag(BookTags.ADD), round = true)
@@ -169,42 +268,70 @@ internal fun AddressBookWindow(model: AppModel, chain: ChainKind, onPick: (BookE
 @Composable
 private fun WindowBar(title: String, onClose: () -> Unit, closeLabel: String = stringResource(R.string.book_cancel)) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        app.flickwallet.ui.IconButton(app.flickwallet.ui.Icons.Close, closeLabel, onClose)
+        IconButton(Icons.Close, closeLabel, onClose)
         Txt(title, T.title, colors.ink, Modifier.padding(start = 8.dp).semantics { heading() })
     }
 }
 
 @Composable
-private fun BookRow(e: BookEntry, onTap: () -> Unit) {
+private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier) {
+    val label = stringResource(R.string.book_search)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.sunk)
-            .clickable(enabled = e.selectable, role = Role.Button, onClick = onTap)
-            .testTag(BookTags.row(e.id)).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(999.dp)).background(colors.sunk).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Txt(e.name, T.body.copy(fontWeight = FontWeight.SemiBold), if (e.selectable) colors.ink else colors.ink3)
-            Gap(6.dp)
-            Txt(evenLines(e.address), T.uiRegular.address(), if (e.selectable) colors.ink else colors.ink3)
-            if (!e.selectable) {
-                Gap(6.dp)
-                Txt(stringResource(R.string.book_suspended), T.meta, colors.warn)
-            } else if (e.source == BookEntry.Source.PAYMENT) {
-                Gap(6.dp)
-                Txt(stringResource(R.string.book_saved_from_payment), T.meta, colors.ink2)
-            }
+        Icon(Icons.Search, colors.ink3, 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            FlickTextField(
+                value, onChange,
+                Modifier.fillMaxWidth().semantics { contentDescription = label },
+                textStyle = T.body.copy(color = colors.ink),
+                singleLine = true,
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) Txt(label, T.body, colors.ink3, maxLines = 1, speak = false)
+                        inner()
+                    }
+                },
+            )
         }
-        if (e.selectable) app.flickwallet.ui.Icon(app.flickwallet.ui.Icons.Chevron, colors.ink3, 20.dp, Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
+private fun BookRow(e: BookEntry, onTap: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clickable(enabled = e.selectable, role = Role.Button, onClick = onTap)
+            .testTag(BookTags.row(e.id)).padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Txt(e.name, T.body.copy(fontWeight = FontWeight.SemiBold), if (e.selectable) colors.ink else colors.ink3)
+        Gap(4.dp)
+        Txt(evenLines(e.address), T.uiRegular.address(), if (e.selectable) colors.ink2 else colors.ink3)
+        if (!e.selectable) {
+            Gap(6.dp)
+            Txt(stringResource(R.string.book_suspended), T.meta, colors.warn)
+        } else if (e.source == BookEntry.Source.PAYMENT) {
+            Gap(6.dp)
+            Txt(stringResource(R.string.book_saved_from_payment), T.meta, colors.ink2)
+        }
     }
 }
 
 sealed interface BookEditorMode {
     data class Manual(val chain: ChainKind) : BookEditorMode
-    data class FromPayment(val row: TxRow, val address: String, val chainAddress: String?) : BookEditorMode
+    data class FromPayment(val row: TxRow, val address: String, val owner: AddressBookModel.Account) : BookEditorMode
 }
 
 @Composable
-internal fun BookEditorWindow(model: AppModel, mode: BookEditorMode, onDone: (BookEntry?) -> Unit, onClose: () -> Unit) {
+internal fun BookEditorWindow(
+    model: AppModel,
+    mode: BookEditorMode,
+    onDone: (BookEntry?) -> Unit,
+    onClose: () -> Unit,
+    onScan: ((onAddress: (String) -> Unit) -> Unit)? = null,
+) {
     val book = model.addressBook
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -230,6 +357,9 @@ internal fun BookEditorWindow(model: AppModel, mode: BookEditorMode, onDone: (Bo
     val resources = LocalResources.current
     val existingText = { n: String -> resources.getString(R.string.book_existing, n) }
     val paymentGone = stringResource(R.string.book_payment_gone)
+    val setAddress = { a: String -> address = a; addressError = null; lookAlike = null; note = null }
+    val nameFocus = remember { FocusRequester() }
+    val filled = { a: String -> setAddress(a); if (a.isNotEmpty()) runCatching { nameFocus.requestFocus() } }
 
     fun save(different: Boolean) {
         if (saving) return
@@ -237,7 +367,7 @@ internal fun BookEditorWindow(model: AppModel, mode: BookEditorMode, onDone: (Bo
         scope.launch {
             val r = when (mode) {
                 is BookEditorMode.Manual -> book.saveManual(chain, address, name, different)
-                is BookEditorMode.FromPayment -> book.saveFromPayment(mode.row, mode.chainAddress, mode.address, name, different)
+                is BookEditorMode.FromPayment -> book.saveFromPayment(mode.row, mode.owner, mode.address, name, different)
             }
             saving = false
             addressError = null
@@ -263,52 +393,78 @@ internal fun BookEditorWindow(model: AppModel, mode: BookEditorMode, onDone: (Bo
         Column(Modifier.fillMaxSize().background(colors.page).safeDrawingPadding().imePadding().semantics { paneTitle = title }) {
             WindowBar(title, onClose)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-                Txt(stringResource(R.string.book_network, network), T.uiRegular, colors.ink2)
+                BookNetworkLine(chain, book.network)
                 Gap(16.dp)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Txt(stringResource(R.string.book_address), T.uiRegular, colors.ink2, Modifier.weight(1f))
-                    if (!fromPayment && address.isEmpty()) {
-                        Box(
-                            Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) {
-                                val text = ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
-                                address = text.trim(); addressError = null; lookAlike = null; note = null
-                            }.testTag(BookTags.PASTE),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) { Txt(stringResource(R.string.action_paste), T.ui.copy(fontWeight = FontWeight.SemiBold), colors.accentText) }
+                val l = lookAlike
+                if (l == null) {
+                    Column(if (fromPayment) Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.sunk) else Modifier.fillMaxWidth()) {
+                        Column(if (fromPayment) Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp) else Modifier) {
+                            Txt(stringResource(R.string.book_address), T.meta, colors.ink2)
+                            if (fromPayment) {
+                                Gap(4.dp)
+                                Txt(evenLines(address), T.uiRegular.address(), colors.ink, Modifier.padding(end = 8.dp).testTag(BookTags.ADDRESS))
+                            } else {
+                                Gap(8.dp)
+                                var focused by remember { mutableStateOf(false) }
+                                AddressEntry(
+                                    address, setAddress, stringResource(R.string.book_address), SendPick.placeholder(null, chain),
+                                    clearLabel = stringResource(R.string.send_clear_recipient),
+                                    modifier = Modifier.sendBox(focused, addressError != null, colors),
+                                    inputModifier = Modifier.testTag(BookTags.ADDRESS),
+                                    pasteModifier = Modifier.testTag(BookTags.PASTE),
+                                    clearModifier = Modifier.testTag(BookTags.CLEAR),
+                                    errorText = addressError,
+                                    onFocus = { focused = it },
+                                    onPaste = {
+                                        val text = ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
+                                        filled(text.trim())
+                                    },
+                                    onScan = onScan?.let { scan -> { scan { scanned -> filled(scanned.trim()) } } },
+                                )
+                            }
+                        }
+                        if (fromPayment) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(colors.line))
+                        else Gap(20.dp)
+                        Column(if (fromPayment) Modifier.padding(horizontal = 16.dp, vertical = 12.dp) else Modifier) {
+                            var nameFocused by remember { mutableStateOf(false) }
+                            Txt(stringResource(R.string.book_name), T.meta, colors.ink2)
+                            if (!fromPayment) Gap(8.dp)
+                            val nameBox = if (fromPayment) Modifier else Modifier.sendBox(nameFocused, nameError != null, colors)
+                                .padding(horizontal = 16.dp, vertical = 6.dp).onFocusChanged { nameFocused = it.isFocused }
+                            NameInput(name, { name = it; nameError = null; note = null }, stringResource(R.string.book_name_hint), stringResource(R.string.book_name), nameBox.focusRequester(nameFocus))
+                        }
                     }
-                }
-                if (fromPayment) {
-                    Txt(address, T.body.address(), colors.ink, Modifier.testTag(BookTags.ADDRESS))
+                    addressError?.let { ErrorLine(it) }
+                    nameError?.let { ErrorLine(it) }
+                    Gap(16.dp)
+                    Cue(stringResource(R.string.book_check_hint))
+                    note?.let { Gap(12.dp); Txt(it, T.uiRegular, colors.warn) }
                 } else {
-                    BoxField(address, { address = it; addressError = null; lookAlike = null; note = null }, stringResource(R.string.book_address), stringResource(R.string.book_address), Modifier.testTag(BookTags.ADDRESS), address = true)
-                }
-                addressError?.let { ErrorLine(it) }
-                Gap(16.dp)
-                Txt(stringResource(R.string.book_name), T.uiRegular, colors.ink2)
-                Gap(8.dp)
-                BoxField(name, { name = it; nameError = null; note = null }, stringResource(R.string.book_name_hint), stringResource(R.string.book_name), Modifier.testTag(BookTags.NAME), address = false)
-                nameError?.let { ErrorLine(it) }
-                if (lookAlike == null) {
+                    val candidate = (AddressBookCore.checkAddress(chain, book.network, address) as? AddressBookCore.Address.Valid)?.identity ?: address
+                    LookAlikeComparison(candidate, name.trim(), l.entry, l.differing)
                     Gap(16.dp)
-                    Txt(stringResource(R.string.book_check_hint), T.uiRegular, colors.ink2)
-                    Gap(8.dp)
-                    Txt(stringResource(if (fromPayment) R.string.book_payment_identity else R.string.book_label_not_proof), T.meta, colors.ink2)
-                }
-                note?.let { Gap(12.dp); Txt(it, T.uiRegular, colors.warn) }
-                lookAlike?.let { l ->
+                    Cue(stringResource(R.string.book_lookalike_cue))
                     Gap(16.dp)
-                    val candidate = if (fromPayment) address else (AddressBookCore.checkAddress(chain, book.network, address) as? AddressBookCore.Address.Valid)?.display ?: address
-                    LookAlikeComparison(candidate, l.entry, l.differing)
+                    Box(
+                        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !saving, role = Role.Button) { save(true) }
+                            .testTag(BookTags.SAVE_DIFFERENT),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicText(stringResource(R.string.book_save_different), style = T.ui.copy(color = colors.ink, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline))
+                    }
                 }
                 Gap(16.dp)
             }
             Column(Modifier.padding(20.dp)) {
                 if (lookAlike != null) {
-                    SecondaryButton(stringResource(R.string.book_save_different), { save(true) }, Modifier.fillMaxWidth().testTag(BookTags.SAVE_DIFFERENT), enabled = !saving)
-                    Gap(8.dp)
-                    PrimaryButton(stringResource(R.string.book_cancel), onClose, Modifier.fillMaxWidth(), round = true)
+                    PrimaryButton(stringResource(R.string.book_cancel), { lookAlike = null }, Modifier.fillMaxWidth(), round = true)
                 } else {
-                    PrimaryButton(stringResource(R.string.book_save), { save(false) }, Modifier.fillMaxWidth().testTag(BookTags.SAVE), enabled = !saving, round = true)
+                    val ready = name.isNotBlank() && address.isNotBlank()
+                    PrimaryButton(
+                        stringResource(R.string.book_save), { save(false) }, Modifier.fillMaxWidth().testTag(BookTags.SAVE),
+                        enabled = !saving && ready, disabledReason = if (ready) null else nameEmpty, round = true,
+                    )
                 }
             }
         }
@@ -316,87 +472,145 @@ internal fun BookEditorWindow(model: AppModel, mode: BookEditorMode, onDone: (Bo
 }
 
 @Composable
-internal fun LookAlikeComparison(candidate: String, saved: BookEntry, differing: List<Int>) {
+private fun Cue(text: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Icon(Icons.Info, colors.ink3, 18.dp * LocalDensity.current.fontScale, Modifier.padding(top = 2.dp))
+        Spacer(Modifier.width(10.dp))
+        Txt(text, T.meta, colors.ink2, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun NameInput(value: String, onChange: (String) -> Unit, hint: String, label: String, modifier: Modifier = Modifier) {
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
+    FlickTextField(
+        field, { next -> field = next; if (next.text != value) onChange(next.text) },
+        modifier.fillMaxWidth().semantics { contentDescription = label }.testTag(BookTags.NAME),
+        textStyle = T.body.copy(color = colors.ink),
+        singleLine = true,
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxWidth().heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Txt(hint, T.body, colors.ink3, maxLines = 1, speak = false)
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+internal fun LookAlikeComparison(candidate: String, newName: String, saved: BookEntry, differing: List<Int>) {
     val spoken = stringResource(R.string.book_lookalike_spoken, saved.name, differing.size)
     val at = differing.toSet()
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.dangerSoft).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.dangerSoft).padding(16.dp).testTag(BookTags.LOOKALIKE),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Txt(stringResource(R.string.book_lookalike_title), T.body.copy(fontWeight = FontWeight.SemiBold), colors.danger, speak = false)
-            Txt(stringResource(R.string.book_lookalike_body, saved.name), T.uiRegular, colors.ink, speak = false)
+        Row(Modifier.clearAndSetSemantics { contentDescription = spoken; heading() }, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Alert, colors.danger, 22.dp * LocalDensity.current.fontScale)
+            Spacer(Modifier.width(10.dp))
+            Txt(stringResource(R.string.book_lookalike_title, saved.name), T.body.copy(fontWeight = FontWeight.SemiBold), colors.danger, speak = false)
         }
         Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Txt(stringResource(R.string.book_lookalike_new), T.meta, colors.ink2)
+            NamedLabel(stringResource(R.string.book_lookalike_new), newName)
             Marked(candidate, at)
         }
         Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Txt(stringResource(R.string.book_lookalike_saved, saved.name), T.meta, colors.ink2)
-            Marked(saved.address, at)
+            NamedLabel(stringResource(R.string.book_lookalike_saved), saved.name)
+            Marked(saved.identity, at)
         }
     }
 }
 
 @Composable
-private fun Marked(address: String, at: Set<Int>) {
+private fun NamedLabel(role: String, name: String) {
+    val text = buildAnnotatedString {
+        pushStyle(SpanStyle(color = colors.ink2)); append(role); pop()
+        if (name.isNotEmpty()) {
+            pushStyle(SpanStyle(color = colors.ink2)); append(" · "); pop()
+            pushStyle(SpanStyle(color = colors.ink, fontWeight = FontWeight.SemiBold)); append(name); pop()
+        }
+    }
+    BasicText(text, style = T.meta)
+}
+
+@Composable
+private fun Marked(address: String, differing: Set<Int>) {
+    val at = if (differing.isEmpty()) emptySet() else (differing.min()..differing.max()).toSet()
+    val half = if (address.length > 24) (address.length + 1) / 2 else -1
+    val shown = at.map { if (half in 0..it) it + 1 else it }
+    val style = T.uiRegular.address().copy(color = colors.ink)
+    val strong = if (colors.page.luminance() < 0.5f) Color.White else colors.ink
     val text = buildAnnotatedString {
         address.forEachIndexed { i, ch ->
-            if (i in at) {
-                pushStyle(SpanStyle(color = colors.danger, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline))
-                append(ch)
-                pop()
-            } else {
-                append(ch)
-            }
+            if (i == half) append("\n")
+            if (i in at) { pushStyle(SpanStyle(color = strong, fontWeight = FontWeight.Bold, background = colors.danger.copy(alpha = 0.16f))); append(ch); pop() } else append(ch)
         }
     }
-    BasicText(text, style = T.body.address().copy(color = colors.ink))
-}
-
-@Composable
-private fun BoxField(value: String, onChange: (String) -> Unit, hint: String, label: String, modifier: Modifier, address: Boolean) {
+    val density = LocalDensity.current
+    val stroke = remember(density) { Stroke(width = with(density) { 0.9.dp.toPx() }) }
+    val overlay = buildAnnotatedString {
+        address.forEachIndexed { i, ch ->
+            if (i == half) append("\n")
+            val s = if (i in at) SpanStyle(color = strong, fontWeight = FontWeight.Bold, drawStyle = stroke) else SpanStyle(color = Color.Transparent)
+            pushStyle(s); append(ch); pop()
+        }
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val line = colors.danger
     Box(
-        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunk).padding(horizontal = 16.dp, vertical = 8.dp),
-        contentAlignment = Alignment.CenterStart,
+        Modifier.drawBehind {
+            val l = layout ?: return@drawBehind
+            val thick = 2.dp.toPx()
+            val gap = 3.dp.toPx()
+            for (o in shown) {
+                if (o >= l.layoutInput.text.length) continue
+                val box = l.getBoundingBox(o)
+                val y = l.getLineBaseline(l.getLineForOffset(o)) + gap
+                drawRect(line, Offset(box.left, y), Size(box.width, thick))
+            }
+        },
     ) {
-        FlickTextField(
-            value, onChange,
-            Modifier.fillMaxWidth().semantics { contentDescription = label },
-            textStyle = (if (address) T.body.address() else T.body).copy(color = colors.ink),
-            keyboardOptions = if (address) KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Txt(hint, T.body, colors.ink3, maxLines = 1, speak = false)
-                    inner()
-                }
-            },
-        )
+        BasicText(text, style = style, onTextLayout = { layout = it })
+        BasicText(overlay, Modifier.clearAndSetSemantics {}, style = style)
     }
 }
 
+internal class BookDetailUi(val name: String?, val save: (() -> Unit)?)
+
 @Composable
-internal fun BookDetailOffer(model: AppModel, t: TxRow) {
+internal fun rememberBookDetail(model: AppModel, t: TxRow, address: String): BookDetailUi {
     val book = model.addressBook
     val chain = t.asset.chain
-    val chainAddress = remember(chain) { book.chainAddress(chain) }
-    val entries by remember(chain) { book.observe(chain) }.collectAsState(emptyList())
-    val offer by androidx.compose.runtime.produceState<app.flickwallet.model.AddressBookModel.DetailOffer>(
-        app.flickwallet.model.AddressBookModel.DetailOffer.None, t.id, t.status, t.updatedAt, entries,
-    ) { value = book.detailOffer(t, chainAddress) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    when (val o = offer) {
-        is app.flickwallet.model.AddressBookModel.DetailOffer.Save -> app.flickwallet.ui.Section {
-            Gap(8.dp)
-            SecondaryButton(stringResource(R.string.book_save_from_sent), { editing = o.address }, Modifier.testTag(BookTags.SAVE_FROM_SENT))
-        }
-        is app.flickwallet.model.AddressBookModel.DetailOffer.Saved -> app.flickwallet.ui.Section {
-            Gap(8.dp)
-            Txt(stringResource(R.string.book_saved_as, o.entry.name), T.uiRegular, colors.ink2)
-        }
-        app.flickwallet.model.AddressBookModel.DetailOffer.None -> {}
+    val wallet by model.wallet.collectAsState()
+    val entries by model.walletList.collectAsState()
+    val addresses = when (chain) {
+        ChainKind.TRON -> model.tronAddresses.collectAsState().value
+        ChainKind.SOLANA -> model.solanaAddresses.collectAsState().value
+        else -> emptyMap()
     }
-    editing?.let { a ->
-        BookEditorWindow(model, BookEditorMode.FromPayment(t, a, chainAddress), onDone = { editing = null }, onClose = { editing = null })
+    val owner = book.account(chain, wallet, entries, addresses) ?: return BookDetailUi(null, null)
+    return androidx.compose.runtime.key(book, owner, t.id, t.asset, t.hash, t.logIndex, t.direction,
+        t.status, t.amount, t.counterparty, t.txSender, t.signedHere, address) {
+        val detail by remember { book.detail(owner, t, address) }.collectAsState(AddressBook.Detail())
+        val save = detail.saveAddress
+        var editing by remember(save) { mutableStateOf(false) }
+        if (editing && save != null) {
+            BookEditorWindow(model, BookEditorMode.FromPayment(t, save, owner), onDone = { editing = false }, onClose = { editing = false })
+        }
+        BookDetailUi(detail.name, save?.let { { editing = true } })
+    }
+}
+
+@Composable
+internal fun BookSaveRow(onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick)
+            .testTag(BookTags.SAVE_FROM_SENT).padding(start = 12.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Plus, colors.accentText, 22.dp)
+        Spacer(Modifier.width(12.dp))
+        Txt(stringResource(R.string.book_save_from_sent), T.ui.copy(fontWeight = FontWeight.SemiBold), colors.accentText)
     }
 }

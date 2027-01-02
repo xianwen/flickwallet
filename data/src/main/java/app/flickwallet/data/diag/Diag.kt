@@ -115,20 +115,13 @@ class DiagFile(private val dir: File, private val maxBytes: Long = 512L * 1024) 
     }
 
     @Synchronized
-    fun export(out: File): File {
-        out.parentFile?.mkdirs()
-        out.outputStream().use { o ->
-            for (name in listOf(PREVIOUS, CURRENT)) {
-                val f = File(dir, name)
-                if (f.isFile) f.inputStream().use { it.copyTo(o) }
-            }
-            val crash = File(dir, CRASH)
-            if (crash.isFile) {
-                o.write(("--- $CRASH ---\n").toByteArray(Charsets.UTF_8))
-                crash.inputStream().use { it.copyTo(o) }
-            }
+    fun snapshot(): String = buildString {
+        for (name in listOf(PREVIOUS, CURRENT, CRASH)) {
+            val file = File(dir, name)
+            if (!file.exists()) continue
+            if (name == CRASH) append("--- $CRASH ---\n")
+            append(file.readText())
         }
-        return out
     }
 
     companion object {

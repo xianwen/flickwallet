@@ -47,7 +47,7 @@ object SpamRules {
     private val BTC_KEY = AddressKey.Edges(fold = ::bech32, skip = ::btcSkip)
 
     fun chain(c: ChainKind): ChainRule = when (c) {
-        ChainKind.ETH -> ChainRule(Zero.Drop, ETH_KEY)
+        ChainKind.ETH, ChainKind.BNB -> ChainRule(Zero.Drop, ETH_KEY)
         ChainKind.SOLANA -> ChainRule(Zero.Drop, AddressKey.Edges(fold = { false }) { 0 })
         ChainKind.TRON -> ChainRule(Zero.Drop, TRON_KEY)
         ChainKind.BTC -> ChainRule(
@@ -57,8 +57,8 @@ object SpamRules {
     }
 
     fun dust(a: AssetId): DustRule = when (a) {
-        AssetId.ETH -> DustRule(units("0.001", a))
-        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL -> DustRule(units("1.00", a))
+        AssetId.BNB, AssetId.ETH -> DustRule(units("0.001", a))
+        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL -> DustRule(units("1.00", a))
         AssetId.TRX -> DustRule(units("5", a))
         AssetId.SOL -> DustRule(units("0.01", a))
         AssetId.BTC -> DustRule(BigInteger.valueOf(3_000))

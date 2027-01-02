@@ -37,6 +37,7 @@ data class AssetLine(
     val priceAtMs: Long? = null,
     val networks: List<AssetLine> = emptyList(),
     val partial: Boolean = false,
+    val unit: AssetId = asset,
 ) {
     init {
         require(networks.all { it.networks.isEmpty() }) { "A network line of ${asset.name} has network lines" }
@@ -78,6 +79,8 @@ object HomeFormat {
     const val OLD_PRICE_MS = 2L * 3600 * 1000
 
     fun name(a: AssetId) = when (a) {
+        AssetId.BNB -> app.flickwallet.core.ChainKind.BNB_NAME
+        AssetId.BINANCE_PEG_USDT, AssetId.BINANCE_PEG_USDC -> a.symbol
         AssetId.ETH -> "Ethereum"
         AssetId.BTC -> "Bitcoin"
         AssetId.SOL, AssetId.USDC_SOL, AssetId.USDT_SOL, AssetId.TRX, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON -> a.symbol
@@ -87,13 +90,14 @@ object HomeFormat {
         AssetId.USDC_ETH, AssetId.USDT_ETH -> "Ethereum"
         AssetId.USDC_SOL, AssetId.USDT_SOL -> "Solana"
         AssetId.USDT_TRON -> "Tron"
-        AssetId.BTC, AssetId.ETH, AssetId.TRX, AssetId.SOL -> null
+        AssetId.BINANCE_PEG_USDT, AssetId.BINANCE_PEG_USDC -> app.flickwallet.core.ChainKind.BNB_NAME
+        AssetId.BNB, AssetId.BTC, AssetId.ETH, AssetId.TRX, AssetId.SOL -> null
     }
 
     fun fullName(a: AssetId, words: FormatWords = FormatWords.EN): String =
         network(a)?.let { FormatWords.fill(words.onNetwork, name(a), it) } ?: name(a)
 
-    fun coin(a: AssetId): String = if (a.shared) "${a.symbol}@${a.chain.name}" else a.symbol
+    fun coin(a: AssetId): String = if (a.shared && !a.pegged) "${a.symbol}@${a.chain.name}" else a.symbol
 
     fun token(a: AssetId): String = a.symbol
 
@@ -125,14 +129,19 @@ object HomeFormat {
 
         fun line(a: AssetId, members: List<AssetId>, networks: List<AssetLine> = emptyList()): AssetLine {
             val read = members.filter { it !in unread }
+            val unit = members.maxBy { it.decimals }
+            check(members.all { it.token == unit.token && it.pricePair == a.pricePair && Money.shownDecimals(it) == Money.shownDecimals(a) }) {
+                "${a.name}'s line adds unlike assets"
+            }
+            fun units(m: AssetId, v: BigInteger) = m.scaleTo(v, unit)
             val spendable = read.sumOf { m ->
                 val bal = balances[m]?.units ?: BigInteger.ZERO
                 val (s, u) = flight[m] ?: zero
-                if (m == AssetId.BTC) bal else (bal - s - u).max(BigInteger.ZERO)
+                units(m, if (m == AssetId.BTC) bal else (bal - s - u).max(BigInteger.ZERO))
             }
-            val sending = members.sumOf { (flight[it] ?: zero).first }
-            val unseen = members.sumOf { (flight[it] ?: zero).second }
-            val incoming = members.sumOf { receiving[it] ?: BigInteger.ZERO }
+            val sending = members.sumOf { units(it, (flight[it] ?: zero).first) }
+            val unseen = members.sumOf { units(it, (flight[it] ?: zero).second) }
+            val incoming = members.sumOf { units(it, receiving[it] ?: BigInteger.ZERO) }
             val coinPrice = prices[a.pricePair]?.takeIf { !a.stable && answers.answer(a) != null }
             val oldPrice = if (showUsd && coinPrice != null && nowMs - coinPrice.updatedAtSec * 1000 > OLD_PRICE_MS) {
                 FormatWords.fill(words.priceFrom, time(coinPrice.updatedAtSec * 1000, nowMs, words = words))
@@ -146,15 +155,16 @@ object HomeFormat {
                 append(oldPrice)
             }
             val allUnread = read.isEmpty()
-            val usdValue = if (allUnread) null else Money.usdValue(spendable, a, answers)
+            val usdValue = if (allUnread) null else Money.usdValue(spendable, unit, answers)
             return AssetLine(
-                a, name(a), Money.amountWithUnit(spendable, a), pending { Money.amount(it, a) }, if (showUsd && usdValue != null) Money.usd(usdValue, usdSymbol) else "", spendable,
-                pending { Money.detailWithUnit(it, a) },
+                a, name(a), Money.amount(spendable, unit) + Money.NBSP + a.ticker, pending { Money.amount(it, unit) }, if (showUsd && usdValue != null) Money.usd(usdValue, usdSymbol) else "", spendable,
+                pending { Money.detail(it, unit) + Money.NBSP + a.symbol },
                 unread = allUnread, priced = showUsd, readFailed = members.any { it in readFailed }, usdValue = usdValue.takeIf { showUsd },
                 busy = sending.signum() > 0 || unseen.signum() > 0 || incoming.signum() > 0, sending = sending.signum() > 0 || unseen.signum() > 0,
                 stored = read.all { it in balances }, priceAtMs = coinPrice?.let { it.updatedAtSec * 1000 },
                 networks = networks,
                 partial = !allUnread && read.size < members.size,
+                unit = unit,
             )
         }
         val rows = assets.groupBy { it.token }.map { (token, members) ->
@@ -162,10 +172,10 @@ object HomeFormat {
         }
         val values = rows.map { it.usdValue }
         val loading = balances.isEmpty()
-        val eth = rows.first { it.asset == AssetId.ETH }
+        val eth = rows.firstOrNull { it.asset == AssetId.ETH }
         return HomeView(
-            total = if (showUsd) Money.usdTotal(values, usdSymbol) else eth.amount,
-            totalLabel = if (showUsd) words.total else words.ether,
+            total = if (showUsd) Money.usdTotal(values, usdSymbol) else (eth ?: rows.first()).amount,
+            totalLabel = if (showUsd || eth == null) words.total else words.ether,
             rows = rows,
             loading = loading,
             allZero = !loading && rows.all { it.spendable.signum() == 0 } && flight.isEmpty(),

@@ -23,21 +23,25 @@
     <string name="send_address">Endereço</string>
     <string name="send_address_btc">Endereço Bitcoin</string>
     <string name="send_address_eth">Endereço Ethereum</string>
+    <string name="send_address_bnb">Endereço BNB</string>
     <string name="send_address_sol">Endereço Solana</string>
     <string name="send_address_tron">Endereço Tron</string>
-    <string name="send_not_address">Não é um endereço Bitcoin, Ethereum, Tron ou Solana.</string>
+    <string name="send_not_address">Não é um endereço Bitcoin, Ethereum, Tron, Solana ou BNB.</string>
     <string name="send_cant_go_btc">%s não pode ir para um endereço Bitcoin.</string>
     <string name="send_cant_go_eth">%s não pode ir para um endereço Ethereum.</string>
+    <string name="send_cant_go_bnb">%s não pode ir para um endereço BNB.</string>
     <string name="send_cant_go_sol">%s não pode ir para um endereço Solana.</string>
     <string name="send_cant_go_tron">%s não pode ir para um endereço Tron.</string>
     <string name="send_needs_btc">%s precisa de um endereço Bitcoin.</string>
     <string name="send_needs_eth">%s precisa de um endereço Ethereum.</string>
+    <string name="send_needs_bnb">%s precisa de um endereço BNB.</string>
     <string name="send_needs_sol">%s precisa de um endereço Solana.</string>
     <string name="send_needs_tron">%s precisa de um endereço Tron.</string>
     <string name="send_no_bitcoin">Nenhum Bitcoin para enviar.</string>
     <string name="send_nothing_to_send">Nenhum %s para enviar.</string>
     <string name="send_none_on_btc">Nenhum %s em Bitcoin.</string>
     <string name="send_none_on_eth">Nenhum %s em Ethereum.</string>
+    <string name="send_none_on_bnb">Nenhum %s em BNB.</string>
     <string name="send_none_on_sol">Nenhum %s em Solana.</string>
     <string name="send_none_on_tron">Nenhum %s em Tron.</string>
     <string name="send_list_or">%1$s ou %2$s</string>
@@ -50,8 +54,11 @@
     <string name="fee_high">A taxa %1$s%2$s está alta. Confira.</string>
     <string name="fee_less_than_cent_spoken">menos de 1 centavo</string>
     <string name="fee_no_eth">ETH insuficiente. Taxa %1$s, você tem %2$s.</string>
+    <string name="fee_no_bnb">BNB insuficiente. Taxa %1$s, você tem %2$s.</string>
     <string name="fee_no_eth_about">ETH insuficiente. Taxa de aprox. %1$s, você tem %2$s.</string>
+    <string name="fee_no_bnb_about">BNB insuficiente. Taxa de aprox. %1$s, você tem %2$s.</string>
     <string name="fee_no_eth_short">ETH insuficiente para a taxa.</string>
+    <string name="fee_no_bnb_short">BNB insuficiente para a taxa.</string>
     <string name="fee_none">Não foi possível obter a taxa</string>
     <string name="fee_over_limit">Taxa acima do limite de segurança. Tente mais tarde.</string>
     <string name="tron_fee_up_to">Taxa de até %s</string>
@@ -65,8 +72,10 @@
     <string name="review_edit_address">Editar endereço</string>
     <string name="review_to_address">Para, endereço %s</string>
     <string name="review_to_eth_address">Para, endereço Ethereum</string>
+    <string name="review_to_bnb_address">Para, endereço BNB</string>
     <string name="review_replaces_unsent">Substitui seu envio pendente de %s. Só um pode ser concluído.</string>
     <string name="review_new_address">Endereço novo</string>
+    <string name="review_checking_network">Verificando a rede</string>
     <string name="lookalike_own">A parte do meio difere do seu próprio endereço.</string>
     <string name="lookalike_sent">A parte do meio difere de um endereço para o qual você enviou.</string>
     <string name="lookalike_wallet">A parte do meio difere da sua carteira.</string>
@@ -96,6 +105,7 @@
     <string name="step_waiting">Aguardando confirmação</string>
     <string name="step_stopped_here">Interrompido neste celular</string>
     <string name="step_rejected_eth">Recusado pelo Ethereum</string>
+    <string name="step_rejected_bnb">Recusado pela rede BNB</string>
     <string name="step_details">Detalhes</string>
     <string name="step_hide_details">Ocultar detalhes</string>
     <string name="outcome_view_activity">Ver atividade</string>
@@ -125,11 +135,15 @@
     <string name="recipient_tron_is_btc">Este é um endereço Bitcoin. Cole um endereço Tron, T…</string>
     <string name="recipient_tron_not">Este não é um endereço Tron. Cole um que comece com T.</string>
     <string name="recipient_eth_space">Este endereço tem um espaço. Um endereço Ethereum não tem nenhum.</string>
+    <string name="recipient_bnb_space">Este endereço tem um espaço. Um endereço BNB não tem nenhum.</string>
     <string name="recipient_eth_hidden">Este endereço tem caracteres ocultos ou incomuns. Copie de novo de onde você o obteve.</string>
     <string name="recipient_eth_not">Este não é um endereço Ethereum. Cole um que comece com 0x.</string>
+    <string name="recipient_bnb_not">Este não é um endereço BNB. Cole um que comece com 0x.</string>
     <string name="recipient_eth_hex" tools:ignore="Typos">Este endereço tem um caractere que não é de 0 a 9 nem de a a f.</string>
     <string name="recipient_eth_length">Este endereço tem %d caracteres depois de 0x. Um endereço Ethereum tem 40.</string>
+    <string name="recipient_bnb_length">Este endereço tem %d caracteres depois de 0x. Um endereço BNB tem 40.</string>
     <string name="recipient_eth_length_one">Este endereço tem 1 caractere depois de 0x. Um endereço Ethereum tem 40.</string>
+    <string name="recipient_bnb_length_one">Este endereço tem 1 caractere depois de 0x. Um endereço BNB tem 40.</string>
     <string name="recipient_eth_zero">Este é o endereço zero. Tudo o que for enviado para ele é perdido.</string>
     <string name="recipient_eth_unusable">Este não é um endereço Ethereum utilizável.</string>
     <string name="recipient_eth_reason">Este não é um endereço Ethereum: %s.</string>
@@ -215,6 +229,7 @@
     <string name="speedup_big_font_line">Substitui seu envio anterior. Taxa nova %s</string>
     <string name="speedup_over_limit">A taxa nova está acima do limite de segurança do Flick Wallet. Seu envio continua aguardando.</string>
     <string name="speedup_no_eth">ETH insuficiente para acelerar. Seu envio continua aguardando.</string>
+    <string name="speedup_no_bnb">BNB insuficiente para acelerar. Seu envio continua aguardando.</string>
     <string name="speedup_no_fee">Não foi possível obter uma taxa do Ethereum.</string>
     <string name="speedup_not_pending">Este envio não pode ser acelerado agora.</string>
     <string name="speedup_loading_reason">Obtendo a taxa nova.</string>
@@ -245,4 +260,7 @@
     <string name="send_scan_use_amount_title">Usar %1$s %2$s?</string>
     <string name="send_scan_use_amount">Usar valor</string>
     <string name="send_scan_camera_failed">Câmera indisponível.</string>
+    <string name="receive_for_bnb">Para BNB, Binance-Peg USDT e Binance-Peg USDC na rede BNB</string>
+    <string name="bnb_receive_only">Use apenas a rede BNB. A Ethereum usa o mesmo endereço em outra rede.</string>
+    <string name="bnb_checking_fee">Verificando a taxa…</string>
 </resources>

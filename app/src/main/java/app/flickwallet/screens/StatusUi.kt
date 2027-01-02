@@ -242,6 +242,7 @@ internal class SendStatusUi(
     val chipView: (@Composable () -> Unit)?,
     val unavailable: String?,
     val blocked: () -> Unit,
+    val retry: () -> Unit,
     val bottom: @Composable () -> Unit,
 )
 
@@ -274,6 +275,7 @@ internal fun rememberSendStatus(
         chipView = chip?.let { c -> { StatusChipView(c, { open = true }) } },
         unavailable = unavailable,
         blocked = { unavailable?.let { snack = it to ((snack?.second ?: 0) + 1) } },
+        retry = { pull(); onRefresh() },
         bottom = {
             SnackSlot(snack) { (text, _) ->
                 Column {

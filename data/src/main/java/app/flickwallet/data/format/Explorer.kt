@@ -75,6 +75,10 @@ object Explorers {
     private val tron = ChainExplorer(TronExplorer::txUrl, TronExplorer::shows, TronExplorer::buttonLabel, TronExplorer.CLIP_LABEL) { n -> if (n == Network.MAINNET) "Tronscan" else "Nile Tronscan" }
 
     fun of(chain: ChainKind): ChainExplorer = when (chain) {
+        ChainKind.BNB -> ChainExplorer(
+            { n, id -> if (n == Network.MAINNET && Explorer.isTxHash(id)) "https://bscscan.com/tx/$id" else null },
+            Explorer::shows, { "BscScan" }, "BscScan", { "BscScan" },
+        )
         ChainKind.ETH -> eth
         ChainKind.BTC -> btc
         ChainKind.SOLANA -> solana

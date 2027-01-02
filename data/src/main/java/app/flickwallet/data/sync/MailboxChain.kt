@@ -62,7 +62,7 @@ abstract class MailboxChain internal constructor(
 
     final override fun setWallets(list: List<SyncWallet>) {
         mailbox.wallets(list)
-        reader.lifecycle?.setWallets(list)
+        reader.lifecycle?.setWallets(list.filter { it.address.isNotEmpty() })
     }
 
     final override fun setVisible(walletId: Long?) {

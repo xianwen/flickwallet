@@ -58,7 +58,7 @@ val RpcResult.Err.isRateLimit: Boolean
         message.contains("rate limit", ignoreCase = true) || message.contains("too many requests", ignoreCase = true)
 
 val RpcResult.Err.isRangeLimit: Boolean
-    get() = listOf("block range", "max range", "range limit", "more than", "results", "ranges over").any { message.contains(it, ignoreCase = true) }
+    get() = listOf("block range", "max range", "range limit", "more than", "results", "ranges over").any { message.contains(it, ignoreCase = true) } && !isBatchTooLarge
 
 val RpcResult.Err.isArchiveRefused: Boolean
     get() = message.contains("archive", ignoreCase = true) && message.contains("token", ignoreCase = true)

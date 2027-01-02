@@ -1,6 +1,17 @@
 package app.flickwallet.screens
 
 import app.flickwallet.nav.openImport
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import app.flickwallet.ui.CoinIcon
+import app.flickwallet.ui.OptionSheet
+import app.flickwallet.ui.SheetOption
+import app.flickwallet.ui.shortAddress
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.flickwallet.ui.LocalLeaving
 import app.flickwallet.R
@@ -34,7 +46,6 @@ import app.flickwallet.model.AppModel
 import app.flickwallet.model.WalletOnboarding
 import app.flickwallet.nav.Nav
 import app.flickwallet.nav.Route
-import app.flickwallet.ui.Divider
 import app.flickwallet.ui.Heading
 import app.flickwallet.ui.Icon
 import app.flickwallet.ui.Icons
@@ -54,8 +65,9 @@ object ImportConfirmTags {
     const val WALLET = "import-confirm-wallet"
     fun address(index: Int, chain: app.flickwallet.core.ChainKind) = "import-confirm-address-$index-${chain.name.lowercase()}"
     const val UNCHECKED = "import-confirm-unchecked"
-
-    fun row(i: Int) = "import-confirm-row-$i"
+    const val CHOOSER = "import-confirm-chooser"
+    fun option(i: Int) = "import-confirm-option-$i"
+    fun full(index: Int, chain: app.flickwallet.core.ChainKind) = "import-confirm-full-$index-${chain.name.lowercase()}"
 }
 
 @Composable
@@ -127,6 +139,7 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
         Section {
             Heading(title)
         }
+        Spacer(Modifier.height(if (single) 16.dp else 8.dp))
         if (single && plan?.unavailable == true) {
             Row(
                 Modifier.padding(horizontal = Shapes.gutter, vertical = 8.dp).testTag(ImportConfirmTags.UNCHECKED)
@@ -141,14 +154,24 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
         if (single) {
             WalletReview(0, plan?.chains?.get(0).orEmpty())
         } else {
-            Txt(
-                stringResource(R.string.import_confirm_title, accounts.size), T.uiRegular, colors.ink2,
-                Modifier.padding(horizontal = Shapes.gutter, vertical = 8.dp).testTag(ImportConfirmTags.COUNT),
-            )
-            Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag(ImportConfirmTags.LIST)) {
-                accounts.forEachIndexed { i, a ->
-                    if (i > 0) Divider()
-                    ConfirmRow(a, plan?.names?.get(a.index), plan?.chains?.get(a.index).orEmpty())
+            val first = accounts.first().index
+            var shown by rememberSaveable(plan?.gen) { mutableIntStateOf(first) }
+            if (accounts.none { it.index == shown }) shown = first
+            var choosing by rememberSaveable { mutableStateOf(false) }
+            val names = accounts.associate { it.index to planName(it, plan?.names?.get(it.index), title, accounts.size) }
+            val count = stringResource(R.string.import_confirm_title, accounts.size)
+            AccountChooser(names.getValue(shown), count) { choosing = true }
+            NetworkList(shown, plan?.chains?.get(shown).orEmpty(), Modifier.testTag(ImportConfirmTags.LIST))
+            if (choosing) {
+                OptionSheet(count, onClose = { choosing = false }) { close ->
+                    accounts.forEach { a ->
+                        val name = names.getValue(a.index)
+                        Box(Modifier.testTag(ImportConfirmTags.option(a.index))) {
+                            SheetOption(a.index == shown, { shown = a.index; close() }, said = name) {
+                                Txt(name, T.body, maxLines = 2)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -156,62 +179,121 @@ fun ImportConfirmScreen(nav: Nav, model: AppModel) {
 }
 
 @Composable
-private fun WalletReview(index: Int, chains: List<app.flickwallet.core.ChainKey>) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = Shapes.gutter, vertical = 12.dp).testTag(ImportConfirmTags.WALLET)) {
-        AddressLines(index, chains)
+private fun planName(a: ScannedAccount, stored: WalletRules.StoredName?, wallet: String, count: Int): String {
+    val n = if (stored == null) WalletRules.poolAccountN(a.index, emptyList()) else stored.n
+    val own = if (n != null) stringResource(R.string.name_generated_account, n) else stored!!.text
+    val custom = stored != null && stored.n == null && !stored.auto
+    return app.flickwallet.model.AccountNames.pick(own, custom, wallet, count)
+}
+
+@Composable
+private fun AccountChooser(name: String, count: String, onOpen: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) {
+        Row(
+            Modifier.padding(horizontal = Shapes.gutter, vertical = 8.dp).fillMaxWidth().heightIn(min = 56.dp)
+                .clip(shape).background(colors.raised)
+                .clickable(role = Role.Button, onClick = onOpen)
+                .semantics(mergeDescendants = true) { }
+                .testTag(ImportConfirmTags.CHOOSER)
+                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Txt(name, T.bodyMedium)
+                Txt(count, T.uiRegular, colors.ink2, Modifier.testTag(ImportConfirmTags.COUNT))
+            }
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.ChevronDown, colors.ink2, 20.dp)
+        }
+        return
+    }
+    Row(
+        Modifier.padding(horizontal = Shapes.gutter, vertical = 8.dp).fillMaxWidth().heightIn(min = 56.dp)
+            .clip(shape).background(colors.raised)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .semantics(mergeDescendants = true) { }
+            .testTag(ImportConfirmTags.CHOOSER)
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Txt(name, T.bodyMedium, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Txt(count, T.uiRegular, colors.ink2, Modifier.testTag(ImportConfirmTags.COUNT))
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.ChevronDown, colors.ink2, 20.dp)
     }
 }
 
 @Composable
-private fun AddressLines(index: Int, chains: List<app.flickwallet.core.ChainKey>) {
+private fun WalletReview(index: Int, chains: List<app.flickwallet.core.ChainKey>) {
+    NetworkList(index, chains, Modifier.testTag(ImportConfirmTags.WALLET))
+}
+
+private fun networkName(chain: app.flickwallet.core.ChainKind): Pair<String, String> = when (chain) {
+    app.flickwallet.core.ChainKind.BTC -> "Bitcoin" to "BTC"
+    app.flickwallet.core.ChainKind.BNB -> app.flickwallet.core.ChainKind.BNB_NAME to "BNB"
+    app.flickwallet.core.ChainKind.ETH -> "Ethereum" to "ETH"
+    app.flickwallet.core.ChainKind.TRON -> "Tron" to "TRX"
+    app.flickwallet.core.ChainKind.SOLANA -> "Solana" to "SOL"
+}
+
+@Composable
+private fun NetworkList(index: Int, chains: List<app.flickwallet.core.ChainKey>, modifier: Modifier = Modifier) {
     val byChain = chains.associateBy { it.chain }
-    app.flickwallet.core.NetworkOrder.DISPLAY.forEachIndexed { i, chain ->
-        val key = byChain[chain]
-        Column(
-            Modifier.fillMaxWidth().padding(top = if (i == 0) 0.dp else 12.dp).testTag(ImportConfirmTags.address(index, chain))
-                .semantics(mergeDescendants = true) { },
-        ) {
-            Txt(stringResource(networkLabel(chain)), T.uiRegular, colors.ink2)
-            if (key != null) EvenAddress(key.address) else Txt(stringResource(R.string.import_review_no_address), T.body)
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    Column(modifier.fillMaxWidth().padding(top = 4.dp)) {
+        app.flickwallet.core.NetworkOrder.DISPLAY.filter { it != app.flickwallet.core.ChainKind.BNB || it in byChain }.forEachIndexed { i, chain ->
+            if (i > 0) Box(Modifier.fillMaxWidth().padding(start = Shapes.gutter + 52.dp, end = Shapes.gutter).height(1.dp).background(colors.line))
+            NetworkRow(index, chain, byChain[chain]?.address, open == chain.name) { open = if (open == chain.name) null else chain.name }
         }
     }
 }
 
-private fun networkLabel(chain: app.flickwallet.core.ChainKind): Int = when (chain) {
-    app.flickwallet.core.ChainKind.BTC -> R.string.send_address_btc
-    app.flickwallet.core.ChainKind.ETH -> R.string.send_address_eth
-    app.flickwallet.core.ChainKind.TRON -> R.string.send_address_tron
-    app.flickwallet.core.ChainKind.SOLANA -> R.string.send_address_sol
-}
-
 @Composable
-private fun ConfirmRow(a: ScannedAccount, name: WalletRules.StoredName?, chains: List<app.flickwallet.core.ChainKey>) {
-    Column(
-        Modifier.fillMaxWidth().heightIn(min = 73.dp).testTag(ImportConfirmTags.row(a.index))
+private fun NetworkRow(index: Int, chain: app.flickwallet.core.ChainKind, address: String?, expanded: Boolean, onToggle: () -> Unit) {
+    val (name, symbol) = networkName(chain)
+    val action = stringResource(if (expanded) R.string.import_review_hide_address else R.string.import_review_show_address)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 72.dp)
+            .background(if (expanded) colors.sunk else androidx.compose.ui.graphics.Color.Transparent)
+            .then(if (address != null) Modifier.clickable(onClickLabel = action, role = Role.Button, onClick = onToggle) else Modifier)
             .semantics(mergeDescendants = true) { }
-            .padding(horizontal = Shapes.gutter, vertical = 12.dp),
+            .testTag(ImportConfirmTags.address(index, chain))
+            .padding(start = Shapes.gutter, end = Shapes.gutter, top = 12.dp, bottom = if (expanded) 20.dp else 12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        val n = if (name == null) WalletRules.poolAccountN(a.index, emptyList()) else name.n
-        Txt(
-            if (n != null) stringResource(R.string.name_generated_account, n) else name!!.text,
-            T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 2,
-        )
-        Spacer(Modifier.padding(top = 8.dp))
-        AddressLines(a.index, chains)
+        Box(Modifier.padding(top = 2.dp)) { CoinIcon(symbol, size = 36.dp) }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(name, T.bodyMedium)
+            Spacer(Modifier.height(if (expanded) 8.dp else 2.dp))
+            when {
+                address == null -> Txt(stringResource(R.string.import_review_no_address), T.uiRegular, colors.ink2)
+                expanded -> EvenAddress(address, Modifier.testTag(ImportConfirmTags.full(index, chain)))
+                else -> Box(Modifier.clearAndSetSemantics { contentDescription = address }) {
+                    Txt(shortAddress(address), T.uiRegular.copy(fontFamily = app.flickwallet.ui.AddressFace.family), colors.ink2)
+                }
+            }
+        }
+        if (address != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.padding(top = 8.dp)) { Icon(if (expanded) Icons.ChevronUp else Icons.ChevronDown, colors.ink2, 20.dp) }
+        }
     }
 }
 
 @Composable
-private fun EvenAddress(address: String) {
-    val style = T.body.copy(fontFamily = app.flickwallet.ui.AddressFace.family)
+private fun EvenAddress(address: String, modifier: Modifier = Modifier) {
+    val style = T.uiRegular.copy(fontFamily = app.flickwallet.ui.AddressFace.family, lineHeight = 23.sp)
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
             val whole = remember(address, style) { measurer.measure(address, style, softWrap = false, maxLines = 1).size.width.coerceAtLeast(1) }
             val lines = ((whole + constraints.maxWidth - 1) / constraints.maxWidth).coerceAtLeast(1)
             val each = (address.length + lines - 1) / lines
-            Column(Modifier.clearAndSetSemantics { contentDescription = address }) {
-                address.chunked(each).forEach { Txt(it, style) }
+            Box(Modifier.clearAndSetSemantics { contentDescription = address }) {
+                Txt(address.chunked(each).joinToString("\n"), style)
             }
         }
     }

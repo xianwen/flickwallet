@@ -3,12 +3,13 @@ package app.flickwallet.model
 import java.math.BigDecimal
 import java.net.URLDecoder
 import app.flickwallet.core.Network
+import app.flickwallet.core.ChainKind
 import app.flickwallet.data.model.AssetId
 import app.flickwallet.data.model.EthNetwork
 import app.flickwallet.data.model.SolanaNetwork
 
 sealed interface Scan {
-    data class Target(val kind: AddressKind, val address: String, val asset: AssetId?, val amount: String?) : Scan
+    data class Target(val kind: AddressKind, val address: String, val asset: AssetId?, val amount: String?, val evmChain: ChainKind? = null) : Scan
 
     data class Refused(val reason: ScanRefusal, val kind: AddressKind? = null, val asset: AssetId? = null) : Scan
 }
@@ -52,7 +53,7 @@ object ScanPayload {
         val q = params(rest.substringAfter('?', "")) ?: return refuse(ScanRefusal.UNSUPPORTED)
         return when (kind) {
             AddressKind.BITCOIN -> bitcoin(path, q, network, expect)
-            AddressKind.ETHEREUM -> ethereum(path, q, network, expect)
+            AddressKind.BNB, AddressKind.ETHEREUM -> ethereum(path, q, network, expect)
             AddressKind.SOLANA -> solana(path, q, network, expect)
             AddressKind.TRON -> if ("amount" in q) refuse(ScanRefusal.UNSUPPORTED) else target(kind, path, null, null, network, expect)
         }
@@ -72,22 +73,25 @@ object ScanPayload {
         val function = path.substringAfter('/', "").takeIf { '/' in path }
         val target = head.substringBefore('@')
         val chain = head.substringAfter('@', "").takeIf { '@' in head }
-        val net = EthNetwork.of(network)
+        val bnb = chain == "56" && network == Network.MAINNET
+        val kind = if (bnb) AddressKind.BNB else AddressKind.ETHEREUM
+        val net: app.flickwallet.data.model.EvmNetwork = if (bnb) app.flickwallet.data.model.BnbNetwork else EthNetwork.of(network)
+        if (expect != null && expect.chain != kind.chain) return Scan.Refused(ScanRefusal.WRONG_CHAIN, kind = kind)
         if (chain != null && chain.toLongOrNull() != net.chainId) {
             return refuse(if (chain.all(Char::isDigit) && chain.isNotEmpty()) ScanRefusal.OTHER_NETWORK else ScanRefusal.UNSUPPORTED)
         }
         if ("amount" in q) return refuse(ScanRefusal.UNSUPPORTED)
         return when (function) {
             null -> {
-                val amount = q["value"]?.let { baseUnits(it, AssetId.ETH.decimals) ?: return refuse(ScanRefusal.BAD_AMOUNT) }
-                target(AddressKind.ETHEREUM, target, amount?.let { AssetId.ETH }, amount, network, expect)
+                val amount = q["value"]?.let { baseUnits(it, net.native.decimals) ?: return refuse(ScanRefusal.BAD_AMOUNT) }
+                target(kind, target, amount?.let { net.native }, amount, network, expect)
             }
             "transfer" -> {
-                val token = net.tokens.firstOrNull { net.tokenContract(it).equals(target, ignoreCase = true) }
+                val token = AssetId.entries.firstOrNull { net.tokenContract(it).equals(target, ignoreCase = true) }
                     ?: return refuse(ScanRefusal.UNKNOWN_TOKEN)
                 val to = q["address"] ?: return refuse(ScanRefusal.NOT_ADDRESS)
                 val amount = q["uint256"]?.let { baseUnits(it, token.decimals) ?: return refuse(ScanRefusal.BAD_AMOUNT) }
-                target(AddressKind.ETHEREUM, to, token, amount, network, expect)
+                target(kind, to, token, amount, network, expect)
             }
             else -> refuse(ScanRefusal.UNSUPPORTED)
         }
@@ -103,10 +107,12 @@ object ScanPayload {
 
     private fun target(kind: AddressKind?, text: String, asset: AssetId?, amount: String?, network: Network, expect: AssetId?): Scan {
         val c = SendPick.classify(text, network)
-        if (':' in text || c !is AddressClass.Valid || (kind != null && c.kind != kind)) return refuse(ScanRefusal.NOT_ADDRESS)
-        if (expect != null && expect.chain != c.kind.chain) return Scan.Refused(ScanRefusal.WRONG_CHAIN, kind = c.kind)
+        if (':' in text || c !is AddressClass.Valid || (kind != null && c.kind != kind && !(kind == AddressKind.BNB && c.kind == AddressKind.ETHEREUM))) return refuse(ScanRefusal.NOT_ADDRESS)
+        val selected = kind ?: if (expect?.chain == AddressKind.BNB.chain && c.kind == AddressKind.ETHEREUM && network == Network.MAINNET) AddressKind.BNB else c.kind
+        if (expect != null && expect.chain != selected.chain) return Scan.Refused(ScanRefusal.WRONG_CHAIN, kind = c.kind)
         if (expect != null && asset != null && asset != expect) return Scan.Refused(ScanRefusal.WRONG_ASSET, asset = asset)
-        return Scan.Target(c.kind, c.normalized, asset, amount)
+        val route = kind?.chain?.takeIf { network == Network.MAINNET && (it == ChainKind.ETH || it == ChainKind.BNB) }
+        return Scan.Target(selected, c.normalized, asset, amount, route)
     }
 
     private fun refuse(reason: ScanRefusal) = Scan.Refused(reason)

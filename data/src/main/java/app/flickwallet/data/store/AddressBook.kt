@@ -10,6 +10,8 @@ import app.flickwallet.core.ChainKind
 import app.flickwallet.core.Network
 import app.flickwallet.data.btc.BtcLedger
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 data class BookEntry(
     val id: Long,
@@ -93,6 +95,29 @@ class AddressBook(private val store: Store, private val now: () -> Long) {
 
     suspend fun entries(groupId: Long, chain: ChainKind, network: Network): List<BookEntry> =
         store.read { db -> read(db, groupId, chain, network) }
+
+    data class Detail(val name: String? = null, val saveAddress: String? = null)
+
+    fun detail(repo: WalletRepository, groupId: Long, network: Network, row: TxRow, shown: String): Flow<Detail> {
+        val chain = row.asset.chain
+        val identity = (AddressBookCore.checkAddress(chain, network, shown) as? AddressBookCore.Address.Valid)?.identity
+            ?: return kotlinx.coroutines.flow.flowOf(Detail())
+        val tables = if (chain == ChainKind.BTC) setOf(Table.ADDRESS_BOOK, Table.BTC_SCAN, Table.WALLET)
+            else setOf(Table.ADDRESS_BOOK)
+        return store.observe(tables, repo.walletId) { db ->
+            val entry = db.rawQuery(
+                "SELECT * FROM address_book WHERE group_id = ? AND chain = ? AND network = ? AND identity = ?",
+                arrayOf(groupId.toString(), chain.name, network.name, identity),
+            ).use { it.entries().firstOrNull() }
+            val proof = if (entry == null && row.direction == Direction.OUT)
+                repo.bookEvidence(db, row.id, network, row) else null
+            entry to proof
+        }.map { (entry, proof) ->
+            val allowed = proof?.takeIf { it.ownAddresses.isNotEmpty() }
+                ?.let { AddressBookCore.saveFromPayment(it) as? Decision.Allowed }
+            Detail(entry?.takeIf { it.selectable }?.name, allowed?.takeIf { it.identity == identity }?.display)
+        }.distinctUntilChanged()
+    }
 
     suspend fun find(groupId: Long, chain: ChainKind, network: Network, address: String): BookEntry? {
         val id = (AddressBookCore.checkAddress(chain, network, address) as? AddressBookCore.Address.Valid)?.identity ?: return null

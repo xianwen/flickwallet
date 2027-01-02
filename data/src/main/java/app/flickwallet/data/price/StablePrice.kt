@@ -11,13 +11,14 @@ val AssetId.pricePair: PricePair
         AssetId.ETH -> PricePair.ETH_USD
         AssetId.TRX -> PricePair.TRX_USD
         AssetId.SOL -> PricePair.SOL_USD
-        AssetId.USDC_SOL, AssetId.USDC_ETH -> PricePair.USDC_USD
-        AssetId.USDT_SOL, AssetId.USDT_ETH, AssetId.USDT_TRON -> PricePair.USDT_USD
+        AssetId.BNB -> PricePair.BNB_USD
+        AssetId.BINANCE_PEG_USDC, AssetId.USDC_SOL, AssetId.USDC_ETH -> PricePair.USDC_USD
+        AssetId.BINANCE_PEG_USDT, AssetId.USDT_SOL, AssetId.USDT_ETH, AssetId.USDT_TRON -> PricePair.USDT_USD
     }
 
 val PricePair.stable: Boolean
     get() = when (this) {
-        PricePair.BTC_USD, PricePair.ETH_USD, PricePair.TRX_USD, PricePair.SOL_USD -> false
+        PricePair.BTC_USD, PricePair.ETH_USD, PricePair.TRX_USD, PricePair.SOL_USD, PricePair.BNB_USD -> false
         PricePair.USDC_USD, PricePair.USDT_USD -> true
     }
 

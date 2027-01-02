@@ -5,6 +5,8 @@ import app.flickwallet.core.rust.AddressCheck as RAddressCheck
 import app.flickwallet.core.rust.ChainId as RChainId
 import app.flickwallet.core.rust.CoreException
 import app.flickwallet.core.rust.Network as RNetwork
+import app.flickwallet.core.rust.EthRequest as REthRequest
+import app.flickwallet.core.rust.bnbTokens as rBnbTokens
 import app.flickwallet.core.rust.SignPlan as RSignPlan
 import app.flickwallet.core.rust.Wallet
 import app.flickwallet.core.rust.erc20TransferCalldata as rErc20TransferCalldata
@@ -146,6 +148,7 @@ object FlickCore {
 
     private fun CorePlan.r(): RSignPlan = when (this) {
         is CorePlan.Eth -> request.r()
+        is CorePlan.Bnb -> RSignPlan.Bnb(request.evm())
         is CorePlan.Btc -> {
             require(amountSat >= 0 && feeSat >= 0 && changeSat >= 0 && changeIndex >= 0)
             RSignPlan.Btc(
@@ -181,9 +184,24 @@ object FlickCore {
 
     fun knownTokenContracts(network: Network): List<String> = rKnownTokens(RChainId.ETH, network.r)
 
-    private fun SendRequest.r(): RSignPlan.Eth {
+    fun bnbTokenContracts(network: Network): List<String> = rBnbTokens(network.r)
+
+    fun signBnb(secret: WalletSecret, network: Network, account: Int, request: SendRequest): SignedTx {
+        val signed = sign(secret, network, account, CorePlan.Bnb(request))
+        return SignedTx(signed.id, signed.raw)
+    }
+
+    fun verifyBnb(network: Network, request: SendRequest, signed: SignedTx) {
+        verify(network, CorePlan.Bnb(request), signed.hash, signed.raw)
+    }
+
+    private fun SendRequest.r(): RSignPlan.Eth = with(evm()) {
+        RSignPlan.Eth(chainId, nonce, maxFeeWei, maxPriorityWei, gasLimit, from, to, amount, token)
+    }
+
+    private fun SendRequest.evm(): REthRequest {
         require(nonce >= 0 && gasLimit >= 0 && chainId >= 0)
-        return RSignPlan.Eth(
+        return REthRequest(
             chainId = chainId.toULong(),
             nonce = nonce.toULong(),
             maxFeeWei = maxFeePerGas.decimal(),
@@ -206,6 +224,7 @@ object FlickCore {
     private val ChainKind.r: RChainId
         get() = when (this) {
             ChainKind.ETH -> RChainId.ETH
+            ChainKind.BNB -> RChainId.BNB
             ChainKind.BTC -> RChainId.BTC
             ChainKind.SOLANA -> RChainId.SOLANA
             ChainKind.TRON -> RChainId.TRON
@@ -214,6 +233,7 @@ object FlickCore {
     private val RChainId.kt: ChainKind
         get() = when (this) {
             RChainId.ETH -> ChainKind.ETH
+            RChainId.BNB -> ChainKind.BNB
             RChainId.BTC -> ChainKind.BTC
             RChainId.SOLANA -> ChainKind.SOLANA
             RChainId.TRON -> ChainKind.TRON

@@ -16,6 +16,7 @@ import app.flickwallet.model.spokenAmount
 import app.flickwallet.model.FeeTiers
 enum class FeeAsset(val asset: AssetId, val pair: PricePair) {
     BTC(AssetId.BTC, PricePair.BTC_USD),
+    BNB(AssetId.BNB, PricePair.BNB_USD),
     ETH(AssetId.ETH, PricePair.ETH_USD),
     TRX(AssetId.TRX, PricePair.TRX_USD),
     SOL(AssetId.SOL, PricePair.SOL_USD),
@@ -23,6 +24,7 @@ enum class FeeAsset(val asset: AssetId, val pair: PricePair) {
 
     fun native(units: BigInteger): String = when (this) {
         BTC -> Money.feeBtc(units)
+        BNB -> Money.exact(units, AssetId.BNB) + " BNB"
         ETH -> FeeTiers.eth6(units).removeSuffix("\u00A0ETH") + " ETH"
         TRX -> Money.amount(units, AssetId.TRX) + " " + AssetId.TRX.symbol
         SOL -> Money.solCost(units)
@@ -32,6 +34,7 @@ enum class FeeAsset(val asset: AssetId, val pair: PricePair) {
         fun of(asset: AssetId): FeeAsset = when (asset.chain) {
             ChainKind.BTC -> BTC
             ChainKind.ETH -> ETH
+            ChainKind.BNB -> BNB
             ChainKind.TRON -> TRX
             ChainKind.SOLANA -> SOL
         }

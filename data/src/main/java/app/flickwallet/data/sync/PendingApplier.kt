@@ -2,7 +2,7 @@ package app.flickwallet.data.sync
 
 import app.flickwallet.core.CoreFailure
 import app.flickwallet.data.eth.EthParse
-import app.flickwallet.data.eth.EthReads
+import app.flickwallet.data.eth.EvmSendReads
 import app.flickwallet.data.eth.Receipt
 import app.flickwallet.data.json.JsonValue
 import app.flickwallet.data.live.DropPolicy
@@ -61,13 +61,13 @@ internal class PendingPlan private constructor(
     internal val nonceAt: Int get() = if (needNonce) deadAt + if (dead.isEmpty()) 0 else dead.size + 1 else -1
 
     companion object {
-        suspend fun load(owner: PendingApplier, wallet: SyncWallet, repo: WalletRepository, reads: EthReads): PendingPlan {
-            val watched = repo.watched()
+        suspend fun load(owner: PendingApplier, wallet: SyncWallet, repo: WalletRepository, reads: EvmSendReads): PendingPlan {
+            val watched = repo.watched(reads.net.native.chain)
             val inFlight = watched.filter { it.status.inFlight }
-            val superseded = repo.supersededWatch()
-            val rejected = repo.rejectedWatch()
+            val superseded = repo.supersededWatch(reads.net.native.chain)
+            val rejected = repo.rejectedWatch(reads.net.native.chain)
             val watchedNow = superseded.mapTo(HashSet()) { it.hash }
-            val dead = repo.deadWatch().filter { it.hash !in watchedNow }
+            val dead = repo.deadWatch(chain = reads.net.native.chain).filter { it.hash !in watchedNow }
             val calls = ArrayList<RpcCall>()
             (inFlight + superseded + rejected).forEach { calls += reads.receiptCall(it.hash) }
             inFlight.forEach { calls += reads.transactionCall(it.hash) }
@@ -77,13 +77,13 @@ internal class PendingPlan private constructor(
             }
             val needNonce = inFlight.any { it.nonce != null } || rejected.isNotEmpty() || superseded.isNotEmpty() || dead.isNotEmpty()
             if (needNonce) calls += reads.nonceCall(wallet.address, "latest")
-            return PendingPlan(owner, repo, wallet.id, wallet.address, inFlight, superseded, rejected, repo.confirmed().isNotEmpty(), calls.toList(), dead)
+            return PendingPlan(owner, repo, wallet.id, wallet.address, inFlight, superseded, rejected, repo.confirmed(reads.net.native.chain).isNotEmpty(), calls.toList(), dead)
         }
     }
 }
 
 internal class PendingApplier(
-    private val reads: EthReads,
+    private val reads: EvmSendReads,
     private val repoFor: (Long) -> WalletRepository,
     private val clock: Clock,
     private val dropPolicy: DropPolicy = DropPolicy(),
@@ -131,12 +131,12 @@ internal class PendingApplier(
         if (plan.rejected.isNotEmpty()) {
             val base = plan.inFlight.size + plan.superseded.size
             val open = plan.rejected.filterIndexed { i, tx -> !applyRejectedReceipt(repo, account, tx, results[base + i], chainNonce, lane) }
-            if (chainNonce != null) repo.raiseRejectedHorizon(minOf(chainNonce, open.minOfOrNull { it.nonce!! } ?: chainNonce))
+            if (chainNonce != null) repo.raiseRejectedHorizon(minOf(chainNonce, open.minOfOrNull { it.nonce!! } ?: chainNonce), reads.net.native.chain)
         }
         if (plan.dead.isNotEmpty()) {
             pending.revive(
                 plan.dead, results.subList(plan.deadAt, plan.deadAt + plan.dead.size + 1), chainNonce,
-                repo.watched().filter { it.status.inFlight }, plan.superseded.mapNotNull { it.nonce },
+                repo.watched(reads.net.native.chain).filter { it.status.inFlight }, plan.superseded.mapNotNull { it.nonce },
             )
         }
     }
@@ -158,14 +158,14 @@ internal class PendingApplier(
 
     private suspend fun applyMined(repo: WalletRepository, account: String, tx: TxRow, value: JsonValue, receipt: Receipt, onlyFrom: Set<TxStatus>?) {
         val now = clock.nowMs()
-        val ok = receipt.success && (tx.asset == AssetId.ETH || hasMatchingTransfer(account, value, tx))
+        val ok = receipt.success && (tx.asset == reads.net.native || hasMatchingTransfer(account, value, tx))
         val moved = repo.updateStatus(
             tx.hash, if (ok) TxStatus.CONFIRMED else TxStatus.FAILED, now,
             block = receipt.blockNumber, blockHash = receipt.blockHash, fee = receipt.fee,
             error = if (ok) null else if (!receipt.success) "reverted" else "no transfer log",
             onlyFrom = onlyFrom,
         )
-        if (moved && tx.nonce != null) repo.replaceNonceSiblings(tx.hash, tx.nonce, now)
+        if (moved && tx.nonce != null) repo.replaceNonceSiblings(tx.hash, tx.nonce, now, reads.net.native.chain)
         if (moved) askTime(repo, receipt.blockNumber)
     }
 
@@ -189,7 +189,7 @@ internal class PendingApplier(
             return chainNonce != null && chainNonce > tx.nonce!! && confirmedReplaced(account, tx, lane)
         }
         val receipt = runCatching { EthParse.receipt(value) }.getOrNull() ?: return false
-        val ok = receipt.success && (tx.asset == AssetId.ETH || hasMatchingTransfer(account, value, tx))
+        val ok = receipt.success && (tx.asset == reads.net.native || hasMatchingTransfer(account, value, tx))
         repo.updateStatus(
             tx.hash, if (ok) TxStatus.CONFIRMED else TxStatus.FAILED, clock.nowMs(),
             block = receipt.blockNumber, blockHash = receipt.blockHash, fee = receipt.fee,
@@ -197,7 +197,7 @@ internal class PendingApplier(
             onlyFrom = TxMoves.REJECTED_RECEIPT_FROM,
         )
         askTime(repo, receipt.blockNumber)
-        tx.nonce?.let { repo.replaceNonceSiblings(tx.hash, it, clock.nowMs()) }
+        tx.nonce?.let { repo.replaceNonceSiblings(tx.hash, it, clock.nowMs(), reads.net.native.chain) }
         return true
     }
 
@@ -205,10 +205,10 @@ internal class PendingApplier(
         val value = result.okValue()?.takeIf { !it.isNull } ?: return
         val receipt = runCatching { EthParse.receipt(value) }.getOrNull() ?: return
         val now = clock.nowMs()
-        val ok = receipt.success && (old.asset == AssetId.ETH || hasMatchingTransfer(account, value, old))
+        val ok = receipt.success && (old.asset == reads.net.native || hasMatchingTransfer(account, value, old))
         repo.updateStatus(old.hash, if (ok) TxStatus.CONFIRMED else TxStatus.FAILED, now, block = receipt.blockNumber, blockHash = receipt.blockHash, fee = receipt.fee)
         askTime(repo, receipt.blockNumber)
-        if (old.nonce != null) repo.replaceNonceSiblings(old.hash, old.nonce, now) else old.replacedBy?.let { repo.updateStatus(it, TxStatus.REPLACED, now) }
+        if (old.nonce != null) repo.replaceNonceSiblings(old.hash, old.nonce, now, reads.net.native.chain) else old.replacedBy?.let { repo.updateStatus(it, TxStatus.REPLACED, now) }
     }
 
     private fun hasMatchingTransfer(account: String, receipt: JsonValue, tx: TxRow): Boolean {

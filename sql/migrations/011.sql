@@ -1,0 +1,1 @@
+ALTER TABLE tx ADD COLUMN tx_sender TEXT;

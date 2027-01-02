@@ -16,6 +16,10 @@ import app.flickwallet.data.price.PriceSource
 import app.flickwallet.data.history.HistoryHostConfig
 object DebugEndpoints {
     @Volatile var solanaForTest: SolanaNetwork? = null
+    @Volatile var bnbForTest: List<EndpointConfig>? = null
+    fun bnbEndpoints(defaults: List<EndpointConfig>) = bnbForTest ?: if (rpcUrl == null) defaults
+        else listOf(defaults.first().copy(httpUrl = "http://127.0.0.1:9"))
+
     fun solanaNetwork(default: SolanaNetwork): SolanaNetwork {
         solanaForTest?.let { return it }
         if (rpcUrl == null) return default

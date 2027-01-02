@@ -1,6 +1,6 @@
 package app.flickwallet.data.sync
 
-import app.flickwallet.data.eth.EthReads
+import app.flickwallet.data.eth.EvmSendReads
 import app.flickwallet.data.live.FinalityEvidence
 import app.flickwallet.data.model.Hex
 import app.flickwallet.data.rpc.Clock
@@ -9,12 +9,13 @@ import app.flickwallet.data.rpc.RpcResult
 import app.flickwallet.data.store.WalletRepository
 
 class FinalityPass internal constructor(
-    private val reads: EthReads,
+    private val reads: EvmSendReads,
     private val repoFor: (Long) -> WalletRepository,
     private val clock: Clock,
-    private val provider: RegisteredRpc,
+    private val provider: FinalityRpc,
     private val onReorg: (walletId: Long) -> Unit = {},
 ) {
+    private val chain = reads.net.native.chain
     private class FinalizedRead(val height: Long?, val endpoints: String, val outcome: String, val reason: String?)
     private class CanonicalRead(val hash: String?, val endpoints: String, val outcome: String, val reason: String?)
 
@@ -75,7 +76,7 @@ class FinalityPass internal constructor(
         val read = readFinalized()
         if (read.height == null) {
             wallets.forEach { w ->
-                val count = repoFor(w.id).confirmed().size
+                val count = repoFor(w.id).confirmed(chain).size
                 record(w, mode, read.outcome, "not attempted", read.endpoints, count, 0, count, head)
             }
             throw RpcException.Finality("finalized block unavailable", read.reason ?: "unavailable")
@@ -88,7 +89,7 @@ class FinalityPass internal constructor(
 
     private suspend fun reconcile(w: SyncWallet, mode: String, finalized: Long, finalizedOutcome: String, finalizedEndpoints: String, head: Long?) {
         val repo = repoFor(w.id)
-        val confirmed = repo.confirmed()
+        val confirmed = repo.confirmed(chain)
         val due = confirmed.filter { (it.block ?: Long.MAX_VALUE) <= finalized }
         var promoted = 0
         var canonical = "not needed"
@@ -100,18 +101,19 @@ class FinalityPass internal constructor(
             if (index == 0) canonical = read.outcome
             val hash = read.hash
             if (hash == null) {
-                record(w, mode, finalizedOutcome, read.outcome, endpoint, confirmed.size, promoted, repo.confirmed().size, head)
+                record(w, mode, finalizedOutcome, read.outcome, endpoint, confirmed.size, promoted, repo.confirmed(chain).size, head)
                 throw RpcException.Finality("block hash unavailable", read.reason ?: "unavailable")
             }
             if (tx.blockHash == null || hash.equals(tx.blockHash, ignoreCase = true)) {
                 if (repo.finalize(tx, clock.nowMs())) promoted++
             } else {
                 if (index == 0) canonical = "mismatch"
-                repo.revertFrom(block, clock.nowMs())
+                repo.revertFrom(chain, block, clock.nowMs())
                 onReorg(w.id)
+                break
             }
         }
-        record(w, mode, finalizedOutcome, canonical, endpoint, confirmed.size, promoted, repo.confirmed().size, head)
+        record(w, mode, finalizedOutcome, canonical, endpoint, confirmed.size, promoted, repo.confirmed(chain).size, head)
     }
 
     private suspend fun record(w: SyncWallet, mode: String, finalized: String, canonical: String, endpoint: String, examined: Int, promoted: Int, pending: Int, head: Long?) {
@@ -119,7 +121,7 @@ class FinalityPass internal constructor(
         val canonicalText = if (canonical.startsWith("canonical ")) canonical else "canonical $canonical"
         runCatching {
             repoFor(w.id).putMeta(
-                META_FINALITY,
+                if (chain == app.flickwallet.core.ChainKind.BNB) "bnb_$META_FINALITY" else META_FINALITY,
                 FinalityEvidence.encode(clock.nowMs(), w.label, w.accountIndex, mode, endpoint, finalizedText, canonicalText, examined, promoted, pending, head),
             )
         }

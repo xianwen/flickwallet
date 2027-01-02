@@ -102,6 +102,7 @@ object AddressBookCore {
     private val ChainKind.r: RChainId
         get() = when (this) {
             ChainKind.ETH -> RChainId.ETH
+            ChainKind.BNB -> RChainId.BNB
             ChainKind.BTC -> RChainId.BTC
             ChainKind.TRON -> RChainId.TRON
             ChainKind.SOLANA -> RChainId.SOLANA

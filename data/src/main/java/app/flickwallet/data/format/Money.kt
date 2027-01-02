@@ -12,13 +12,14 @@ object Money {
     fun shownDecimals(asset: AssetId): Int = when (asset) {
         AssetId.BTC -> 8
         AssetId.SOL -> 4
-        AssetId.ETH -> 4
-        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL, AssetId.TRX -> 2
+        AssetId.BNB, AssetId.ETH -> 4
+        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL, AssetId.TRX -> 2
     }
 
     fun typedDecimals(asset: AssetId): Int = when (asset) {
         AssetId.ETH -> 8
-        AssetId.SOL, AssetId.BTC, AssetId.TRX, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL -> asset.decimals
+        AssetId.BNB -> asset.decimals
+        AssetId.SOL, AssetId.BTC, AssetId.TRX, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL -> asset.decimals
     }
 
     const val BTC_GAP = "\u00A0"
@@ -48,8 +49,8 @@ object Money {
 
     fun amount(units: BigInteger, asset: AssetId): String = when (asset) {
         AssetId.BTC -> btc(units)
-        AssetId.SOL, AssetId.ETH, AssetId.TRX -> lessOr(units, asset) { short(toDecimal(units, asset), shownDecimals(asset)) }
-        AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL -> lessOr(units, asset) { token(toDecimal(units, asset)) }
+        AssetId.SOL, AssetId.BNB, AssetId.ETH, AssetId.TRX -> lessOr(units, asset) { short(toDecimal(units, asset), shownDecimals(asset)) }
+        AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL -> lessOr(units, asset) { token(toDecimal(units, asset)) }
     }
 
     private inline fun lessOr(units: BigInteger, asset: AssetId, shown: () -> String): String =
@@ -129,18 +130,19 @@ object Money {
     }
 
     fun exact(units: BigInteger, asset: AssetId): String = when (asset) {
-        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL -> group(toDecimal(units, asset).stripTrailingZeros())
+        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL -> group(toDecimal(units, asset).stripTrailingZeros())
         AssetId.BTC -> btc(units)
         AssetId.SOL, AssetId.TRX -> toDecimal(units, asset).stripTrailingZeros().let { group(it.setScale(maxOf(it.scale(), 0))) }
+        AssetId.BNB -> group(toDecimal(units, asset).stripTrailingZeros(), grouped = true)
         AssetId.ETH -> if (units == typeable(units, asset)) coin(toDecimal(units, asset)) else group(toDecimal(units, asset).stripTrailingZeros(), grouped = true)
     }
 
     fun exactWithUnit(units: BigInteger, asset: AssetId): String = exact(units, asset) + " " + asset.symbol
 
     fun detail(units: BigInteger, asset: AssetId): String = when (asset) {
-        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL ->
+        AssetId.USDC_ETH, AssetId.USDT_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL ->
             toDecimal(units, asset).stripTrailingZeros().let { group(it.setScale(maxOf(it.scale(), 2))) }
-        AssetId.ETH -> if (detailIsLess(units, asset)) LESS + coin(BigDecimal.ONE.movePointLeft(DETAIL_ETH_DECIMALS)) else coin(toDecimal(units, asset))
+        AssetId.BNB, AssetId.ETH -> if (detailIsLess(units, asset)) LESS + coin(BigDecimal.ONE.movePointLeft(DETAIL_ETH_DECIMALS)) else coin(toDecimal(units, asset))
         AssetId.SOL -> exact(units, asset)
         AssetId.TRX -> if (detailIsLess(units, asset)) LESS + BigDecimal.ONE.movePointLeft(DETAIL_TRX_DECIMALS).toPlainString() else short(toDecimal(units, asset), DETAIL_TRX_DECIMALS)
         AssetId.BTC -> btc(units)
@@ -152,10 +154,10 @@ object Money {
 
     fun detailIsLess(units: BigInteger, asset: AssetId): Boolean {
         val cut = when (asset) {
-            AssetId.ETH -> DETAIL_ETH_DECIMALS
+            AssetId.BNB, AssetId.ETH -> DETAIL_ETH_DECIMALS
             AssetId.SOL -> return false
             AssetId.TRX -> DETAIL_TRX_DECIMALS
-            AssetId.BTC, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL -> return false
+            AssetId.BTC, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.BINANCE_PEG_USDC, AssetId.BINANCE_PEG_USDT, AssetId.USDC_SOL, AssetId.USDT_SOL -> return false
         }
         return units.signum() > 0 && toDecimal(units, asset).setScale(cut, RoundingMode.DOWN).signum() == 0
     }
@@ -184,7 +186,7 @@ object Money {
     }
 
     fun review(units: BigInteger, asset: AssetId): String = when (asset) {
-        AssetId.SOL -> exact(units, asset)
+        AssetId.SOL, AssetId.BNB, AssetId.BINANCE_PEG_USDT, AssetId.BINANCE_PEG_USDC -> exact(units, asset)
         AssetId.ETH, AssetId.TRX -> amount(units, asset)
         AssetId.BTC, AssetId.USDT_ETH, AssetId.USDC_ETH, AssetId.USDT_TRON, AssetId.USDC_SOL, AssetId.USDT_SOL -> if (isLess(units, asset)) amount(units, asset) else exact(units, asset)
     }

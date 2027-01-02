@@ -450,10 +450,27 @@ class BtcSync(
         else throw BtcIndexerException("HTTP 429 (held)", retryAfterMs = busy)
     }
 
+    private suspend fun readSingle(address: String, tip: Long, incremental: Boolean): Read {
+        val seen = readAddress(address, incremental, known = true)
+        val at = 0 to 0
+        return Read(BtcScanState(), mapOf(address to at), seen.txs, mapOf(at to seen.utxos), tip, seen.skipped.distinctBy { it.id })
+    }
+
+    private suspend fun syncSingle(entry: WalletEntry, repo: WalletRepository, order: ReadOrder): Long {
+        val address = requireNotNull(entry.btcAddress)
+        val tip = checked(indexer.tipHeight())
+        val r = readSingle(address, tip, incremental = true)
+        save(repo, r, order)
+        _firstReads.update { it - entry.id }
+        dropVanished(repo, r.txs.map { it.txid }.toSet() + r.skipped.map { it.id })
+        return r.tip
+    }
+
     private suspend fun syncLocked(entry: WalletEntry): Long? = lockOf(entry).withLock {
         val order = checkNotNull(kotlin.coroutines.coroutineContext[ReadOrder])
-        val xpub = entry.btcXpub ?: return@withLock null
         val repo = repository(entry) ?: return@withLock null
+        if (entry.watch && entry.btcXpub == null) return@withLock syncSingle(entry, repo, order)
+        val xpub = entry.btcXpub ?: return@withLock null
         val tip = checked(indexer.tipHeight())
         quickRead(entry, xpub, tip)?.let { save(repo, it) }
         val r = try {

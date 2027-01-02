@@ -55,7 +55,7 @@ fun AmountTxt(
     val overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis
     BasicText(
         styled, modifier,
-        style = style.copy(color = color, textDecoration = if (strike) TextDecoration.LineThrough else null),
+        style = style.copy(color = color, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr, textDecoration = if (strike) TextDecoration.LineThrough else null),
         maxLines = maxLines, overflow = overflow,
     )
 }
